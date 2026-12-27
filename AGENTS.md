@@ -107,7 +107,7 @@ Comments are documentation, and the repo is public.
 These add to the **UI** convention above.
 
 - **Focus.** Never set `outline: none` without a replacement at least as visible as the 2px focus ring (DESIGN.md §12.3). That includes invalid, selected and highlighted states.
-- **Screen edges.** Anything sticky or fixed to a screen edge adds the safe-area and overscan insets, not just `--topbar-h`/`--tabbar-h`.
+- **Screen edges.** Anything sticky or fixed to a screen edge adds the safe-area and overscan insets, not just `--topbar-h`/`--tabbar-h`. The sidebar is the exception: it takes the overscan margin's place on its side (DESIGN.md §5.1).
 - **i18n strings.** Every value is a complete phrase translators can reorder: no fragments glued together in JSX, no leading spaces or colons. A key from a lazy bundle (`admin.ts`, `account.ts`) is used only in a module that imports that bundle.
 - **Lazy bundle check.** The UI lint runs `apps/ui/scripts/check-i18n-bundles.mjs`: a module naming a lazy-only key must import the bundle itself. A bundle reached through another module's imports doesn't count.
 - **Live regions.** A live region stays mounted (only its text changes), and never sits on a value that changes more than about once a second.

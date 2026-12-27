@@ -38,6 +38,13 @@
   padding-block-end: var(--safe-bottom);
 }
 
+/* Beside the sidebar the page starts at the sidebar's edge: the sidebar lies at that screen
+   edge, not a margin. */
+.expanded .column,
+.collapsed .column {
+  margin-inline-start: 0;
+}
+
 html[data-tv] .column {
   min-block-size: 90vh;
 }
@@ -75,8 +82,9 @@ html[data-tv] .column {
 }
 
 /* ---- sidebar ---- */
-/* Its surface runs to the screen's edges, also through a TV's overscan margin, which what it
-   holds stays out of (DESIGN.md §4.9.1, §5.1). */
+/* At the screen's edge at every size, a TV's included: on its side the sidebar takes the place
+   of the overscan margin, and the page starts beside it (DESIGN.md §4.9.1, §5.1). Above and
+   below, what it holds keeps the margin, in line with the top bar. */
 .sidebar {
   position: fixed;
   z-index: var(--z-sidebar);
@@ -85,11 +93,10 @@ html[data-tv] .column {
   left: var(--safe-left);
   display: flex;
   flex-direction: column;
-  inline-size: calc(var(--sidebar-w) + var(--overscan-x));
+  inline-size: var(--sidebar-w);
+  padding: var(--space-3);
   padding-block-start: calc(var(--space-3) + var(--overscan-y));
   padding-block-end: calc(var(--space-3) + var(--overscan-y));
-  padding-inline-start: calc(var(--space-3) + var(--overscan-x));
-  padding-inline-end: var(--space-3);
   border: var(--tone-edge);
   background: var(--surface-1);
 
@@ -100,7 +107,7 @@ html[data-tv] .column {
 }
 
 .collapsed .sidebar {
-  inline-size: calc(var(--sidebar-w-collapsed) + var(--overscan-x));
+  inline-size: var(--sidebar-w-collapsed);
   align-items: center;
 }
 
@@ -137,10 +144,8 @@ html[data-tv] .column {
   white-space: nowrap;
 }
 
-/* An entry's fill starts as close to the screen's edge as on a desktop, through a TV's overscan
-   margin; its icon and label start inside the margin. The list scrolls, which would cut off an
-   entry's focus ring at the list's edges: `--ring-room` is the room it keeps for the ring, taken
-   back by the margins. */
+/* The list scrolls, which would cut off an entry's focus ring at the list's edges:
+   `--ring-room` is the room it keeps for the ring, taken back by the margins. */
 .sideNav {
   --ring-room: calc(var(--focus-ring) * 2);
 
@@ -149,10 +154,8 @@ html[data-tv] .column {
   flex-direction: column;
   gap: var(--space-4);
   overflow-y: auto;
-  align-self: flex-start;
-  inline-size: calc(100% + var(--overscan-x) + var(--ring-room) * 2);
+  inline-size: calc(100% + var(--ring-room) * 2);
   margin: calc(var(--ring-room) * -1);
-  margin-inline-start: calc((var(--overscan-x) + var(--ring-room)) * -1);
   padding: var(--ring-room);
 }
 
@@ -167,7 +170,7 @@ html[data-tv] .column {
   align-items: center;
   gap: var(--space-3);
   min-block-size: var(--nav-row-h);
-  padding-inline-start: calc(var(--space-3) + var(--overscan-x));
+  padding-inline-start: var(--space-3);
   padding-inline-end: var(--space-3);
   border-radius: var(--radius-md);
   color: var(--text-2);
@@ -177,9 +180,11 @@ html[data-tv] .column {
 
 .collapsed .sideLink {
   justify-content: center;
+  inline-size: var(--control-lg);
   block-size: var(--control-lg);
-  padding-inline-start: var(--overscan-x);
-  padding-inline-end: 0;
+  margin-inline-start: auto;
+  margin-inline-end: auto;
+  padding: 0;
 }
 
 .sideLink:hover {

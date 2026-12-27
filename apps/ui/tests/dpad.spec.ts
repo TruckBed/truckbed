@@ -52,26 +52,29 @@ test("10-foot mode switches on for a TV, and the screens stay clean", async ({ p
   await page.goto("/");
   await expect(page.getByRole("heading", { name: /Recently added/ }).first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.hasAttribute("data-tv"))).toBe(true);
-  // Text ×1.5 through the root size. The sidebar's surface runs to the screen's edges, and an
-  // entry's fill nearly so; icons and labels keep 5% in from them, like the rest of the shell.
+  // Text ×1.5 through the root size. The sidebar sits at the screen's edge, as wide as its token
+  // says, and the page starts beside it; the other three edges keep 5%, the sidebar's logo and
+  // collapse button too.
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("24px");
   const sidebar = page.getByRole("complementary", { name: "Navigation" });
   const surface = (await sidebar.boundingBox())!;
-  expect({ x: surface.x, y: surface.y, height: surface.height }, "the sidebar's surface").toEqual({ x: 0, y: 0, height: 1080 });
+  const width = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sidebar-w")));
+  expect(surface, "the sidebar").toEqual({ x: 0, y: 0, width, height: 1080 });
   const entry = (await sidebar.getByRole("navigation").getByRole("link", { name: "Home", exact: true }).boundingBox())!;
-  expect(entry.x, "an entry's fill, from the left edge").toBeLessThan(1920 * 0.05 / 2);
-  expect(surface.width - entry.x - entry.width, "an entry's fill, from the column's other edge").toBeCloseTo(entry.x, 0);
+  expect(entry.x, "an entry, from the screen's edge").toBeLessThan(1920 * 0.05 / 2);
+  expect(surface.width - entry.x - entry.width, "an entry, from the sidebar's other edge").toBeCloseTo(entry.x, 0);
   const held = await sidebar.locator("a > *, button > *").evaluateAll((parts) => {
     const boxes = parts.map((part) => part.getBoundingClientRect());
     return {
-      left: Math.min(...boxes.map((box) => box.left)),
       top: Math.min(...boxes.map((box) => box.top)),
       bottom: Math.max(...boxes.map((box) => box.bottom)),
     };
   });
-  expect(held.left, "what the sidebar holds, from the left edge").toBeGreaterThanOrEqual(1920 * 0.05 - 1);
   expect(held.top, "what the sidebar holds, from the top edge").toBeGreaterThanOrEqual(1080 * 0.05 - 1);
   expect(held.bottom, "what the sidebar holds, from the bottom edge").toBeLessThanOrEqual(1080 * 0.95 + 1);
+  const main = (await page.locator("main").boundingBox())!;
+  expect(main.x, "the page starts beside the sidebar").toBe(width);
+  expect(main.x + main.width, "the page ends 5% before the other edge").toBeLessThanOrEqual(1920 * 0.95 + 1);
   const axe = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
   expect(axe.violations.map((v) => v.id)).toEqual([]);
 });
