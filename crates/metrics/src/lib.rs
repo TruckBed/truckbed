@@ -1,5 +1,5 @@
-//! System metrics for Server → Metrics: the server's CPU, memory, GPU and bandwidth use over
-//! time (docs/decisions.md, "System metrics").
+//! System metrics for the graphs on Server → Activity: the server's CPU, memory, GPU and
+//! bandwidth use over time (docs/decisions.md, "System metrics").
 //!
 //! A [`Probe`] reads CPU, memory and GPU use ([`SystemProbe`] on a real machine), and
 //! [`ByteCounters`] count the HTTP bodies the server receives and sends. The sampler task

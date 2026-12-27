@@ -388,6 +388,7 @@ Header (title + primary action + view controls) → optional toolbar (filters, s
 
 ### 6.6 Menus, popovers, tooltips
 - Menus: max ~8 items, grouped with dividers, destructive items last and in `--danger-text`. Each item shows its keyboard shortcut right-aligned in mono `--text-2`.
+- An open menu stays on screen, also when its button is pushed or scrolled out of view.
 - Tooltips: after 500ms hover or immediately on keyboard focus; plain text; never interactive content.
 - A select opened inside a dialog lists its options above the dialog, at `--z-dialog`.
 - An option that can't be picked here stays in its select or radio group, disabled, with a description saying why.
@@ -788,4 +789,4 @@ A change to a UI rule bumps the version at the top and adds a row: date, what ch
 | 2026-12-25 | v0.67: §11 removing a passkey asks for the current password | For an account whose only second step is a passkey, one request from an open session turned two-step sign-in off |
 | 2026-12-25 | v0.68: §7.4 Fix match, a dialog on a movie's or series' page, and where a match came from | A wrong match could only be fixed on the server's disk, which the people who notice it often can't reach |
 | 2026-12-26 | v0.69: §5.1 nothing in the bars moves when a deferred piece arrives; §9 plugin scripts that can't be loaded say so in a toast, once per page load; §11.1 asking again who is signed in keeps the page; §12.4 where the neighbor of a removed control is looked for | The account button came late and pushed its neighbors away from under a press; the scripts failed without a word; coming back to the tab emptied the sign-in page; after a row had arrived above, focus jumped to another row |
-| 2026-12-26 | v0.70: §11 the system metrics and their settings are a section of Activity, not a page | A busy hour is explained by what was playing and scanning, which was on another page |
+| 2026-12-26 | v0.70: §11 the system metrics and their settings are a section of Activity, not a page; §6.6 an open menu stays on screen when its button leaves it | A busy hour is explained by what was playing and scanning, which was on another page; a table's column menu followed its button out of view as columns were added |

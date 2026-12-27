@@ -1,5 +1,5 @@
 //! System metrics: the server's CPU, memory, GPU and bandwidth use over a time range (the
-//! `metrics` settings area), for Server → Metrics.
+//! `metrics` settings area), for the graphs on Server → Activity.
 
 use axum::extract::State;
 use serde::{Deserialize, Serialize};

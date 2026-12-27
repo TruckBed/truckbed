@@ -313,7 +313,7 @@ Decisions: [slots](decisions.md#transcode-slots), [local and remote](decisions.m
 
 [Decision](decisions.md#system-metrics), [settings](settings.md#system-metrics), `DESIGN.md` §6 and §11.
 
-- Intel graphics cards aren't measured *(planned)*: the page says so instead of drawing a graph.
+- Intel graphics cards aren't measured *(planned)*: the section says so instead of drawing a graph.
 - NVML is untested on an NVIDIA card: unit tests cover only how its figures become a sample. The AMD reader ran against a real card's sysfs files in the dev container.
 - Processor and memory are only measured on Linux; Windows and macOS report them as not measured. Under cgroup v1 the machine's figures are shown, not the container's.
 - On kernels whose amdgpu driver wakes the card to read `gpu_busy_percent`, sampling keeps a runtime-suspended card awake.
@@ -413,12 +413,11 @@ Problems found by a review of the whole repository in December 2026 and still pr
 - **UI-073** (`apps/ui/src/components/BulkBar.tsx`). Reported while fixing, not re-checked: the selection bar covers the card that has the focus after arrowing down (by 112 px on a phone, 60 on a tablet, 48 on a desktop), against `DESIGN.md` §13. Fix it together with the bar's tab order, which waits for a decision.
 - **UI-074** (`apps/ui/src/styles/base.css`). Reported while fixing, not re-checked: tabbing into the top bar on a scrolled page scrolls the page up (on a desktop from 600 px to 144), probably through the page's top scroll padding. Try a scroll margin on the page's content, as the save bar's form has.
 - **UI-075** (`apps/ui/src/routes/Player.tsx`). Reported while fixing, not re-checked: a finger doesn't extend the controls' 3 seconds, so they can fade during a long drag on the seek bar; and when an error appears while they are hidden, the top bar stays hidden until the next input (the error has a Back of its own).
-- **UI-077** (`apps/ui/src/routes/settings/Metrics.tsx`). Decided, not built: the graphs become a section of Server → Activity and the Metrics page goes ([decision](decisions.md#system-metrics)).
 - **UI-082** (`apps/ui/src/player`). Reported while fixing, not re-checked: when a lower quality is refused on a full server (503), the player stood still for about 26 s before it went back to the repackaged quality. Read what the engine does with a refused quality first.
-- **UI-083** (`apps/ui/src/components/DataTable.tsx`, `apps/ui/tests/player.spec.ts`). Seen only on a busy machine (five times in two runs of `player.spec.ts` with `--repeat-each=5`; alone it passes), cause not found: on Server → Activity at lg, after five more columns were switched on, the column chooser's last entry was outside the viewport (`locator.click`: "element is outside of the viewport", in "the Activity table shows a direct play's state and device"). Make it happen at will first.
 - **UI-084** (`apps/ui/src/lib/returnFocus.ts`). Read in the code, not run: when a dialog closes and its opener is gone, focus goes to where the opener was when the dialog opened, not where it would be now. Measure from what is there, as the recovery in `apps/ui/src/lib/spatialNav.ts` does.
 - **UI-085** (`apps/ui/src/routes/Library.tsx`, `apps/ui/src/routes/settings/MySettings.tsx`, `apps/ui/src/routes/Login.tsx`). Read in the code, not run: the bulk bar, the filter builder, the smart view dialog and the change-password dialog replace the page with the reload error when their code can't be loaded; host them in `Requested`. The sign-in page's passkey code that can't be loaded shows the general error, without Reload.
 - **UI-086** (`apps/ui/src/components/AppShell.tsx`). Read in the code, not run: a stream that starts moves the top bar's problems button, also from under a press. `DESIGN.md` §5.1 holds a place for code that arrives late, not for data that does.
+- **UI-087** (`apps/ui/src/components/DataTable.tsx`). A table's "Columns" button goes out of view as its menu adds columns (on Server → Activity after four at lg, three on a TV, two at md, as reported while fixing; the last line of "the columns menu stays on screen" in `apps/ui/tests/activity.spec.ts` asserts it). The open menu stays on screen, but once it is closed the button is only reached by scrolling the table sideways. Keep the button at the table's visible edge.
 
 **Polish**
 - **UI-026** (`apps/ui/eslint.config.js`). The UI has no formatter, so mis-indented blocks and uneven wrapping come back. Choose one (and its line width: the code wraps at about 170 columns today), reformat once, and run its check in the UI lint.

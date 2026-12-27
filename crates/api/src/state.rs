@@ -69,7 +69,7 @@ pub struct AppStateInner {
     pub stream_tokens: crate::stream_tokens::StreamTokens,
     /// Every playback in progress, direct play included.
     pub playbacks: crate::playbacks::Playbacks,
-    /// CPU, memory, GPU and bandwidth sampling (Server → Metrics).
+    /// CPU, memory, GPU and bandwidth sampling (the graphs on Server → Activity).
     pub metrics: truckbed_metrics::Metrics,
     /// Notifications (Server → Notifications); started by [`crate::router`].
     pub notifications: truckbed_notifications::Notifier,

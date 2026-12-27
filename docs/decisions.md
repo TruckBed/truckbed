@@ -215,9 +215,9 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 
 *2026-12-07*
 
-- **Decision:** the server samples CPU, memory, GPU and bandwidth use every 10 seconds and keeps them `metrics.retention_days` (default 30). Server → Metrics (the `metrics` settings area) graphs them over the last hour, day, week or 30 days.
-- **The graphs move to Activity** *(planned)*: Server → Activity shows them as a section beside the playbacks that explain them, with the `[metrics]` settings under them. The Metrics page goes.
-- **Who sees them** *(planned)*: who holds the `metrics` area. Activity opens for who manages libraries or users or holds that area, and each section shows for its own permission.
+- **Decision:** the server samples CPU, memory, GPU and bandwidth use every 10 seconds and keeps them `metrics.retention_days` (default 30). Server → Activity graphs them over the last hour, day, week or 30 days.
+- **Where the graphs are:** a section of Server → Activity, beside the playbacks that explain them, with the `[metrics]` settings under them. They have no page of their own.
+- **Who sees them:** who holds the `metrics` area. Activity opens for who manages libraries or users or holds that area, and each section shows for its own permission.
 - **What is measured:** CPU and memory as the server's environment reports them (in a container, the container's view and its memory limit). Bandwidth is the bytes the server itself sent and received over HTTP, counted as they flow, not a network interface's counters.
 - **GPU:** AMD from the kernel's sysfs files, NVIDIA through NVML when the container runtime provides it. Intel *(planned)*. With no readable card the GPU graphs aren't shown.
 - **Storage:** samples are rows in the database, written in batches. Samples older than a day are averaged into 5-minute points, so the full retention stays small. `GET /system/metrics` answers with at most about 360 points for a range.
