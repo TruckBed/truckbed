@@ -1,4 +1,4 @@
-import { expect, type Locator } from "@playwright/test";
+import { expect, type Locator, type Request } from "@playwright/test";
 import { signIn, signInAs } from "./fixtures";
 import { expectContrast, MARK, paint, TEXT, themed, token } from "./look";
 import { test } from "./test";
@@ -124,11 +124,22 @@ test("the badge of the device in use is main text, with a dot or an icon in its 
 });
 
 test("the offline banner is main text, with the warning color on its icon", async ({ page }) => {
+  // The API requests still waiting for their answer. The event stream never gets the end of its own.
+  const waiting = new Set<Request>();
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/api/") && request.resourceType() !== "eventsource") waiting.add(request);
+  });
+  page.on("requestfinished", (request) => waiting.delete(request));
+  page.on("requestfailed", (request) => waiting.delete(request));
   await signIn(page);
   const inEachTheme = await themed(page);
   await page.goto("/libraries");
   await settled(page);
+  // The server goes away, for every request from here on: an answer says that it is there, and takes
+  // the banner away again. One that is still on its way does too, so those are waited for first.
   await page.route("**/health", (route) => route.abort("connectionrefused"));
+  await page.route("**/api/**", (route) => route.abort("connectionrefused"));
+  await expect.poll(() => waiting.size, "API requests still waiting for an answer").toBe(0);
   await page.evaluate(() => window.dispatchEvent(new Event("offline")));
   const banner = page.locator("header ~ [role=status]");
   await expect(banner).toHaveText("Can't reach the server. Retrying…");
