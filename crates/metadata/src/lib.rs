@@ -1,8 +1,12 @@
 //! Metadata for library items.
 //!
 //! Sources, in priority order: local `.nfo` files, then TMDB, then metadata plugins (which
-//! fill what the others left empty). Local artwork wins over downloaded artwork. Every refreshed item is marked as such even when nothing was found,
-//! so it isn't retried on every scan; network errors leave it unmarked so it is.
+//! fill what the others left empty). Local artwork wins over downloaded artwork.
+//!
+//! Every refreshed item is marked as such even when nothing was found, so it isn't looked up
+//! again at every scan. An error from TMDB leaves it unmarked, and the next scan tries again.
+//! A plugin's failed lookup doesn't: the item is marked, keeps what it has and waits for its
+//! next try with that plugin ([`LOOKUP_RETRY_WAITS_MS`]).
 //!
 //! Which entry at TMDB a title is, and picking it by hand, is in `matching`.
 
@@ -16,7 +20,7 @@ use truckbed_core::model::{ImageKind, ItemKind};
 use truckbed_db::images;
 use truckbed_db::items::{self, Item, ItemMetadata};
 use truckbed_db::matches::Ids;
-use truckbed_db::{Db, DbError, media};
+use truckbed_db::{Db, DbError, lookup_retries, media, now_ms};
 use truckbed_events::EventBus;
 use truckbed_library::MetadataRefresher;
 use truckbed_library::naming;
@@ -47,6 +51,13 @@ pub fn built_in_tmdb_key() -> &'static str {
         .filter(|k| !k.is_empty())
         .unwrap_or(PROJECT_TMDB_KEY)
 }
+
+const HOUR_MS: i64 = 3_600_000;
+/// How long a title waits before a scan refreshes it again for a metadata plugin whose lookup
+/// failed: after the first failure in a row, after the second and so on. When the try after
+/// the last wait fails too, the title stops waiting until someone refreshes it.
+const LOOKUP_RETRY_WAITS_MS: [i64; 5] =
+    [HOUR_MS, 2 * HOUR_MS, 4 * HOUR_MS, 8 * HOUR_MS, 16 * HOUR_MS];
 
 #[derive(Debug, thiserror::Error)]
 pub enum MetadataError {
@@ -421,7 +432,7 @@ impl MetadataService {
     }
 
     /// Stores what a refresh found: the artwork (local first), then the metadata with what the
-    /// plugins add.
+    /// plugins add, and which plugins the item waits for because their lookup failed.
     async fn save(
         &self,
         item: &Item,
@@ -431,8 +442,11 @@ impl MetadataService {
     ) -> Result<(), MetadataError> {
         self.store_images(item.id, local_images, remote_images)
             .await?;
-        let merged = self.with_plugin_metadata(item, metadata).await?;
+        let (merged, failed) = self.with_plugin_metadata(item, metadata).await?;
         items::set_metadata(&self.db, item.id, &merged).await?;
+        // With no plugin to ask, too: an item doesn't wait for one that isn't running.
+        let waits = &LOOKUP_RETRY_WAITS_MS;
+        lookup_retries::record(&self.db, item.id, &failed, waits, now_ms()).await?;
         Ok(())
     }
 
@@ -603,14 +617,15 @@ impl MetadataService {
 
     /// Asks the metadata plugins about `item` and fills what `merged` (local + TMDB) left
     /// empty. Ids they found are stored (never replacing known ones); artwork they suggest
-    /// is downloaded for kinds the item has no image of yet.
+    /// is downloaded for kinds the item has no image of yet. Also returns the ids of the
+    /// plugins to ask about it again later ([`truckbed_plugin_host::Lookup::retry`]).
     async fn with_plugin_metadata(
         &self,
         item: &Item,
         mut merged: ItemMetadata,
-    ) -> Result<ItemMetadata, MetadataError> {
+    ) -> Result<(ItemMetadata, Vec<String>), MetadataError> {
         let Some(host) = self.plugins.as_ref().filter(|h| h.has_metadata_providers()) else {
-            return Ok(merged);
+            return Ok((merged, vec![]));
         };
         use truckbed_plugin_host::{ImageKind as PluginImage, LookupQuery, MediaKind};
         let ids = items::external_ids(&self.db, item.id).await?;
@@ -649,7 +664,8 @@ impl MetadataService {
             language: self.options.language.clone(),
         };
         let mut known: Vec<String> = ids.into_iter().map(|(provider, _)| provider).collect();
-        for (plugin, found) in host.lookup(&query).await {
+        let lookup = host.lookup(&query).await;
+        for (plugin, found) in lookup.found {
             for (provider, value) in &found.ids {
                 let provider = provider.trim().to_lowercase();
                 if provider.is_empty() || value.trim().is_empty() || known.contains(&provider) {
@@ -714,7 +730,7 @@ impl MetadataService {
                 }
             }
         }
-        Ok(merged)
+        Ok((merged, lookup.retry))
     }
 
     // ---- images ---------------------------------------------------------------------------

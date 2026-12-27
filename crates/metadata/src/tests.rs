@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 use truckbed_core::model::{ImageKind, ItemKind, LibraryKind};
-use truckbed_db::{Db, images, items, libraries};
+use truckbed_db::{Db, images, items, libraries, lookup_retries, now_ms, plugins, sqlx};
 use truckbed_events::EventBus;
 use truckbed_library::{LibraryManager, ScanOptions};
 use wiremock::matchers::{method, path, query_param};
@@ -614,4 +614,211 @@ async fn plugins_fill_the_gaps() {
     assert_eq!(poster.source, "plugin:probe");
     assert!(poster.path.ends_with("poster.png"), "{}", poster.path);
     assert_eq!(std::fs::read(&poster.path).unwrap(), png);
+}
+
+/// An item as a scan finds it, with its name as its title.
+async fn found(db: &Db, library: i64, parent: Option<i64>, kind: ItemKind, title: &str) -> i64 {
+    let item = items::ScannedItem {
+        library_id: library,
+        parent_id: parent,
+        kind,
+        identity: &format!("{kind}:{title}"),
+        title,
+        year: None,
+        index_number: Some(1),
+        index_number_end: None,
+        path: None,
+    };
+    items::upsert_scanned(db, &item).await.unwrap().0
+}
+
+fn service(db: &Db, tmdb: Option<TmdbClient>) -> MetadataService {
+    let options = MetadataOptions {
+        images_dir: std::env::temp_dir(),
+        download_images: false,
+        language: "en-US".into(),
+    };
+    MetadataService::new(db.clone(), EventBus::default(), tmdb, options)
+}
+
+/// The items the library's next scan refreshes.
+async fn picked(db: &Db, library: i64) -> Vec<i64> {
+    let items = items::needing_metadata(db, library).await.unwrap();
+    items.iter().map(|i| i.id).collect()
+}
+
+/// The plugins an item waits for: how many lookups in a row failed, and when the next one is
+/// due.
+async fn waits_for(db: &Db, item_id: i64) -> Vec<(String, i64, i64)> {
+    sqlx::query_as(
+        "SELECT plugin_id, failures, next_try_at FROM plugin_lookup_retries WHERE item_id = ?",
+    )
+    .bind(item_id)
+    .fetch_all(db.pool())
+    .await
+    .unwrap()
+}
+
+/// TMDB with one movie for every search, which has this title there.
+async fn tmdb_calls_it(server: &MockServer, title: &str) -> TmdbClient {
+    server.reset().await;
+    let movie = json!({"id": 949, "title": title, "overview": "A heist."});
+    for (at, body) in [
+        ("/search/movie", json!({"results": [movie.clone()]})),
+        ("/movie/949", movie),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server)
+            .await;
+    }
+    TmdbClient::with_urls("k", "en-US", server.uri(), server.uri())
+}
+
+/// A title whose plugin lookup fails keeps what the other sources gave it and counts as
+/// refreshed. It is refreshed again once its time has passed, and when the plugin answers
+/// then, the title has what it says and waits no more.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
+async fn a_failed_plugin_lookup_is_tried_again_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::in_memory().await.unwrap();
+    let host = probe_host(&db, &EventBus::default(), dir.path(), "").await;
+    let lib = libraries::create(&db, "M", LibraryKind::Movies, &[])
+        .await
+        .unwrap();
+    let id = found(&db, lib, None, ItemKind::Movie, "Heat").await;
+    let server = MockServer::start().await;
+    // The probe goes by the title, and fails for this one.
+    let tmdb = tmdb_calls_it(&server, "Unavailable").await;
+    let service = service(&db, Some(tmdb)).with_plugins(Arc::new(host));
+    service.refresh_item(id).await.unwrap();
+    let item = items::get(&db, id).await.unwrap().unwrap();
+    assert_eq!(item.overview.as_deref(), Some("A heist."));
+    assert!(item.metadata_refreshed_at.is_some() && item.original_title.is_none());
+    assert_eq!(picked(&db, lib).await, Vec::<i64>::new(), "not yet");
+
+    lookup_retries::due_now(&db, "probe", now_ms())
+        .await
+        .unwrap();
+    assert_eq!(picked(&db, lib).await, [id]);
+    tmdb_calls_it(&server, "Heat").await;
+    service.refresh_item(id).await.unwrap();
+    let item = items::get(&db, id).await.unwrap().unwrap();
+    assert_eq!(item.original_title.as_deref(), Some("HEAT"));
+    assert_eq!(waits_for(&db, id).await, []);
+    assert_eq!(picked(&db, lib).await, Vec::<i64>::new());
+}
+
+/// The waits get longer, and after the last one the title waits only for someone to refresh
+/// it. That a plugin rests meanwhile makes no difference.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
+async fn a_title_waits_for_a_failing_plugin_five_times() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::in_memory().await.unwrap();
+    let host = probe_host(&db, &EventBus::default(), dir.path(), "").await;
+    let lib = libraries::create(&db, "M", LibraryKind::Movies, &[])
+        .await
+        .unwrap();
+    let id = found(&db, lib, None, ItemKind::Movie, "Unavailable").await;
+    let service = service(&db, None).with_plugins(Arc::new(host));
+    for (failures, wait) in (1..).zip(LOOKUP_RETRY_WAITS_MS) {
+        assert_eq!(picked(&db, lib).await, [id]);
+        let before = now_ms();
+        service.refresh_item(id).await.unwrap();
+        let after = now_ms();
+        let stored = waits_for(&db, id).await;
+        let [(plugin, failed, next)] = &stored[..] else {
+            panic!("after {failures} failures: {stored:?}");
+        };
+        assert_eq!((plugin.as_str(), *failed), ("probe", failures));
+        let expected = before + wait..=after + wait;
+        assert!(expected.contains(next), "{next}, not in {expected:?}");
+        assert_eq!(picked(&db, lib).await, Vec::<i64>::new());
+        lookup_retries::due_now(&db, "probe", after).await.unwrap();
+    }
+    assert_eq!(picked(&db, lib).await, [id]);
+    service.refresh_item(id).await.unwrap();
+    assert_eq!(waits_for(&db, id).await, []);
+    assert_eq!(picked(&db, lib).await, Vec::<i64>::new());
+    let item = items::get(&db, id).await.unwrap().unwrap();
+    assert!(item.metadata_refreshed_at.is_some());
+}
+
+#[tokio::test]
+#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
+async fn every_kind_of_item_waits_for_a_failed_plugin_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::in_memory().await.unwrap();
+    let host = probe_host(&db, &EventBus::default(), dir.path(), "").await;
+    let lib = libraries::create(&db, "S", LibraryKind::Shows, &[])
+        .await
+        .unwrap();
+    let mut items = vec![found(&db, lib, None, ItemKind::Movie, "Unavailable").await];
+    let mut parent = None;
+    for kind in [ItemKind::Series, ItemKind::Season, ItemKind::Episode] {
+        let id = found(&db, lib, parent, kind, "Unavailable").await;
+        parent = Some(id);
+        items.push(id);
+    }
+    let service = service(&db, None).with_plugins(Arc::new(host));
+    assert_eq!(service.refresh(&items, &|_| {}).await, 0, "none failed");
+    assert_eq!(picked(&db, lib).await, Vec::<i64>::new());
+    for id in items {
+        let kind = items::get(&db, id).await.unwrap().unwrap().kind;
+        let waits = waits_for(&db, id).await;
+        assert!(
+            matches!(&waits[..], [(plugin, 1, _)] if plugin == "probe"),
+            "{kind}: {waits:?}"
+        );
+    }
+}
+
+/// A title that waits for a plugin that was turned off is refreshed once more, not at every
+/// scan from then on.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
+async fn a_title_stops_waiting_for_a_plugin_that_was_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::in_memory().await.unwrap();
+    let host = probe_host(&db, &EventBus::default(), dir.path(), "").await;
+    let host = Arc::new(host);
+    let lib = libraries::create(&db, "M", LibraryKind::Movies, &[])
+        .await
+        .unwrap();
+    let id = found(&db, lib, None, ItemKind::Movie, "Unavailable").await;
+    let service = service(&db, None).with_plugins(host.clone());
+    service.refresh_item(id).await.unwrap();
+    assert_eq!(waits_for(&db, id).await.len(), 1);
+
+    host.disable("probe").await.unwrap();
+    lookup_retries::due_now(&db, "probe", now_ms())
+        .await
+        .unwrap();
+    assert_eq!(picked(&db, lib).await, [id]);
+    service.refresh_item(id).await.unwrap();
+    assert_eq!(waits_for(&db, id).await, []);
+    assert_eq!(picked(&db, lib).await, Vec::<i64>::new());
+}
+
+/// The same on a server that runs no plugins at all.
+#[tokio::test]
+async fn a_title_waits_for_no_plugin_when_plugins_are_off() {
+    let db = Db::in_memory().await.unwrap();
+    plugins::upsert(&db, "probe", "1.0.0", "{}").await.unwrap();
+    let lib = libraries::create(&db, "M", LibraryKind::Movies, &[])
+        .await
+        .unwrap();
+    let id = found(&db, lib, None, ItemKind::Movie, "Heat").await;
+    let service = service(&db, None);
+    service.refresh_item(id).await.unwrap();
+    lookup_retries::record(&db, id, &["probe".into()], &[0], now_ms())
+        .await
+        .unwrap();
+    assert_eq!(picked(&db, lib).await, [id]);
+    service.refresh_item(id).await.unwrap();
+    assert_eq!(waits_for(&db, id).await, []);
+    assert_eq!(picked(&db, lib).await, Vec::<i64>::new());
 }

@@ -111,8 +111,7 @@ pub struct PluginInfo {
     pub task_runs: BTreeMap<String, i64>,
 }
 
-/// What the metadata plugins answered ([`PluginHost::lookup`]). Iterating over it gives what
-/// was found.
+/// What the metadata plugins answered ([`PluginHost::lookup`]).
 #[derive(Debug, Clone, Default)]
 pub struct Lookup {
     /// What each plugin that knows the title found, in id order.
@@ -121,15 +120,6 @@ pub struct Lookup {
     /// up again. One that has done nothing but fail for [`Limits::lookup_retry`] isn't among
     /// them, so a plugin that never works doesn't have every title refreshed with each scan.
     pub retry: Vec<String>,
-}
-
-impl IntoIterator for Lookup {
-    type Item = (String, ItemMetadata);
-    type IntoIter = std::vec::IntoIter<Self::Item>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.found.into_iter()
-    }
 }
 
 /// Why an HTTP route call got no answer from the plugin.
