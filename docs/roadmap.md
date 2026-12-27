@@ -373,7 +373,7 @@ Decisions: [the plugin](decisions.md#the-seerr-plugin), [results name their titl
 
 ## Maintainer tasks
 
-- [ ] The logo as the repository's social preview image (a GitHub setting), and better screenshots and media for the README: the ones there were taken before fields had an edge and before the marks for a button that is on and the current phone tab.
+- [ ] A better social preview image for the repository (a GitHub setting); one is in place.
 - [ ] **The demo's first start** *(planned)*: the machine, the reverse proxy, the address and the first sign-in are the maintainer's, once the [demo plan](#demo-server-and-scripted-screenshots-planned) has a demo that can go live.
 
 ## Known issues
@@ -401,9 +401,6 @@ Problems found by a review of the whole repository in December 2026 and still pr
 
 ### Web UI screens (components, CSS, copy, accessibility)
 
-**Fix first**
-- **UI-063** (`apps/ui/src/lib/pressFeedback.ts`). Owner report from a phone: the touch ripple feels odd on the settings pages' buttons and rows. Not yet looked into: reproduce it on the settings lists first (the ripple's shape on full-width rows, its 80 ms wait, and whether it shows after the page has already changed are the places to start).
-
 **Smaller**
 - **UI-066** (`apps/ui/src/components/AddToPlaylist.tsx`, `apps/ui/src/App.tsx`, `apps/ui/src/components/SignInMethods.tsx`). Reported while fixing, not re-checked: when the answer to "create playlist" itself is lost, Create and add tried again still makes a second playlist; it needs one request that creates and fills, or a key the server recognizes a repeat by. The screen stays blank while the player's own code loads. Two calls in the sign-in methods and the test email put their messages in per-call `mutate` callbacks, which are dropped when the page is left.
 - **UI-033** (`apps/ui/src/routes/Player.tsx`). `PlayerView` (about 800 lines) still holds session start, the progress reports, the ended-session handling, keys and subtitle timing; the menus, overlays, engine and reconnect handling are their own modules. A reports hook needs an Effect Event across the hook boundary, which `react-hooks/rules-of-hooks` refuses: find a shape that passes the lint without mirrored refs, then extract the session and report logic.
@@ -426,7 +423,6 @@ Problems found by a review of the whole repository in December 2026 and still pr
 
 **Smaller**
 - **TB-027** (`apps/ui/scripts/check-budget.mjs`). The header of `check-budget.mjs` still calls the account JS class "PROPOSED, pending a decision" although the script reports it like the others; settle the open question in `docs/roadmap.md` and drop the wording.
-- **TB-046** (`apps/ui/playwright.config.ts`). At most ten pixels may differ in a pixel comparison. No hosted runner has drawn the screens under that limit yet: the first push with it shows whether one draws an edge its own way.
 - **TB-047** (`apps/ui/tests`). `marks.spec.ts`, `dialog-focus.spec.ts` and `chromium85.cjs` still name what they create by the millisecond alone, and `themes.ts` keeps its own copy of `unique` (`tests/unique.ts`).
 - **TB-044** (`.github/workflows/ci.yml`). The docs-only job, image publishing and the weekly advisory lookup have never run: each is proven only by the first push, tag or Monday that starts it.
 - **TB-050** (`crates/api/src/images.rs`). `requests_for_one_copy_share_a_run` failed once on a busy machine (two runs where one was expected) and passed ten reruns: it counts on 1,000 `yield_now` calls being enough for the second request to arrive.
@@ -447,4 +443,3 @@ The review read some parts only in passing, or not at all:
 - **Plugins:** the example plugins and the test plugin in `plugin-api/` weren't read.
 - **Unit tests:** the test modules inside the crates were only sampled.
 - **Web UI:** the admin libraries, invites, test email, folder picker, plugin and Activity pages, the sign-up, password and setup flows, Security, and the filter builder were read quickly, without running the app.
-- **Windows:** the CI job that lints and tests on Windows hasn't run since it started covering every push.

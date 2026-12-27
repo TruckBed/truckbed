@@ -503,6 +503,18 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **Managing plugins reaches what plugins hold:** a plugin's saved settings, its keys included, are given to whatever is installed under its id, and a key stays when another of the plugin's settings changes, the address beside it included. `manage_plugins` is therefore also access to every key a plugin was given. Rejected: a manifest marker that ties a secret to an address, and asking for every secret again when any setting changes. Neither closes anything while the same permission can replace the plugin's code.
 - **Examples:** a webhook notifier, Wikidata metadata, and TheTVDB metadata with the owner's own key (a plugin setting). There is no project TVDB key.
 
+### A failed metadata lookup is tried again
+
+*2026-12-27*
+
+- **Decision** *(planned)*: when a metadata plugin's lookup for a title fails, the title keeps what it has, counts as refreshed, and gets a next try for that plugin. A scan refreshes the title again once that time has passed.
+- **How often** *(planned)*: the waits are 1, 2, 4, 8 and 16 hours. When the try after the last wait fails too, the title stops waiting until someone refreshes it or its library's metadata.
+- **A plugin that keeps failing rests** *(planned)*: after three failed lookups in a row it isn't asked for ten minutes, and titles refreshed meanwhile get a next try as if it had failed. Then one lookup is tried.
+- **A plugin that is turned on, or whose settings are saved,** *(planned)* has its waiting titles tried at the next scan. Removing it forgets them.
+- **Why:** a failure is usually the plugin's service, not the title, and a failed lookup can take the plugin's whole request time. Asking again at every scan would look up every title at every scan while a plugin is misconfigured.
+- **Rejected:** marking the title as not refreshed (every scan asks every provider again), and a time limit per plugin kept in memory (a restart forgets it, and one title a working plugin can't read is asked for forever).
+- **Consequences:** a try is a whole refresh of the title, the built-in provider included. A title waits for the first scan after its time, so with scans six hours apart the first tries come with each scan.
+
 ### Plugin routes
 
 *2026-12-07*
