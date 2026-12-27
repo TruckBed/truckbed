@@ -1,6 +1,6 @@
 # DESIGN.md — TruckBed UI Source of Truth
 
-> **Status:** Living document. Version 0.72.
+> **Status:** Living document. Version 0.73.
 > **Audience:** Human contributors *and* AI agents.
 > **Rule zero:** If code and this document disagree, this document wins. Fix the code, or open a PR to change this document. Never silently diverge.
 
@@ -249,14 +249,14 @@ Grids are fluid: cards have a **min width** and fill columns; never fixed column
 Sizes in px; `tokens.css` says what each is for.
 - **Controls:** `--control-sm/md/lg` 32/40/48, `--hit-min` 44 (the smallest touch target), `--icon-sm/md/lg` 16/20/24, `--avatar-lg` 80.
 - **Lines:** `--hairline` 1 (every divider and border), `--focus-ring` 2 (§12.3), `--selection-ring` 3, `--progress-h` 3, `--mark-h` 3 (the bar that marks what is on or current), `--tone-edge` none (the border of what is set apart only by its tone, drawn in the contrast modes, §13).
-- **Shell:** `--sidebar-w` 240, `--sidebar-w-collapsed` 72, `--topbar-h` 56, `--tabbar-h` 64 (0 when a shell draws the bar), `--banner-h` (`--control-sm` while the offline banner shows, else 0), `--page-gutter` 16, 32 from 900, 48 from 1600.
+- **Shell:** `--sidebar-w` 240, `--sidebar-w-collapsed` 72, `--nav-row-h` `--control-md` (a sidebar entry), `--topbar-h` 56, `--tabbar-h` 64 (0 when a shell draws the bar), `--banner-h` (`--control-sm` while the offline banner shows, else 0), `--page-gutter` 16, 32 from 900, 48 from 1600.
 - **Cards:** `--poster-min`/`-max` 140 (160 from 900)/200, `--landscape-min`/`-max` 240 (280 from 900)/360, `--card-scale` 1.03, `--row-pad-top` 8 (room for that growth and the focus ring).
 - **Widths:** `--dialog-w` 480, `--dialog-w-wide` 720, `--measure` 70ch (running text), `--measure-wide` 760 (a column of settings, panels or details). Every other set width has a token too.
 - **Screen edges:** `--overscan-x`/`-y` 0, and `--safe-top/right/bottom/left` (notch, status and gesture bars: a shell's own values from `ShellBridge.safeArea`, else `env(safe-area-inset-*)`).
 - **MUST:** Anything placed at a screen edge adds that edge's safe-area inset and overscan margin. A surface may run through the overscan margin to the edge; what it holds stays inside.
 - **MUST:** What sticks under the top bar uses `--sticky-top` (bar, inset, overscan, banner), never `--topbar-h` alone. Save bars, toasts and selection bars sit on `--edge-bottom` (overscan, inset, tab bar).
 - **10-foot mode** (`html[data-tv]`, §12.4) overrides the tokens in one block: the root font size is 150% and px sizes scale ×1.5 with it. A new width token gets its 10-foot value there.
-- Not ×1.5: `--card-scale` 1.08, `--row-pad-top` 24, `--page-gutter` 32, overscan 5vw/5vh; hairline and rings stay.
+- Not ×1.5: `--card-scale` 1.08, `--row-pad-top` 24, `--page-gutter` 32, `--nav-row-h` `--control-lg`, overscan 5vw/5vh; hairline and rings stay.
 - Components don't test for 10-foot mode in CSS beyond these tokens, except to place things inside the overscan margin.
 
 ### 4.10 Iconography
@@ -277,7 +277,7 @@ Sizes in px; `tokens.css` says what each is for.
 - **Brand:** the shell, the signed-out pages and the browser tab show the server's name with the owner's logo, or TruckBed's mark without one. It links home. A logo is as tall as the mark and never stretched.
 - **TruckBed's mark** is a fox curled up in a truck bed. Below about 48px it is the fox alone on a dark square, because the truck doesn't read.
 - The last name and logo are remembered, so a visit doesn't show TruckBed's first and swap.
-- **Sidebar** (`md`+): Home, Search, each library, Playlists, your smart views, then the pages plugins add. Collapsible to icons, remembered; collapsed by default at `md`. It's for watching only: settings and admin pages are reached from the profile menu. It is a column from the screen's edge at every size: in 10-foot mode its surface runs through the overscan margin, and its entries stay inside.
+- **Sidebar** (`md`+): Home, Search, each library, Playlists, your smart views, then the pages plugins add. Collapsible to icons, remembered; collapsed by default at `md`. It's for watching only: settings and admin pages are reached from the profile menu. It is a column from the screen's edge at every size, and an entry's fill reaches as near the column's edges as on a desktop. In 10-foot mode the column and the fills run through the overscan margin; icons and labels stay inside it. The list keeps room for an entry's whole focus ring.
 - **Phone tab bar** (`xs`/`sm`): max 5 items: Home, Search, Libraries, Profile. Overflow goes in Profile, which covers both settings areas; playlists, smart views and plugin pages are reached through Libraries.
 - **The current tab** has a bar in `--accent` at the tab bar's top edge (`--mark-h`), and its icon and label are `--text-1`; the others are `--text-2`. It stays current on every page reached through it.
 - Tapping a tab opens its first page; again, it scrolls to the top.
@@ -589,7 +589,7 @@ No hover-dependent UI. Swipe for rows, long-press for a card's menu.
 ### 12.4 TV / D-pad / gamepad (10-foot mode)
 - No text-heavy UIs, no hover, no tiny targets, no right-click-only actions.
 - **Mode, per device.** It belongs to the screen, not the account, so it's kept in the browser: Automatic (on when the browser is a TV or the shell says so), On or Off in My settings → Display. `?tv=1`, `?tv=0`, `?tv=auto` in any URL set it too. It is `data-tv` on `<html>`.
-- **Look.** Type, controls, icons and cards scale through tokens (§4.9.1); a component sized in rem grows with its text. A focused card grows by `--card-scale` with the focus ring. The shell keeps 5% in from every edge; the sidebar's surface runs to the edges, and its entries keep the 5%.
+- **Look.** Type, controls, icons and cards scale through tokens (§4.9.1); a component sized in rem grows with its text. A focused card grows by `--card-scale` with the focus ring. The shell keeps 5% in from every edge; the sidebar's surface and its entries' fills run to the edge, and its icons and labels keep the 5%.
 - **Spatial navigation** (`lib/spatialNav.ts`): arrows move focus to the nearest focusable element in that direction. With nothing focused, the first press enters the page at its first card or the element marked as the way in (`data-nav-entry`).
 - Moves stay inside the topmost open dialog, and never happen while typing or in a widget with its own arrow keys. Up/Down leave a horizontal slider or a select instead of changing it.
 - Up/Down stay in a grid while it goes on that way, waiting for a row that isn't rendered yet: presses can outrun a virtualized grid. Where nothing lies further, the page scrolls.
@@ -792,3 +792,4 @@ A change to a UI rule bumps the version at the top and adds a row: date, what ch
 | 2026-12-26 | v0.70: §11 the system metrics and their settings are a section of Activity, not a page; §6.6 an open menu stays on screen when its button leaves it | A busy hour is explained by what was playing and scanning, which was on another page; a table's column menu followed its button out of view as columns were added |
 | 2026-12-26 | v0.71: §4.8 `--z-raised`; §6.2 a card that has grown is drawn over the cards beside it | In 10-foot mode a focused wide card reaches past the gap, and the card after it was drawn over its edge and its focus ring |
 | 2026-12-27 | v0.72: §4.9.1, §5.1, §12.4 in 10-foot mode the sidebar is a column from the screen's edge, its entries inside the overscan margin | Owner review: as a panel floating inside the margin it looked clunky; flush, as on a desktop |
+| 2026-12-27 | v0.73: §4.9.1 `--nav-row-h`; §5.1, §12.4 a sidebar entry's fill reaches the column's edges in 10-foot mode too and is taller there; the list keeps room for the focus ring | Owner review: entries inset by the margin looked like they were floating in the column; the ring of a focused entry was cut off at its sides at every size |

@@ -177,6 +177,24 @@ test("sidebar collapse is remembered", async ({ page }) => {
   await sidebar.getByRole("button", { name: /Collapse sidebar|Expand sidebar/ }).click();
 });
 
+test("the sidebar's list keeps room for an entry's whole focus ring", async ({ page }) => {
+  test.skip(isPhone(page), "phones use the tab bar");
+  await signIn(page);
+  await page.goto("/");
+  const entry = page.getByRole("complementary", { name: "Navigation" }).getByRole("navigation").getByRole("link").first();
+  await expect(entry).toBeVisible();
+  // The list scrolls, so it shows nothing outside its own box: the ring lies around the entry,
+  // its offset and its width away.
+  const room = await entry.evaluate((link) => {
+    const list = link.closest("nav")!;
+    const [inner, outer] = [link.getBoundingClientRect(), list.getBoundingClientRect()];
+    const ring = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--focus-ring")) * 2;
+    return { ring, left: inner.left - outer.left, right: outer.left + list.clientWidth - inner.right, top: inner.top - outer.top };
+  });
+  expect(room.ring, "the ring's reach, in px").toBeGreaterThan(0);
+  expect(Math.min(room.left, room.right, room.top), `room around the first entry: ${JSON.stringify(room)}`).toBeGreaterThanOrEqual(room.ring);
+});
+
 test("typing in a search box that updates the URL keeps focus", async ({ page }) => {
   await signIn(page);
   // Slower than the title search's debounce, so every keystroke rewrites the URL.

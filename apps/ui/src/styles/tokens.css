@@ -157,6 +157,8 @@
   --mark-h: 3px;
   --sidebar-w: 240px;
   --sidebar-w-collapsed: 72px;
+  /* The height of an entry in the sidebar. */
+  --nav-row-h: var(--control-md);
   --topbar-h: 56px;
   --tabbar-h: 64px;
   /* The offline banner's height while it shows (`data-offline` on <html>, below); 0 otherwise. */
@@ -288,6 +290,7 @@ html[data-tv] {
   --mark-h: 5px;
   --sidebar-w: 360px;
   --sidebar-w-collapsed: 108px;
+  --nav-row-h: var(--control-lg);
   --topbar-h: 84px;
   --poster-min: 240px;
   --poster-max: 300px;

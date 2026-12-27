@@ -137,13 +137,23 @@ html[data-tv] .column {
   white-space: nowrap;
 }
 
+/* An entry's fill starts as close to the screen's edge as on a desktop, through a TV's overscan
+   margin; its icon and label start inside the margin. The list scrolls, which would cut off an
+   entry's focus ring at the list's edges: `--ring-room` is the room it keeps for the ring, taken
+   back by the margins. */
 .sideNav {
+  --ring-room: calc(var(--focus-ring) * 2);
+
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: var(--space-4);
   overflow-y: auto;
-  inline-size: 100%;
+  align-self: flex-start;
+  inline-size: calc(100% + var(--overscan-x) + var(--ring-room) * 2);
+  margin: calc(var(--ring-room) * -1);
+  margin-inline-start: calc((var(--overscan-x) + var(--ring-room)) * -1);
+  padding: var(--ring-room);
 }
 
 .sideList {
@@ -156,8 +166,8 @@ html[data-tv] .column {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-block-size: var(--control-md);
-  padding-inline-start: var(--space-3);
+  min-block-size: var(--nav-row-h);
+  padding-inline-start: calc(var(--space-3) + var(--overscan-x));
   padding-inline-end: var(--space-3);
   border-radius: var(--radius-md);
   color: var(--text-2);
@@ -167,11 +177,9 @@ html[data-tv] .column {
 
 .collapsed .sideLink {
   justify-content: center;
-  inline-size: var(--control-lg);
   block-size: var(--control-lg);
-  margin-inline-start: auto;
-  margin-inline-end: auto;
-  padding: 0;
+  padding-inline-start: var(--overscan-x);
+  padding-inline-end: 0;
 }
 
 .sideLink:hover {

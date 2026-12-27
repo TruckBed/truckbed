@@ -52,14 +52,17 @@ test("10-foot mode switches on for a TV, and the screens stay clean", async ({ p
   await page.goto("/");
   await expect(page.getByRole("heading", { name: /Recently added/ }).first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.hasAttribute("data-tv"))).toBe(true);
-  // Text ×1.5 through the root size. The sidebar's surface runs to the screen's edges; what it
-  // holds keeps 5% in from them, like the rest of the shell.
+  // Text ×1.5 through the root size. The sidebar's surface runs to the screen's edges, and an
+  // entry's fill nearly so; icons and labels keep 5% in from them, like the rest of the shell.
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("24px");
   const sidebar = page.getByRole("complementary", { name: "Navigation" });
   const surface = (await sidebar.boundingBox())!;
   expect({ x: surface.x, y: surface.y, height: surface.height }, "the sidebar's surface").toEqual({ x: 0, y: 0, height: 1080 });
-  const held = await sidebar.locator("a, button").evaluateAll((controls) => {
-    const boxes = controls.map((control) => control.getBoundingClientRect());
+  const entry = (await sidebar.getByRole("navigation").getByRole("link", { name: "Home", exact: true }).boundingBox())!;
+  expect(entry.x, "an entry's fill, from the left edge").toBeLessThan(1920 * 0.05 / 2);
+  expect(surface.width - entry.x - entry.width, "an entry's fill, from the column's other edge").toBeCloseTo(entry.x, 0);
+  const held = await sidebar.locator("a > *, button > *").evaluateAll((parts) => {
+    const boxes = parts.map((part) => part.getBoundingClientRect());
     return {
       left: Math.min(...boxes.map((box) => box.left)),
       top: Math.min(...boxes.map((box) => box.top)),
