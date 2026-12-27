@@ -65,6 +65,9 @@ function MenuPopup({ trigger, children, align = "end", side = "bottom", label, o
           side={side}
           sideOffset={6}
           collisionPadding={8}
+          // On screen also when its button isn't: a column the table's menu adds pushes the button
+          // out of view, and the menu would follow it there.
+          sticky="always"
           aria-label={label}
           onCloseAutoFocus={(e) => {
             const to = focusOnClose?.();

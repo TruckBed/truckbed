@@ -273,7 +273,7 @@ test("a click below a graph reaches what it was aimed at when the graph's readou
     points: Array.from({ length: 31 }, (_, i) => ({ at: from + i * DAY_MS, ...point })),
   };
   await page.route("**/api/v1/system/metrics*", (route) => route.fulfill({ json: report }));
-  await page.goto("/admin/metrics?range=month");
+  await page.goto("/admin/activity?range=month");
   const graph = page.getByRole("slider", { name: "Data received" });
   await expect(graph).toBeVisible();
   await settled(page);

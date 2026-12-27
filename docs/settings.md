@@ -413,7 +413,7 @@ says so.
 a restart.
 
 The server measures its processor, memory, graphics card and network use every 10 seconds for
-the graphs on Server → Metrics. What it measures is what its environment shows it:
+the graphs on Server → Activity, under Metrics. What it measures is what its environment shows it:
 
 - **Processor and memory:** in a container, the container's own share (its cgroup), and the
   memory total is the container's limit when one is set (`--memory`, `mem_limit`), otherwise

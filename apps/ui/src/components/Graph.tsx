@@ -23,7 +23,7 @@ const W = 1000;
 const H = 100;
 
 /**
- * A line graph of one measurement over time (DESIGN.md §11, Server → Metrics), drawn as the
+ * A line graph of one measurement over time (DESIGN.md §11, Server → Activity), drawn as the
  * UI's own SVG: no chart library. Points further apart than `gapMs` have a gap between them.
  * The graph is a horizontal slider in ARIA terms: it starts on the newest point, and Left,
  * Right, Home and End move through the points, each read out as its time and value. Hovering
