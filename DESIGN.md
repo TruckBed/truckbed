@@ -1,6 +1,6 @@
 # DESIGN.md — TruckBed UI Source of Truth
 
-> **Status:** Living document. Version 0.69.
+> **Status:** Living document. Version 0.70.
 > **Audience:** Human contributors *and* AI agents.
 > **Rule zero:** If code and this document disagree, this document wins. Fix the code, or open a PR to change this document. Never silently diverge.
 
@@ -535,11 +535,13 @@ The arrows do the same on the scrub bar (on a TV `↑/↓` leave it, §12.4); on
 | Area | Pages |
 |---|---|
 | My settings | Profile, Security, Playback, Subtitles, Display, Devices, History |
-| Server | General, Appearance, Libraries, Users, Roles, Transcoding, Playback, Networking, Plugins, Notifications, Activity, Statistics, Metrics, Logs, About |
+| Server | General, Appearance, Libraries, Users, Roles, Transcoding, Playback, Networking, Plugins, Notifications, Activity, Statistics, Logs, About |
 
 - **Which Server pages a role opens:** a page opens for any setting on it, or for the permission its content needs, and shows the parts the role holds (§2.4). If the settings can't be loaded the page says so, never "You don't have access to this".
 - **Layout:** sub-nav (area name, search, page list) left of the page from `md` up. On phones the area's URL *is* the page list, and the back link (§5.1) leads from each page to it.
 - **Server pages are generated from the settings schema** (`SchemaForm`), one page per `x-category`; a category the UI doesn't know gets its own page. A page that also manages things shows them first and its settings below. A plugin's settings use the same form.
+- **Activity's sections**, each only for who holds what it needs: library scans and the full library index (`manage_libraries`), what is playing (`manage_users`), and Metrics (the `metrics` area). Any one of them opens the page.
+- **Metrics**, under the playbacks that explain it: a graph per measurement, the time range in the section's actions and in the URL, then the settings of the `metrics` category, which has no page of its own.
 - **Each page:** common options first, then one collapsed **Advanced** section (§2.3).
 - **Field anatomy:** label, one-line plain-language description, then a quiet line: the default, whether it applies after a restart or a metadata refresh, "Learn more" for a technical option, and Reset to default when the value differs. A list is a mono text area, one entry per line.
 - **A setting an environment variable fixes** is read-only and names the variable.
@@ -786,3 +788,4 @@ A change to a UI rule bumps the version at the top and adds a row: date, what ch
 | 2026-12-25 | v0.67: §11 removing a passkey asks for the current password | For an account whose only second step is a passkey, one request from an open session turned two-step sign-in off |
 | 2026-12-25 | v0.68: §7.4 Fix match, a dialog on a movie's or series' page, and where a match came from | A wrong match could only be fixed on the server's disk, which the people who notice it often can't reach |
 | 2026-12-26 | v0.69: §5.1 nothing in the bars moves when a deferred piece arrives; §9 plugin scripts that can't be loaded say so in a toast, once per page load; §11.1 asking again who is signed in keeps the page; §12.4 where the neighbor of a removed control is looked for | The account button came late and pushed its neighbors away from under a press; the scripts failed without a word; coming back to the tab emptied the sign-in page; after a row had arrived above, focus jumped to another row |
+| 2026-12-26 | v0.70: §11 the system metrics and their settings are a section of Activity, not a page | A busy hour is explained by what was playing and scanning, which was on another page |

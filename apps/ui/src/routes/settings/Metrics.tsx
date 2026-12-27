@@ -1,9 +1,10 @@
+import { useLayoutEffect, useRef } from "react";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { RANGES, useMetrics, type MetricPoint, type MetricsRange, type MetricsReport } from "@/api/metrics";
 import { Graph, type GraphPoint } from "@/components/Graph";
 import { Notice } from "@/components/Notice";
-import { Page } from "@/components/Page";
+import { Section } from "@/components/Page";
 import { Select } from "@/components/Select";
 import { Delayed, SkeletonText } from "@/components/Skeleton";
 import { EmptyState, ErrorState } from "@/components/States";
@@ -34,18 +35,28 @@ function useRange(): [MetricsRange, (r: MetricsRange) => void] {
 }
 
 /**
- * Server → Metrics (DESIGN.md §11), for the `metrics` area: the server's processor, memory,
- * graphics card and network use over the last hour, day, week or 30 days, one graph each,
- * fetched again whenever the server takes a sample; then the `[metrics]` settings.
+ * The Metrics section of Server → Activity (DESIGN.md §11), rendered only for the `metrics`
+ * area: the server's processor, memory, graphics card and network use over the last hour, day,
+ * week or 30 days, one graph each, fetched again whenever the server takes a sample; then the
+ * `[metrics]` settings.
  */
-export default function MetricsPage() {
+export function MetricsSection() {
   const { t } = useTranslation();
   const [range, setRange] = useRange();
   const report = useMetrics(range);
   const label = { hour: t("metrics.hour"), day: t("metrics.day"), week: t("metrics.week"), month: t("metrics.month") } satisfies Record<MetricsRange, string>;
+  // The graphs push the settings down when they arrive: one that has the focus by then (a link
+  // or a search result led to it) stays on screen.
+  const settings = useRef<HTMLDivElement>(null);
+  const arrived = report.data !== undefined;
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (arrived && focused && settings.current?.contains(focused)) focused.scrollIntoView({ block: "center" });
+  }, [arrived]);
   return (
-    <Page
-      title={t("server.metrics")}
+    <Section
+      title={t("metrics.title")}
+      id="activity-metrics"
       actions={<Select aria-label={t("metrics.range")} value={range} onValueChange={(v) => isRange(v) && setRange(v)} options={RANGES.map((r) => ({ value: r, label: label[r] }))} />}
     >
       {report.error && !report.data ? (
@@ -57,8 +68,10 @@ export default function MetricsPage() {
       ) : (
         <Graphs report={report.data} />
       )}
-      <SettingsForm category="metrics" page="metrics" />
-    </Page>
+      <div ref={settings}>
+        <SettingsForm category="metrics" page="activity" />
+      </div>
+    </Section>
   );
 }
 

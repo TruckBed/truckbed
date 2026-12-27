@@ -1,4 +1,5 @@
-/* Server → Metrics (DESIGN.md §11): the graphs, two side by side where there's room. */
+/* The Metrics section of Server → Activity (DESIGN.md §11): the graphs, two side by side where
+   there's room. */
 
 .graphs {
   display: grid;

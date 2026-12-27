@@ -892,7 +892,6 @@ export const en = {
     plugins: "Plugins",
     activity: "Activity",
     statistics: "Statistics",
-    metrics: "Metrics",
     logs: "Logs",
     about: "About",
     notifications: "Notifications",

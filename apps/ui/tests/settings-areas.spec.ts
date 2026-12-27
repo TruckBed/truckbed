@@ -26,7 +26,6 @@ const PAGES = {
   notifications: "Notifications",
   activity: "Activity",
   statistics: "Statistics",
-  metrics: "Metrics",
   logs: "Logs",
   about: "About",
 } as const;
@@ -36,8 +35,8 @@ const PAGE_IDS = Object.keys(PAGES) as PageId[];
 const AREAS = ["server", "sign_in", "email", "library", "metadata", "transcoding", "playback", "plugins", "metrics", "logs", "notifications", "appearance"] as const;
 type Area = (typeof AREAS)[number];
 
-/** Something the settings search and the palette can find, what finds it, and the area it takes. */
-const FINDS: { title: string; query: string; area: Area | "any" }[] = [
+/** Something the settings search and the palette can find, what finds it, the area it takes and, for a setting on a page not named like its category, that page. */
+const FINDS: { title: string; query: string; area: Area | "any"; on?: PageId }[] = [
   { title: "Server name", query: "TRUCKBED__SERVER__NAME", area: "server" },
   { title: "Restart now", query: "Restart now", area: "server" },
   { title: "Anyone can create an account", query: "TRUCKBED__AUTH__OPEN_SIGNUP", area: "sign_in" },
@@ -48,7 +47,7 @@ const FINDS: { title: string; query: string; area: Area | "any" }[] = [
   { title: "Highest quality", query: "TRUCKBED__TRANSCODING__MAX_HEIGHT", area: "transcoding" },
   { title: "Bitrate limit for remote streams", query: "TRUCKBED__PLAYBACK__REMOTE_MAX_BITRATE_MBPS", area: "playback" },
   { title: "Allow plugin scripts", query: "TRUCKBED__PLUGINS__ALLOW_SCRIPTS", area: "plugins" },
-  { title: "Record system metrics", query: "TRUCKBED__METRICS__ENABLED", area: "metrics" },
+  { title: "Record system metrics", query: "TRUCKBED__METRICS__ENABLED", area: "metrics", on: "activity" },
   { title: "Log detail", query: "TRUCKBED__LOGGING__LEVEL", area: "logs" },
   { title: "Add destination", query: "Add destination", area: "notifications" },
   { title: "Custom themes", query: "Custom themes", area: "appearance" },
@@ -61,18 +60,19 @@ const CASES: Case[] = [
   { name: "only email", areas: ["email"], pages: ["users", "about"] },
   // The sign-in settings are on two pages.
   { name: "only sign_in", areas: ["sign_in"], pages: ["users", "networking", "about"] },
+  { name: "only metrics", areas: ["metrics"], pages: ["activity", "about"] },
   { name: "only logs", areas: ["logs"], pages: ["logs", "about"] },
   { name: "only notifications", areas: ["notifications"], pages: ["notifications", "about"] },
   { name: "only appearance", areas: ["appearance"], pages: ["appearance", "about"] },
   {
     name: "every area but server",
     areas: AREAS.filter((a) => a !== "server"),
-    pages: ["appearance", "libraries", "users", "transcoding", "playback", "networking", "plugins", "notifications", "metrics", "logs", "about"],
+    pages: ["appearance", "libraries", "users", "transcoding", "playback", "networking", "plugins", "notifications", "activity", "logs", "about"],
   },
   {
     name: "every area",
     areas: AREAS,
-    pages: ["general", "appearance", "libraries", "users", "transcoding", "playback", "networking", "plugins", "notifications", "metrics", "logs", "about"],
+    pages: ["general", "appearance", "libraries", "users", "transcoding", "playback", "networking", "plugins", "notifications", "activity", "logs", "about"],
   },
   { name: "every area and permission", areas: AREAS, permissions: ["manage_users", "manage_libraries", "manage_plugins"], pages: PAGE_IDS },
 ];
@@ -117,10 +117,12 @@ for (const { name, areas, permissions = [], pages } of CASES) {
       if (pages.length > 0)
         await test.step("the settings search", async () => {
           const search = page.getByRole("searchbox", { name: "Search Server" });
-          for (const { title, query, area } of FINDS) {
+          for (const { title, query, area, on } of FINDS) {
             await search.fill(query);
             await expect(page.getByRole("heading", { name: `Settings matching “${query}”` })).toBeVisible();
-            await expect(page.getByRole("main").getByRole("link").filter({ has: page.getByText(title, { exact: true }) }), `searching for ${title}`).toHaveCount(holds(area) ? 1 : 0);
+            const found = page.getByRole("main").getByRole("link").filter({ has: page.getByText(title, { exact: true }) });
+            await expect(found, `searching for ${title}`).toHaveCount(holds(area) ? 1 : 0);
+            if (on && holds(area)) await expect(found, `the page ${title} is on`).toHaveAttribute("href", new RegExp(`^/admin/${on}\\?field=`));
           }
         });
 
@@ -133,10 +135,11 @@ for (const { name, areas, permissions = [], pages } of CASES) {
           await idle(page);
           await expect(option(page, palette, PAGES[id], "Server settings"), `${PAGES[id]} in the palette`).toHaveCount(pages.includes(id) ? 1 : 0);
         }
-        for (const { title, query, area } of FINDS) {
+        for (const { title, query, area, on } of FINDS) {
           await input.fill(query);
           await idle(page);
           await expect(option(page, palette, title, "Server ›"), `${title} in the palette`).toHaveCount(holds(area) ? 1 : 0);
+          if (on && holds(area)) await expect(option(page, palette, title, `Server › ${PAGES[on]}`), `the page the palette names for ${title}`).toHaveCount(1);
         }
         await input.fill("Restart the server");
         await idle(page);

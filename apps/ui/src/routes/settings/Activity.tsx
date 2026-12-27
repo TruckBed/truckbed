@@ -17,22 +17,24 @@ import { toast } from "@/components/Toast";
 import "@/i18n/admin";
 import { errorText } from "@/lib/errors";
 import { episodeLabel, formatClock, formatDate, joinMeta } from "@/lib/format";
-import { useCan } from "@/lib/session";
+import { useCan, useHolds } from "@/lib/session";
 import { settle } from "@/lib/settle";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { IndexProgress } from "@/routes/admin/IndexProgress";
 import { ScanProgress } from "@/routes/admin/ScanProgress";
 import shared from "@/styles/shared.module.css";
+import { MetricsSection } from "./Metrics";
 import s from "./Ops.module.css";
 
 /**
- * Server → Activity (DESIGN.md §9 "long-running work", §10): library scans with determinate
- * progress and the full library index with Pause / Resume (for `manage_libraries`), and what's
+ * Server → Activity (DESIGN.md §9 "long-running work", §10, §11): library scans with determinate
+ * progress and the full library index with Pause / Resume (for `manage_libraries`); what's
  * playing right now, direct play included (for `manage_users`): who, on which device, from
  * where, since when and how, with a way to message a viewer, message everyone watching, or
- * stop a stream with an optional message. A remote stream (from outside the local networks) is
- * marked, since it counts toward its account's remote stream limit. Updates live (events),
- * polling as a fallback.
+ * stop a stream with an optional message; and how busy that keeps the server, with the settings
+ * for recording it (`Metrics.tsx`, for the `metrics` area). A remote stream (from outside the
+ * local networks) is marked, since it counts toward its account's remote stream limit. Updates
+ * live (events), polling as a fallback.
  */
 
 /** The longest message to a player, as the server allows it. */
@@ -57,9 +59,11 @@ function titleOf(x: ActiveSession): string {
 
 export default function Activity() {
   const { t } = useTranslation();
-  // Scans and the index are library work; what's playing belongs to whoever manages users.
+  // Scans and the index are library work; what's playing belongs to whoever manages users; the
+  // metrics have a settings area of their own.
   const seesLibraryWork = useCan("manage_libraries");
   const seesPlayback = useCan("manage_users");
+  const seesMetrics = useHolds("metrics");
   const activity = useActivity(seesLibraryWork);
   const libraries = useLibraries();
   const lm = useLibraryMutations();
@@ -253,6 +257,7 @@ export default function Activity() {
           )}
         </Section>
       )}
+      {seesMetrics && <MetricsSection />}
       {stopping && <StopDialog session={stopping} onClose={() => setStopping(null)} />}
       {messaging && <MessageDialog to={messaging} watching={sessions.data?.length ?? 0} onClose={() => setMessaging(null)} />}
     </Page>

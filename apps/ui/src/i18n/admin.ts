@@ -756,6 +756,7 @@ export const enAdmin = {
     userNotFoundBody: "They may have been deleted.",
   },
   metrics: {
+    title: "Metrics",
     range: "Time range",
     hour: "Last hour",
     day: "Last 24 hours",

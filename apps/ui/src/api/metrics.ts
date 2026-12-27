@@ -5,8 +5,8 @@ import { keys } from "./keys";
 
 /**
  * System metrics (docs/decisions.md, "System metrics"): the server's CPU, memory, graphics
- * card and bandwidth use for Server → Metrics (the `metrics` area). Kept out of `queries.ts`
- * so only that page downloads it.
+ * card and bandwidth use for the Metrics section of Server → Activity (the `metrics` area). Kept
+ * out of `queries.ts` so only that page downloads it.
  */
 
 type Schemas = components["schemas"];

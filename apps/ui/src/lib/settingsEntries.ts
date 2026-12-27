@@ -66,9 +66,8 @@ const SERVER_PAGES = {
   networking: [],
   plugins: ["manage_plugins"],
   notifications: ["notifications"],
-  activity: ["manage_libraries", "manage_users"],
+  activity: ["manage_libraries", "manage_users", "metrics"],
   statistics: ["manage_users"],
-  metrics: ["metrics"],
   logs: ["logs"],
   about: ["any_area"],
 } as const satisfies Record<string, readonly Need[]>;
@@ -78,9 +77,15 @@ type ServerPageId = keyof typeof SERVER_PAGES;
 /** Whether `id` is a Server page the UI knows (one that some role opens). */
 export const isServerPage = (id: string): id is ServerPageId => Object.prototype.hasOwnProperty.call(SERVER_PAGES, id);
 
+/** Settings categories without a page of their own: their settings are on the page that shows what they are about. */
+const PAGE_OF_CATEGORY: ReadonlyMap<string, ServerPageId> = new Map([["metrics", "activity"]]);
+
+/** The Server page a settings category is on: the one named like it, unless `PAGE_OF_CATEGORY` says another. */
+const pageOf = (category: string): string => PAGE_OF_CATEGORY.get(category) ?? category;
+
 /** Server pages the user's role opens, in sub-nav order; categories the UI doesn't know follow. */
 export const serverPages = (t: TFunction, view: SettingsView | undefined, can: Access) => {
-  const withSettings = new Set(managedFields(view, can).map((f) => f.category));
+  const withSettings = new Set(managedFields(view, can).map((f) => pageOf(f.category)));
   const labels: Record<ServerPageId, string> = {
     general: t("server.general"),
     appearance: t("server.appearance"),
@@ -94,7 +99,6 @@ export const serverPages = (t: TFunction, view: SettingsView | undefined, can: A
     notifications: t("server.notifications"),
     activity: t("server.activity"),
     statistics: t("server.statistics"),
-    metrics: t("server.metrics"),
     logs: t("server.logs"),
     about: t("server.about"),
   };
@@ -103,7 +107,7 @@ export const serverPages = (t: TFunction, view: SettingsView | undefined, can: A
     return needs.some(can) || withSettings.has(id);
   };
   const known = (Object.keys(SERVER_PAGES) as ServerPageId[]).filter(opens).map((id) => ({ id, label: labels[id] }));
-  return [...known, ...extraCategories(view, can, isServerPage).map((c) => ({ id: c.id, label: c.title }))];
+  return [...known, ...extraCategories(view, can, (category) => isServerPage(pageOf(category))).map((c) => ({ id: c.id, label: c.title }))];
 };
 
 /** Whether the user can restart the server from here: their role allows it, and the server can. */
@@ -112,7 +116,7 @@ export const canRestart = (view: SettingsView | undefined, can: Access): boolean
 /** What the Server area's search finds for this user: each entry needs what its page part does. */
 export const serverEntries = (t: TFunction, view: SettingsView | undefined, can: Access): SearchEntry[] => {
   const settings: SearchEntry[] = managedFields(view, can).map((f) => ({
-    page: f.category,
+    page: pageOf(f.category),
     id: f.id,
     title: f.title,
     description: f.schema.description,
