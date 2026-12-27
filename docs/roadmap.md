@@ -370,9 +370,6 @@ Problems found by a review of the whole repository in December 2026 and still pr
 
 ### Server (Rust crates and the plugin API)
 
-**Fix first**
-- **RUST-072** (`crates/metadata/src/lib.rs`, `with_plugin_metadata`). A plugin's failed lookup is reported by the host (`Lookup::retry`), but the refresh doesn't act on it: the title counts as refreshed and the plugin isn't asked again until the next full refresh. Marking the title to be fetched again at once would look up every title at every scan while a plugin is misconfigured. Store a next-try time per title and plugin instead, and say so in `docs/plugins.md`.
-
 **Smaller**
 - **RUST-075** (`crates/transcode`). Reproduced and left: HEVC with parameter sets inside the stream is tagged `hvc1` with them left in. Removing them breaks files whose sets change midway, and ffmpeg 9.1 removes them by itself for MPEG-TS input: try such a file before an ffmpeg upgrade. No player is known to fail; Apple devices weren't tried. Without the last frame's time, a file whose sound or subtitles run over 6 s past the video can still list a segment that is never made.
 - **RUST-077** (`crates/settings/src/lib.rs`, `crates/server/src/startup.rs`). Reported while fixing, not re-checked: a plugin's text setting that looks like a number still arrives from the environment as a number; two servers that share only a custom `transcoding.transcode_dir` aren't noticed; the sign-in throttle keeps a typed name of any length for a minute.
@@ -380,6 +377,7 @@ Problems found by a review of the whole repository in December 2026 and still pr
 - **RUST-089** (`crates/api/src/routes/settings.rs`). Read in the code, not run: saving a settings section and an import write the file first; a client that goes away right then can leave the change out of the history and out of the running server, as a plugin's settings save did.
 - **RUST-090** (`crates/api/src/routes/plugins.rs`, `crates/settings`). Reported while fixing, not re-checked: a plugin's settings page still answers 400 `invalid_settings` for a broken config file, where the settings routes answer 500 `config_unreadable`; where the file is broken is read out of the settings crate's error text; the "unknown field" wording is written twice (`crates/api/src/extract.rs`, `crates/api/src/routes/settings.rs`); and the problems list says nothing of a broken config file.
 - **RUST-091** (`crates/library/src/scan.rs`). Seen in a probe, not re-checked: a link directly in a library's folder to a folder that can't be opened makes the whole library count as unreadable. walkdir gives that error no path and depth 1, which `is_of_root` takes for the folder's own. Tell the two apart (the link can be looked at by itself), with a test beside `links_are_followed_and_a_dangling_one_costs_only_itself`.
+- **RUST-092** (`crates/plugin-host/src/lib.rs`). Reported while fixing, not re-checked: a metadata lookup that is stopped because the plugin's settings were saved, or it was turned on again, counts as failed for its title, which then waits an hour instead of being tried at the next scan. Leave a stopped lookup's title due at once.
 
 ### Web UI logic (API hooks, player, platform, tooling)
 
