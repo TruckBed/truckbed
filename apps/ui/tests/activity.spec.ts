@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { audit, signIn } from "./fixtures";
 import { test } from "./test";
-import { opened, settled } from "./wait";
+import { idle, opened, settled } from "./wait";
 
 /**
  * Server → Activity (DESIGN.md §10): what's playing with Message and Stop in reach at every
@@ -122,6 +122,26 @@ test("the other columns are a choice in the columns menu", async ({ page }, info
   await page.keyboard.press("Escape");
   await expect(header("Device")).toHaveCount(1);
   await expect(table.getByRole("row").filter({ hasText: "viewer-1" })).toContainText("Living room TV · TruckBed Web");
+});
+
+test("the columns menu stays on screen while the columns it adds push its button out of view", async ({ page }) => {
+  await openActivity(page);
+  // By its label: the page behind a phone's sheet has no roles.
+  const button = page.getByLabel("Columns", { exact: true }).and(page.locator("button"));
+  await button.click();
+  const chooser = page.getByRole("menu").or(page.getByRole("dialog", { name: "Columns" }));
+  await opened(chooser);
+  for (const name of ["Network", "Device", "Address", "Started", "Quality", "Converter speed", "Progress"]) {
+    const entry = chooser.getByRole("menuitemcheckbox", { name, exact: true }).or(chooser.getByRole("checkbox", { name, exact: true }));
+    await entry.click();
+    await expect(entry).toBeChecked();
+    // The menu looks for its button again by itself, up to a second later, and at once when the window changes size.
+    await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+    await idle(page);
+    await expect(chooser, `the menu once ${name} is a column`).toBeInViewport({ ratio: 1 });
+  }
+  await expect(button).toHaveCount(1);
+  await expect(button).not.toBeInViewport();
 });
 
 /** Activity with the library index in this state. */
