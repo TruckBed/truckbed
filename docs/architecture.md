@@ -45,6 +45,7 @@ From the original brief ([`IDEA.md`](IDEA.md)):
 - **One server per folder:** the server locks its data and cache folders (`truckbed.lock` in each) and takes its port before it changes anything, so a second one started by mistake ends with an error and the running one isn't touched. The operating system drops the locks with the process, so a crash leaves nothing to clean up.
 - **Event bus:** a tokio broadcast bus (`crates/events`) carries events such as `ItemAdded`, `PlaybackProgress` and `UserCreated`. Server features, the live event stream (`GET /events`) and plugins all subscribe to it.
 - **Notifications** (`crates/notifications`) follow the bus too. Each event that can notify becomes one message, queued for the destinations that want it (rows in the database); a worker delivers the bounded queue with a few retries, so nothing that causes a notification waits for it ([decision](decisions.md#notifications-are-built-in)).
+- **System metrics** (`crates/metrics`): a sampler reads CPU, memory and GPU use and counts the bytes the server receives and sends, every 10 seconds. It writes the samples to the database about once a minute and averages those older than a day into 5-minute points ([decision](decisions.md#system-metrics)).
 
 ### Deployment
 
@@ -167,6 +168,7 @@ truckbed/
 │   ├── transcode/             # playback decision, ffmpeg driver, GPU backends, HLS sessions, ABR ladder
 │   ├── auth/                  # passwords, sessions, TOTP, passkeys, email
 │   ├── notifications/         # notifications: bus events to Discord, ntfy, Telegram, email, webhooks
+│   ├── metrics/               # system metrics: CPU, memory, GPU and bandwidth sampling
 │   ├── settings/              # settings registry and schema export
 │   └── plugin-host/           # wasmtime host: sandbox, manifests, capabilities, events, tasks, routes
 ├── plugin-api/                # WIT interface, Rust SDK, example and test plugins (MIT OR Apache-2.0, own workspace)
