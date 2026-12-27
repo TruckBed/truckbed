@@ -6,12 +6,11 @@ When work changes the status of an area, update this file in the same commit.
 
 ## Before the first release
 
-*Proposed list, for the maintainer to edit.* The first tagged release is the server and the web UI. The Android shell, the desktop and TV apps, Intel QSV and further plugin UI extensions wait until after it.
+*Proposed list, for the maintainer to edit.* The first tagged release is the server and the web UI. The Android shell, the desktop and TV apps, Intel QSV, the Seerr plugin and further plugin UI extensions wait until after it.
 
 - [ ] **Use it for real:** the release image on a real library for a week, with one TV, one phone and one slow connection. Each "not tried" line under [Open items by feature](#open-items-by-feature) is either tried or moved to after the release, and one real message goes through each kind of notification destination.
 - [ ] **Release mechanics:** the tag scheme and a changelog (see [Known issues](#known-issues)).
 - [ ] **Compatibility starts at the first tag:** apply the [policy](decisions.md#api-and-bridge-compatibility-policy) from that tag on.
-- [ ] **The Seerr plugin moves out** *(planned)*: to a repository of its own, with `dev/seerr-test`, once the plugin interface is frozen ([decision](decisions.md#the-seerr-plugin)). Until then nothing is added to it.
 - [ ] **Decide the size budgets** ([open question](#open-questions)).
 
 ## Audit: medium findings *(planned)*
@@ -168,7 +167,7 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 - On a TV the arrows can't leave a plugin page; Back does.
 - Other open clients see a plugin's new extensions at their next load or return to the app.
 
-**Later:** auth providers (LDAP, OIDC), and installing from repositories with signing.
+**Later:** auth providers (LDAP, OIDC), installing from repositories with signing, and the Seerr plugin again, in a repository of its own ([decision](decisions.md#the-seerr-plugin)).
 
 ### Player and platform interfaces
 
@@ -352,17 +351,6 @@ Decisions: [slots](decisions.md#transcode-slots), [local and remote](decisions.m
 - TruckBed's own mark (`DESIGN.md` §5.1) has been looked at in TruckBed Dark only: not in a light or an animated theme, where the truck's white fills and black outlines sit on other backgrounds.
 - First-run setup hasn't been looked at with the whole mark, and no pixel baseline covers it or the signed-out pages; the branding spec checks the mark's size and shape on one signed-out page.
 - The README's logo is one file for light and dark pages: its name is white letters with a black outline, where the drawing has plain black letters. The letters are outlines made from Adwaita Sans, compared with the drawing by eye.
-
-### Seerr requests in search
-
-Decisions: [the plugin](decisions.md#the-seerr-plugin), [results name their title](decisions.md#slot-results-name-the-title-they-are). [Reference](plugins.md#example-plugins).
-
-- Tried in a desktop browser with the dark theme only: the Requests page hasn't been looked at in a light theme, on a phone or in 10-foot mode.
-- The plugin's texts are English; it gets the viewer's language and uses it only for Seerr's titles.
-- A request can't be cancelled from the Requests page, and the page has no posters (a plugin approved for any host gets no picture hosts in a page).
-- 4K requests and picking seasons aren't offered.
-- The offline checks run the plugin against a mock Seerr; the test against a real one (`seerr_live`, with `dev/seerr-test`) is run by hand.
-- `dev/seerr-test` keeps its state in the checkout that first ran `up`; run from a second checkout while that container exists, it fails at setup.
 
 ## Open questions
 

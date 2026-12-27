@@ -177,7 +177,7 @@ truckbed/
 ├── openapi.json               # GENERATED, committed, checked in CI
 ├── settings.schema.json       # GENERATED, committed, checked in CI
 ├── docker/                    # release Dockerfile, entrypoint, compose examples (VAAPI, NVIDIA)
-├── dev/                       # dev entry point (dev/truckbed), dev image, scripts, sample media, dev/hwtest, dev/seerr-test
+├── dev/                       # dev entry point (dev/truckbed), dev image, scripts, sample media, dev/hwtest
 └── docs/                      # architecture, decisions, roadmap, settings and plugin references, screenshots
 ```
 
@@ -202,4 +202,3 @@ truckbed/
   - a test build of the release image on the same pushes and PRs, started once to see it report healthy;
   - the multi-arch release image on `v*` tags and on demand.
 - **Hardware tests:** CI encodes in software only. `dev/hwtest vaapi` runs the GPU tests on a real render node, `dev/hwtest vaapi <ssh host>` on another machine's AMD or Intel card, and `dev/hwtest nvenc [ssh host]` on an NVIDIA card. The remote runs use a small container with the release image's ffmpeg and drivers.
-- **A test Seerr:** `dev/seerr-test` runs a throwaway Seerr in a container on 127.0.0.1, set up without a person or a media server, with test accounts for the Seerr plugin's account matching. It has no download services, so a request can't fetch anything. It needs the internet (Seerr's TMDB data), so the offline checks don't use it.

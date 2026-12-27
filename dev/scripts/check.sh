@@ -126,12 +126,11 @@ full_check() {
 
     step "tests (with those that need ffmpeg, ffprobe and the built plugins)"
     # The tests that need those are #[ignore]d, so a plain `cargo test` shows them as ignored
-    # instead of passed. Four stay out, by name: two need a GPU (dev/hwtest runs them), one needs
-    # the network, one needs the network and dev/seerr-test.
+    # instead of passed. Three stay out, by name: two need a GPU (dev/hwtest runs them), one needs
+    # the network.
     TRUCKBED_SAMPLE_MEDIA=/state/media TRUCKBED_TEST_PLUGINS="${CARGO_TARGET_DIR:-target}/plugins/wasm32-wasip2/release" \
         cargo test --workspace --locked --tests -- --include-ignored \
-        --skip vaapi_transcodes_on_the_gpu --skip nvenc_transcodes_on_the_gpu --skip wikidata_live \
-        --skip seerr_live
+        --skip vaapi_transcodes_on_the_gpu --skip nvenc_transcodes_on_the_gpu --skip wikidata_live
     # On their own: an example marked `ignore` isn't meant to compile, and --include-ignored would try.
     cargo test --workspace --locked --doc
 

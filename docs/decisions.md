@@ -565,15 +565,15 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 
 *2026-12-11*
 
-- **Decision:** `plugin-api/examples/seerr` adds Seerr's results to search with a Request action, and a Requests page with the viewer's own requests and their status.
+- **Decision:** the Seerr plugin adds Seerr's results to search with a Request action, and a Requests page with the viewer's own requests and their status.
 - **Whose request:** the Seerr user whose name or email address matches the TruckBed account's username, so that user's quotas and approval rules apply. With no match, or more than one, the request is refused with a message that says so.
 - **How:** the plugin sends the admin API key with Seerr's `X-API-User` header. Naming the user in the request's body instead counts against their quota but approves the request as the key's admin.
 - **Names are trusted:** whoever can pick a TruckBed username can request as the Seerr user of that name. A plugin isn't told an account's email address.
 - **Rejected:** filing unmatched accounts' requests under the API key's owner, and filing every request under it (Seerr approves an admin's requests by itself).
 - **Series:** Request asks for all seasons; for a partially available series, Seerr files the missing ones.
 - **One admin API key** and the Seerr address are the plugin's settings; the address is the admin's, so the plugin asks for any host.
-- **Testing:** `dev/seerr-test` runs a throwaway Seerr with no download services attached, so a request there can't fetch anything.
-- **Its place** *(planned)*: the plugin and `dev/seerr-test` move to a repository of their own when the plugin interface is frozen at the first release, which also shows the SDK working from outside this tree. Until then nothing is added to the plugin.
+- **Testing:** a script beside the plugin runs a throwaway Seerr with no download services attached, so a request there can't fetch anything.
+- **Its place:** out of the tree, with its test script, at the tag `archive/seerr-plugin`. It returns *(planned)* as a repository of its own once the plugin interface is frozen at the first release, which also shows the SDK working from outside this tree.
 
 ## UI
 
