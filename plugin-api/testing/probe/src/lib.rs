@@ -106,6 +106,8 @@ impl Plugin for Probe {
     }
 
     fn lookup(query: LookupQuery) -> Result<Option<ItemMetadata>, String> {
+        // Counts every lookup, so tests can tell the server didn't ask.
+        count("lookups")?;
         if query.title == "Unknown" {
             return Ok(None);
         }
@@ -138,10 +140,7 @@ impl Plugin for Probe {
 
     fn handle(request: routes::Request) -> Result<routes::Response, String> {
         // Counts every call, so tests can tell the server answered without calling it.
-        let calls = storage::get_string("http_calls")
-            .and_then(|n| n.parse::<u32>().ok())
-            .unwrap_or(0);
-        storage::set("http_calls", (calls + 1).to_string().as_bytes())?;
+        count("http_calls")?;
         let echo = || {
             routes::Response::json(
                 200,
@@ -214,6 +213,14 @@ impl Plugin for Probe {
             _ => Ok(routes::Response::not_found()),
         }
     }
+}
+
+/// Adds one to the number stored under `key`.
+fn count(key: &str) -> Result<(), String> {
+    let calls = storage::get_string(key)
+        .and_then(|n| n.parse::<u32>().ok())
+        .unwrap_or(0);
+    storage::set(key, (calls + 1).to_string().as_bytes())
 }
 
 /// The `search_results` slot's answer for `q`: three items, each showing one part of the

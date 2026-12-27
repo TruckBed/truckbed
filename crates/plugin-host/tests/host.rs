@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use truckbed_db::{Db, plugins as db};
+use truckbed_core::model::{ItemKind, LibraryKind};
+use truckbed_db::{Db, items, libraries, lookup_retries, now_ms, plugins as db};
 use truckbed_events::{Event, EventBus};
 use truckbed_plugin_host::{
     CallError, Capabilities, Limits, LookupQuery, MediaKind, PluginError, PluginHost, PluginState,
@@ -1128,26 +1129,155 @@ async fn a_failed_lookup_asks_for_another_try() {
     assert_eq!(lookup.retry, ["probe"]);
 }
 
-/// A plugin that has only failed for longer than the limit has no titles kept for it, until
-/// it answers again.
-#[tokio::test]
-#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
-async fn a_plugin_that_only_fails_stops_asking_for_another_try() {
-    let f = fixture(Limits {
-        lookup_retry: Duration::ZERO,
-        ..Limits::default()
-    })
-    .await;
+/// A host with the probe running.
+async fn asked_probe(limits: Limits) -> Fixture {
+    let f = fixture(limits).await;
     f.host.install(plugin("probe")).await.unwrap();
     f.host.enable("probe", asked()).await.unwrap();
-    let lookup = f.host.lookup(&movie("Unavailable")).await;
-    assert!(lookup.found.is_empty() && lookup.retry.is_empty());
+    f
+}
+
+/// Looks titles up one after another: whether each one is to be looked up again. The probe
+/// fails for "Unavailable", finds nothing for "Unknown" and knows every other title.
+async fn retries(f: &Fixture, titles: &[&str]) -> Vec<bool> {
+    let mut retries = Vec::new();
+    for title in titles {
+        retries.push(f.host.lookup(&movie(title)).await.retry == ["probe"]);
+    }
+    retries
+}
+
+/// How many lookups have reached the probe.
+async fn lookups(f: &Fixture) -> Option<String> {
+    stored(f, "lookups").await
+}
+
+/// After three failed lookups in a row a plugin isn't asked for a while. Its titles are kept
+/// for another try meanwhile, and it stays on.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
+async fn a_plugin_that_keeps_failing_rests() {
+    let f = asked_probe(Limits::default()).await;
+    assert_eq!(retries(&f, &["Unavailable"; 3]).await, [true; 3]);
+    assert_eq!(lookups(&f).await.as_deref(), Some("3"));
+    let lookup = f.host.lookup(&movie("Big Buck Bunny")).await;
+    assert!(lookup.found.is_empty());
+    assert_eq!(lookup.retry, ["probe"]);
+    assert_eq!(lookups(&f).await.as_deref(), Some("3"), "it wasn't asked");
+
+    assert!(f.host.has_metadata_providers());
     let info = f.host.info("probe").await.unwrap();
     assert_eq!(info.state, PluginState::Enabled);
     assert_eq!(
         info.error.as_deref(),
         Some("the probe has no answer right now")
     );
+}
+
+/// The lookups that wait behind the third failure don't reach the plugin either.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
+async fn lookups_made_at_once_stop_at_the_third_failure() {
+    let f = asked_probe(Limits::default()).await;
+    let host = Arc::new(f.host);
+    let mut lookups = tokio::task::JoinSet::new();
+    for _ in 0..10 {
+        let host = host.clone();
+        lookups.spawn(async move { host.lookup(&movie("Unavailable")).await.retry });
+    }
+    assert_eq!(lookups.join_all().await, vec![["probe"]; 10]);
+    let reached = db::storage_get(&f.db, "probe", "lookups").await.unwrap();
+    assert_eq!(reached.as_deref(), Some(&b"3"[..]));
+}
+
+/// Here the rest is over as soon as it begins.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
+async fn a_plugin_is_asked_again_after_its_rest() {
+    let f = asked_probe(Limits {
+        lookup_rest: Duration::ZERO,
+        ..Limits::default()
+    })
+    .await;
+    assert_eq!(retries(&f, &["Unavailable"; 5]).await, [true; 5]);
+    assert_eq!(lookups(&f).await.as_deref(), Some("5"));
+    assert_eq!(f.host.lookup(&movie("Heat")).await.found.len(), 1);
+}
+
+/// Only failures in a row make a plugin rest. "Not found" is an answer like any other.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
+async fn an_answer_between_failures_starts_the_count_again() {
+    let f = asked_probe(Limits::default()).await;
+    for answered in ["Heat", "Unknown"] {
+        let titles = ["Unavailable", "Unavailable", answered];
+        assert_eq!(retries(&f, &titles).await, [true, true, false]);
+    }
+    assert_eq!(retries(&f, &["Unavailable"; 3]).await, [true; 3]);
+    assert_eq!(lookups(&f).await.as_deref(), Some("9"));
+    assert_eq!(retries(&f, &["Heat"]).await, [true], "it rests");
+    assert_eq!(lookups(&f).await.as_deref(), Some("9"));
+}
+
+/// Turning a plugin on and saving its settings end its rest and have the titles that wait for
+/// it tried at the next scan; those that wait for another plugin go on waiting. Removing it
+/// forgets its titles.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
+async fn a_plugin_turned_on_or_given_settings_is_asked_at_once() {
+    let f = asked_probe(Limits::default()).await;
+    f.host.install(plugin("webhook")).await.unwrap();
+    let library = libraries::create(&f.db, "M", LibraryKind::Movies, &[]);
+    let library = library.await.unwrap();
+    // A title waits for each plugin, for longer than this test takes.
+    let mut titles = Vec::new();
+    for id in ["probe", "webhook"] {
+        let item = items::ScannedItem {
+            library_id: library,
+            parent_id: None,
+            kind: ItemKind::Movie,
+            identity: id,
+            title: id,
+            year: None,
+            index_number: None,
+            index_number_end: None,
+            path: None,
+        };
+        let (item, _) = items::upsert_scanned(&f.db, &item).await.unwrap();
+        items::set_metadata(&f.db, item, &items::ItemMetadata::default())
+            .await
+            .unwrap();
+        titles.push(item);
+    }
+    let wait = async || {
+        for (item, plugin) in titles.iter().zip(["probe", "webhook"]) {
+            let plugin = [plugin.to_owned()];
+            lookup_retries::record(&f.db, *item, &plugin, &[3_600_000; 9], now_ms())
+                .await
+                .unwrap();
+        }
+    };
+    let due = async || -> Vec<i64> {
+        let due = items::needing_metadata(&f.db, library).await.unwrap();
+        due.iter().map(|i| i.id).collect()
+    };
+
+    for change in ["turned on", "settings saved"] {
+        wait().await;
+        assert_eq!(retries(&f, &["Unavailable"; 4]).await, [true; 4]);
+        assert_eq!(retries(&f, &["Heat"]).await, [true], "it rests");
+        assert_eq!(due().await, Vec::<i64>::new());
+        if change == "turned on" {
+            f.host.enable("probe", asked()).await.unwrap();
+        } else {
+            f.host.reload_settings("probe").await;
+        }
+        assert_eq!(due().await, titles[..1], "{change}");
+        assert_eq!(retries(&f, &["Heat"]).await, [false], "{change}");
+    }
+
+    f.host.remove("probe").await.unwrap();
+    assert_eq!(due().await, Vec::<i64>::new());
 }
 
 #[tokio::test]

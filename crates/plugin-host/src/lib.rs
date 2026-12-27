@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, watch};
-use truckbed_db::{Db, items, libraries, meta, plugins as db, users};
+use truckbed_db::{Db, items, libraries, lookup_retries, meta, plugins as db, users};
 use truckbed_events::{Event, EventBus};
 
 pub mod manifest;
@@ -116,9 +116,8 @@ pub struct PluginInfo {
 pub struct Lookup {
     /// What each plugin that knows the title found, in id order.
     pub found: Vec<(String, ItemMetadata)>,
-    /// Plugins whose lookup failed, which means "try again later": the title should be looked
-    /// up again. One that has done nothing but fail for [`Limits::lookup_retry`] isn't among
-    /// them, so a plugin that never works doesn't have every title refreshed with each scan.
+    /// Plugins whose lookup failed, or that weren't asked because they are resting
+    /// ([`Limits::lookup_rest`]), in id order: the title is to be looked up again later.
     pub retry: Vec<String>,
 }
 
@@ -156,18 +155,21 @@ pub struct PluginHost {
 /// The host's locks, in the order they are taken. A path that needs two takes the earlier one
 /// first; none takes them the other way round.
 ///
-/// 1. `changes` (async): which plugins there are and whether each one is on, in the database
+/// 1. [`Loaded::lookup_turn`] (async): one metadata lookup of a plugin at a time. Only lookups
+///    take it, before they call the plugin and until its answer is counted, so the ones that
+///    wait behind the failure that makes it rest don't reach it.
+/// 2. `changes` (async): which plugins there are and whether each one is on, in the database
 ///    and in memory together. Held by everything that changes either (install, remove, the
 ///    end of a rescan, enable, disable, new settings, turning a plugin off after crashes), so
 ///    those happen one after another. Held only for short database and file operations: files
 ///    are read and compiled before it's taken, and no plugin is called under it.
-/// 2. [`Loaded::sandbox`] (async): one plugin's instance. Whoever holds it is the plugin's
+/// 3. [`Loaded::sandbox`] (async): one plugin's instance. Whoever holds it is the plugin's
 ///    one call at a time, so it's the one lock that is held for as long as a call takes. Who
 ///    waits for it with `changes` held has ended the plugin's [`Run`] first
 ///    ([`Loaded::stop`]), so the wait is over in moments. A call lets go of it before it takes
 ///    `changes` to record a failure. An update holds the new version's while it stops the old
 ///    one ([`Inner::replace_plugins`]); nothing takes those two the other way round.
-/// 3. `plugins`, then [`Loaded::status`], and `broken` (sync): the values themselves. Held for
+/// 4. `plugins`, then [`Loaded::status`], and `broken` (sync): the values themselves. Held for
 ///    a read or a write, never across an await.
 struct Inner {
     runtime: Arc<Runtime>,
@@ -230,6 +232,8 @@ struct Loaded {
     status: Mutex<Status>,
     /// Its instance between calls. Empty before the first call, during one and after a crash.
     sandbox: tokio::sync::Mutex<Option<Instance>>,
+    /// Held by its metadata lookup.
+    lookup_turn: tokio::sync::Mutex<()>,
     /// Its event queue, when it provides `events`. An update takes the queue over.
     events: Option<mpsc::Sender<Queued>>,
     bus: EventBus,
@@ -269,8 +273,38 @@ struct Status {
     settings: Result<Value, String>,
     error: Option<String>,
     traps: u32,
-    /// Since when its metadata lookups have done nothing but fail.
-    lookups_failing_since: Option<Instant>,
+    failed_lookups: FailedLookups,
+}
+
+/// A plugin's metadata lookups that failed in a row.
+#[derive(Debug, Clone, Default)]
+struct FailedLookups {
+    count: u32,
+    /// When the last one failed.
+    last: Option<Instant>,
+}
+
+impl FailedLookups {
+    /// Counts a lookup that ended at `now`. An answer ("not found" is one) starts over; a
+    /// lookup that was stopped says nothing about the plugin.
+    fn add<T>(&mut self, result: &Result<T, CallError>, now: Instant) {
+        match result {
+            Ok(_) => *self = Self::default(),
+            Err(CallError::Stopped) => {}
+            Err(_) => {
+                self.count = self.count.saturating_add(1);
+                self.last = Some(now);
+            }
+        }
+    }
+
+    /// Whether the plugin rests at `now`: [`Limits::lookup_failures`] or more lookups in a
+    /// row failed, the last one less than [`Limits::lookup_rest`] ago. The first failure
+    /// after a rest therefore begins the next one.
+    fn resting(&self, limits: &Limits, now: Instant) -> bool {
+        self.count >= limits.lookup_failures
+            && (self.last).is_some_and(|last| now.duration_since(last) < limits.lookup_rest)
+    }
 }
 
 /// What an admin approved, from the plugin's row.
@@ -287,7 +321,7 @@ impl Status {
             settings,
             error: row.last_error.clone(),
             traps: 0,
-            lookups_failing_since: None,
+            failed_lookups: FailedLookups::default(),
         }
     }
 
@@ -459,7 +493,7 @@ impl PluginHost {
     }
 
     /// Enables a plugin. `approved` must cover everything its manifest asks for: it's what
-    /// the admin was shown.
+    /// the admin was shown. The titles that wait for another lookup by it are due.
     pub async fn enable(
         &self,
         id: &str,
@@ -480,11 +514,12 @@ impl PluginHost {
                 status.granted = approved;
                 status.error = None;
                 status.traps = 0;
-                status.lookups_failing_since = None;
+                status.failed_lookups = FailedLookups::default();
                 // Restart it, so it runs with what was just approved.
                 status.end_run();
             }
             plugin.free_sandbox();
+            host.inner.retry_waiting_titles(&id).await;
             drop(changes);
             tracing::info!(plugin = id, "plugin enabled");
             host.info(&id).await
@@ -540,7 +575,8 @@ impl PluginHost {
     }
 
     /// The plugin's settings changed: they're checked again and it restarts with them. A call
-    /// that is under way is stopped, not waited for.
+    /// that is under way is stopped, not waited for. The titles that wait for another lookup
+    /// by it are due.
     pub async fn reload_settings(&self, id: &str) {
         let changes = self.inner.changes.lock().await;
         let Some(plugin) = self.loaded(id) else {
@@ -550,10 +586,11 @@ impl PluginHost {
         {
             let mut status = plugin.status.lock().expect("status lock");
             status.settings = resolved;
-            status.lookups_failing_since = None;
+            status.failed_lookups = FailedLookups::default();
             status.end_run();
         }
         plugin.free_sandbox();
+        self.inner.retry_waiting_titles(id).await;
         drop(changes);
     }
 
@@ -642,7 +679,8 @@ impl PluginHost {
     }
 
     /// Asks every running metadata plugin, in id order. A failure is logged and reported in
-    /// [`Lookup::retry`]; the other plugins are still asked.
+    /// [`Lookup::retry`]; the other plugins are still asked. A plugin that keeps failing rests
+    /// ([`Limits::lookup_rest`]): it is reported there without being asked.
     pub async fn lookup(&self, query: &LookupQuery) -> Lookup {
         let plugins: Vec<Arc<Loaded>> = self
             .inner
@@ -653,25 +691,28 @@ impl PluginHost {
             .filter(|p| p.manifest.provides("metadata") && p.running())
             .cloned()
             .collect();
+        let limits = self.inner.runtime.limits();
         let mut lookup = Lookup::default();
         for plugin in plugins {
+            let id = plugin.manifest.id.clone();
+            let _turn = plugin.lookup_turn.lock().await;
+            let resting = (plugin.status.lock().expect("status lock"))
+                .failed_lookups
+                .resting(limits, Instant::now());
+            if resting {
+                tracing::debug!(plugin = id, title = query.title, "not asked: it rests");
+                lookup.retry.push(id);
+                continue;
+            }
             let result = call(&self.inner.runtime, &self.inner.db, &plugin, async |s| {
                 s.lookup(query).await
             })
             .await;
-            let id = plugin.manifest.id.clone();
-            let failing_since = {
+            let rests = {
                 let mut status = plugin.status.lock().expect("status lock");
-                match &result {
-                    Ok(_) => status.lookups_failing_since = None,
-                    Err(CallError::Stopped) => {}
-                    Err(_) => {
-                        status
-                            .lookups_failing_since
-                            .get_or_insert_with(Instant::now);
-                    }
-                }
-                status.lookups_failing_since
+                let now = Instant::now();
+                status.failed_lookups.add(&result, now);
+                status.failed_lookups.resting(limits, now)
             };
             match result {
                 Ok(Some(metadata)) => lookup.found.push((id, metadata)),
@@ -682,10 +723,14 @@ impl PluginHost {
                         title = query.title,
                         "metadata lookup failed: {e}"
                     );
-                    let limit = self.inner.runtime.limits().lookup_retry;
-                    if failing_since.is_none_or(|since| since.elapsed() < limit) {
-                        lookup.retry.push(id);
+                    if rests {
+                        tracing::warn!(
+                            plugin = id,
+                            "its lookups keep failing: it isn't asked for metadata for {:?}",
+                            limits.lookup_rest
+                        );
                     }
+                    lookup.retry.push(id);
                 }
             }
         }
@@ -1089,6 +1134,7 @@ impl Inner {
             stamp,
             status: Mutex::new(Status::new(&row, settings)),
             sandbox: tokio::sync::Mutex::new(None),
+            lookup_turn: tokio::sync::Mutex::default(),
             events,
             bus: self.bus.clone(),
             changes: self.changes.clone(),
@@ -1100,6 +1146,18 @@ impl Inner {
             "plugin loaded"
         );
         Ok(loaded)
+    }
+
+    /// Has the next scan try the titles that wait for another lookup by this plugin. When that
+    /// can't be stored they keep their times: the change that asked for it is made already.
+    async fn retry_waiting_titles(&self, id: &str) {
+        let due = lookup_retries::due_now(&self.db, id, truckbed_db::now_ms()).await;
+        if let Err(e) = due {
+            tracing::warn!(
+                plugin = id,
+                "the titles waiting for it aren't tried sooner: {e}"
+            );
+        }
     }
 
     async fn resolve_settings(&self, manifest: &Manifest) -> Result<Value, String> {
@@ -1476,6 +1534,44 @@ mod tests {
             manifest::EVENT_KINDS,
             "manifest::EVENT_KINDS lists every event plugins get, in declaration order"
         );
+    }
+
+    #[test]
+    fn a_plugin_rests_while_its_lookups_keep_failing() {
+        let limits = Limits::default();
+        let (rest, moment) = (limits.lookup_rest, Duration::from_millis(1));
+        assert_eq!((limits.lookup_failures, rest.as_secs()), (3, 600));
+        let error: Result<(), _> = Err(CallError::Plugin("no".into()));
+        let crash: Result<(), _> = Err(CallError::Trap("no".into()));
+        let start = Instant::now();
+        let mut failed = FailedLookups::default();
+        failed.add(&error, start);
+        failed.add(&crash, start);
+        assert!(!failed.resting(&limits, start), "two failures");
+        // Whoever stopped a lookup did that, not the plugin.
+        failed.add(&Err::<(), _>(CallError::Stopped), start);
+        assert!(!failed.resting(&limits, start), "a lookup that was stopped");
+        failed.add(&error, start + moment);
+        let over = start + moment + rest;
+        assert!(failed.resting(&limits, start + moment));
+        assert!(failed.resting(&limits, over - moment));
+        assert!(!failed.resting(&limits, over), "one lookup is made");
+        failed.add(&Err::<(), _>(CallError::Stopped), over);
+        assert!(!failed.resting(&limits, over));
+
+        // It fails: the next rest begins at once.
+        failed.add(&error, over);
+        assert!(failed.resting(&limits, over + rest - moment));
+        assert!(!failed.resting(&limits, over + rest));
+        // It answers: three more failures are needed.
+        let again = over + rest;
+        failed.add(&Ok(()), again);
+        for _ in 0..2 {
+            failed.add(&error, again);
+            assert!(!failed.resting(&limits, again));
+        }
+        failed.add(&error, again);
+        assert!(failed.resting(&limits, again));
     }
 
     #[test]
