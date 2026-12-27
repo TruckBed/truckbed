@@ -442,16 +442,21 @@ pub async fn list_by_kind(db: &Db, library_id: i64, kind: ItemKind) -> Result<Ve
     rows.into_iter().map(Item::try_from).collect()
 }
 
-/// Items whose metadata was never fetched or is to be fetched again
-/// ([`clear_metadata_refreshed`]), oldest first. Missing ones wait until they are back.
+/// Items whose metadata was never fetched or is to be fetched again: because someone asked
+/// ([`clear_metadata_refreshed`]), or because a plugin's lookup failed and the time to try it
+/// again has come ([`crate::lookup_retries`]). Oldest first. Missing ones wait until they are
+/// back.
 pub async fn needing_metadata(db: &Db, library_id: i64) -> Result<Vec<Item>> {
     let rows: Vec<ItemRow> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {ITEM_COLUMNS} FROM items
-         WHERE library_id = ? AND (metadata_refreshed_at IS NULL OR metadata_wanted)
-           AND missing_since IS NULL
+         WHERE library_id = ? AND missing_since IS NULL
+           AND (metadata_refreshed_at IS NULL OR metadata_wanted
+                OR EXISTS (SELECT 1 FROM plugin_lookup_retries r
+                           WHERE r.item_id = items.id AND r.next_try_at <= ?))
          ORDER BY CASE kind WHEN 'series' THEN 0 WHEN 'movie' THEN 1 WHEN 'season' THEN 2 ELSE 3 END, id"
     )))
     .bind(library_id)
+    .bind(now_ms())
     .fetch_all(db.pool())
     .await?;
     rows.into_iter().map(Item::try_from).collect()

@@ -160,6 +160,15 @@ New events and new fields can appear in later versions; ignore what you don't kn
 
 A plugin that provides `metadata` is asked after the server's own sources (local NFO files, then TMDB) whenever an item's metadata is refreshed. It gets the item's kind, title, year, the ids already known, and for seasons and episodes the series' ids and numbers. What it returns fills fields the other sources left empty, adds ids (stored with the item), and suggests artwork, which the server downloads only from the plugin's approved hosts. With several metadata plugins, they're asked in id order and the first answer for a field wins.
 
+**When a lookup fails** (the plugin returns an error, crashes or runs out of time), the title keeps what it has, and that plugin is asked about it again later:
+
+- **When:** the first scan after 1 hour refreshes the title again, from all its sources. While the lookups keep failing, the next waits are 2, 4, 8 and 16 hours. When the try after the last one fails too, the title waits until someone refreshes it or its library's metadata.
+- **"Not found" is an answer** (`Ok(None)` in the SDK) and isn't tried again. Return an error only when asking later can help.
+- **A plugin that keeps failing rests:** after three failed lookups in a row, for whatever titles, it isn't asked for 10 minutes, not even about a single title someone refreshes by hand. Then one lookup is made, and if that fails, the plugin rests again.
+- **Titles refreshed while it rests** get a next try as if their lookup had failed.
+- **Turning the plugin on or saving its settings** ends its rest, and the next scan tries every title still waiting for it. A title that has stopped waiting needs a refresh.
+- **Turning it off or removing it:** removing it forgets its waiting titles. A title waiting for a plugin that is off is refreshed once more at its time and then stops waiting.
+
 ## Routes
 
 A plugin that provides `routes` answers HTTP requests at `/api/v1/plugins/<id>/http/<path>`, through its `routes` export (`handle` in the SDK). The manifest lists them:
@@ -411,6 +420,7 @@ Other open clients see a plugin's new extensions at their next load or when they
 | Plugin file | 64 MiB |
 | Memory per plugin | 128 MiB |
 | Time per call | manifest 5 s, event 60 s, metadata lookup 60 s, task 10 min, route 45 s (after waiting at most 10 s for the plugin to be free). Waiting counts: a plugin that sleeps past its time is stopped like one that computes, which counts as a crash |
+| Metadata lookups | after 3 failures in a row, none for 10 min ([when a lookup fails](#metadata)) |
 | Routes | 64 per plugin; requests up to 1 MiB, answers up to 16 MiB |
 | UI | one entry per slot, 8 pages and 4 scripts per plugin; titles of 60 (slots) and 40 (pages) characters; slot answers up to 512 KiB, with 50 items and 3 actions per item shown ([what the app does](#slots)); a page's document and a script up to 2 MiB; a page's requests through the bridge up to 1 MiB, answers up to 16 MiB, 6 at once; 5 toasts in 10 seconds |
 | HTTP | 30 s per request, and none runs into the last 5 s of its call: the plugin gets an error and can still finish; 16 MiB per response, 5 redirects; `http`/`https` only. An error about a request names its host and the cause, never the rest of the URL: a plugin's errors are shown on the dashboard and to its routes' callers, and logged |

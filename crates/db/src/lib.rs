@@ -26,6 +26,7 @@ pub mod history;
 pub mod images;
 pub mod items;
 pub mod libraries;
+pub mod lookup_retries;
 pub mod matches;
 pub mod media;
 pub mod meta;
@@ -1191,6 +1192,36 @@ mod tests {
         let heat = items::get(&db, 1).await.unwrap().unwrap();
         assert_eq!(heat.overview.as_deref(), Some("Robbers."));
         assert_eq!(heat.metadata_refreshed_at, Some(7));
+        db.close().await;
+    }
+
+    /// The lookup retries migration (0032) leaves every title as it was, waiting for no
+    /// plugin. One that is there already can wait like a new one.
+    #[tokio::test]
+    async fn titles_from_before_lookup_retries_wait_for_no_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("truckbed.db");
+        let old = create_before(&path, 32).await;
+        for statement in [
+            LIBRARY,
+            "INSERT INTO items (id, library_id, kind, identity, title, sort_title,
+                 metadata_refreshed_at, created_at, updated_at)
+             VALUES (1, 1, 'movie', 'm', 'Heat', 'heat', 7, 1, 1)",
+            "INSERT INTO plugins (id, version, manifest, enabled, installed_at, updated_at)
+             VALUES ('wikidata', '1.0.0', '{}', 1, 1, 1)",
+        ] {
+            sqlx::query(statement).execute(&old).await.unwrap();
+        }
+        old.close().await;
+
+        let db = Db::open(&path).await.unwrap();
+        assert!(items::needing_metadata(&db, 1).await.unwrap().is_empty());
+        lookup_retries::record(&db, 1, &["wikidata".into()], &[0], 1)
+            .await
+            .unwrap();
+        let waiting = items::needing_metadata(&db, 1).await.unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].metadata_refreshed_at, Some(7));
         db.close().await;
     }
 
