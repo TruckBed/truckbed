@@ -75,32 +75,32 @@ html[data-tv] .column {
 }
 
 /* ---- sidebar ---- */
+/* Its surface runs to the screen's edges, also through a TV's overscan margin, which what it
+   holds stays out of (DESIGN.md §4.9.1, §5.1). */
 .sidebar {
   position: fixed;
   z-index: var(--z-sidebar);
-  top: calc(var(--overscan-y) + var(--safe-top));
-  bottom: calc(var(--overscan-y) + var(--safe-bottom));
-  left: calc(var(--overscan-x) + var(--safe-left));
+  top: var(--safe-top);
+  bottom: var(--safe-bottom);
+  left: var(--safe-left);
   display: flex;
   flex-direction: column;
-  inline-size: var(--sidebar-w);
-  padding: var(--space-3) var(--space-3) var(--space-3);
+  inline-size: calc(var(--sidebar-w) + var(--overscan-x));
+  padding-block-start: calc(var(--space-3) + var(--overscan-y));
+  padding-block-end: calc(var(--space-3) + var(--overscan-y));
+  padding-inline-start: calc(var(--space-3) + var(--overscan-x));
+  padding-inline-end: var(--space-3);
   border: var(--tone-edge);
   background: var(--surface-1);
 
   [dir="rtl"] & {
     left: auto;
-    right: calc(var(--overscan-x) + var(--safe-right));
+    right: var(--safe-right);
   }
 }
 
-/* TV: the sidebar is a panel inside the safe area, like the rest of the shell. */
-html[data-tv] .sidebar {
-  border-radius: var(--radius-lg);
-}
-
 .collapsed .sidebar {
-  inline-size: var(--sidebar-w-collapsed);
+  inline-size: calc(var(--sidebar-w-collapsed) + var(--overscan-x));
   align-items: center;
 }
 

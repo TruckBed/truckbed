@@ -52,10 +52,23 @@ test("10-foot mode switches on for a TV, and the screens stay clean", async ({ p
   await page.goto("/");
   await expect(page.getByRole("heading", { name: /Recently added/ }).first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.hasAttribute("data-tv"))).toBe(true);
-  // Text ×1.5 through the root size; overscan-safe margins on the shell.
+  // Text ×1.5 through the root size. The sidebar's surface runs to the screen's edges; what it
+  // holds keeps 5% in from them, like the rest of the shell.
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("24px");
-  const sidebar = await page.getByRole("complementary", { name: "Navigation" }).boundingBox();
-  expect(sidebar!.x).toBeGreaterThanOrEqual(1920 * 0.05 - 1);
+  const sidebar = page.getByRole("complementary", { name: "Navigation" });
+  const surface = (await sidebar.boundingBox())!;
+  expect({ x: surface.x, y: surface.y, height: surface.height }, "the sidebar's surface").toEqual({ x: 0, y: 0, height: 1080 });
+  const held = await sidebar.locator("a, button").evaluateAll((controls) => {
+    const boxes = controls.map((control) => control.getBoundingClientRect());
+    return {
+      left: Math.min(...boxes.map((box) => box.left)),
+      top: Math.min(...boxes.map((box) => box.top)),
+      bottom: Math.max(...boxes.map((box) => box.bottom)),
+    };
+  });
+  expect(held.left, "what the sidebar holds, from the left edge").toBeGreaterThanOrEqual(1920 * 0.05 - 1);
+  expect(held.top, "what the sidebar holds, from the top edge").toBeGreaterThanOrEqual(1080 * 0.05 - 1);
+  expect(held.bottom, "what the sidebar holds, from the bottom edge").toBeLessThanOrEqual(1080 * 0.95 + 1);
   const axe = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
   expect(axe.violations.map((v) => v.id)).toEqual([]);
 });
