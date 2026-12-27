@@ -16,6 +16,8 @@
 .card:hover .media,
 .card:focus-within .media,
 .active .media {
+  /* Grown, it reaches past the gap onto the next card, which comes later and would be drawn over it. */
+  z-index: var(--z-raised);
   transform: scale(var(--card-scale));
 }
 

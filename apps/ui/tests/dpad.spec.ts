@@ -1,7 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import type { ItemSummary } from "@truckbed/api-client";
 import { WCAG_TAGS } from "./axe";
 import { signIn } from "./fixtures";
+import { drawn } from "./look";
 import { test } from "./test";
 import { settled } from "./wait";
 
@@ -298,6 +300,44 @@ test("D-pad: a card menu returns focus to its card when a row loads above it mea
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect.poll(() => focused(page), { message: `focus back on ${JSON.stringify(opener)}` }).toMatchObject({ href: opener.href, inMain: true });
   await expect(card).toBeFocused();
+});
+
+test("a focused card is drawn over both its neighbors, where it has grown onto them", async ({ page }) => {
+  await signIn(page);
+  // Three titles to continue: wide cards, which grow past the gap to the next one.
+  const latest = await page.request.get("/api/v1/items/latest?limit=3&libraryId=1");
+  expect(latest.status(), "latest").toBe(200);
+  const titles = (await latest.json()) as ItemSummary[];
+  expect(titles, "sample titles").toHaveLength(3);
+  await page.route("**/api/v1/items/resume*", (route) =>
+    route.fulfill({ json: titles.map((title) => ({ ...title, userData: { ...title.userData, positionMs: 5000, played: false } })) }),
+  );
+  await page.goto("/");
+  // A title to continue opens the player.
+  const cards = page.getByRole("region", { name: "Continue watching" }).locator("a[href^='/play/'][title]");
+  await expect(cards).toHaveCount(3);
+  await settled(page);
+  // The middle card, reached as a remote reaches it.
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
+  await expect(cards.nth(1)).toBeFocused();
+  await drawn(page);
+
+  // What is drawn on top just inside each side of the grown card: the card itself, or a neighbor.
+  const sides = await cards.evaluateAll((links) => {
+    const [before, card, after] = links.map((link) => ({ item: link.closest("li")!, at: link.getBoundingClientRect() }));
+    const middle = card!.at.top + card!.at.height / 2;
+    const own = (x: number) => card!.item.contains(document.elementFromPoint(x, middle));
+    return {
+      ontoTheOneBefore: before!.at.right - card!.at.left,
+      ontoTheOneAfter: card!.at.right - after!.at.left,
+      ownLeft: own(card!.at.left + 1),
+      ownRight: own(card!.at.right - 1),
+    };
+  });
+  expect(sides.ontoTheOneBefore, "how far the card has grown onto the one before it").toBeGreaterThan(1);
+  expect(sides.ontoTheOneAfter, "how far the card has grown onto the one after it").toBeGreaterThan(1);
+  expect({ left: sides.ownLeft, right: sides.ownRight }, "the grown card is on top at its own edges").toEqual({ left: true, right: true });
 });
 
 test("10-foot mode follows ?tv= and the Display setting, per device", async ({ page }) => {

@@ -123,6 +123,8 @@
   /* Behind its parent's content, inside an `isolation: isolate` box (hero backdrops). */
   --z-behind: -1;
   --z-base: 0;
+  /* Over its siblings: a card that has grown onto the ones beside it. */
+  --z-raised: 1;
   --z-sticky: 100;
   --z-sidebar: 200;
   --z-dropdown: 300;

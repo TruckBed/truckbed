@@ -1,6 +1,6 @@
 # DESIGN.md — TruckBed UI Source of Truth
 
-> **Status:** Living document. Version 0.70.
+> **Status:** Living document. Version 0.71.
 > **Audience:** Human contributors *and* AI agents.
 > **Rule zero:** If code and this document disagree, this document wins. Fix the code, or open a PR to change this document. Never silently diverge.
 
@@ -231,7 +231,7 @@ Elevation shows through the **surface** tones, not shadows: in a dark theme each
 - **Exception:** the backdrop of an animated theme (Section 4.2). Nothing else.
 
 ### 4.8 Z-index
-`--z-behind` -1 (only inside an `isolation: isolate` box, or on the page's own backdrop layers), `--z-base` 0, `--z-sticky` 100, `--z-sidebar` 200, `--z-dropdown` 300, `--z-overlay` 400, `--z-dialog` 500, `--z-toast` 600, `--z-player` 700, `--z-tooltip` 800. No other values.
+`--z-behind` -1 (only inside an `isolation: isolate` box, or on the page's own backdrop layers), `--z-base` 0, `--z-raised` 1 (a card that has grown onto the ones beside it), `--z-sticky` 100, `--z-sidebar` 200, `--z-dropdown` 300, `--z-overlay` 400, `--z-dialog` 500, `--z-toast` 600, `--z-player` 700, `--z-tooltip` 800. No other values.
 
 ### 4.9 Breakpoints
 | Name | Min width | Layout |
@@ -342,7 +342,7 @@ Header (title + primary action + view controls) → optional toolbar (filters, s
 
 - Title below artwork (1 line, ellipsis, full title in the tooltip), then a secondary line: year or "S2 · E5". Nothing else by default.
 - **Overlays on artwork** (only these): watched check or a series' unplayed count (top right), progress bar (bottom edge), and technical badges when the user enables them.
-- **Hover/focus:** slight scale (`--card-scale`), Play in the center, ⋯ at the top right in place of the check.
+- **Hover/focus:** slight scale (`--card-scale`), drawn over the cards beside it where it reaches them, Play in the center, ⋯ at the top right in place of the check.
 - **Touch:** no hover affordances, also not from the focus a tap leaves (`data-touch` on `<html>`): a tap anywhere on the artwork opens details, never Play. Long-press opens the menu.
 - **Keys on a focused card:** `W` toggles watched; `.`, the context-menu key or `Shift+F10` open the menu, and so does holding OK on a remote. A card is one tab stop; arrow keys move between cards. When the menu closes, focus goes back to the card.
 - **MUST:** All cards in a row share one aspect ratio.
@@ -790,3 +790,4 @@ A change to a UI rule bumps the version at the top and adds a row: date, what ch
 | 2026-12-25 | v0.68: §7.4 Fix match, a dialog on a movie's or series' page, and where a match came from | A wrong match could only be fixed on the server's disk, which the people who notice it often can't reach |
 | 2026-12-26 | v0.69: §5.1 nothing in the bars moves when a deferred piece arrives; §9 plugin scripts that can't be loaded say so in a toast, once per page load; §11.1 asking again who is signed in keeps the page; §12.4 where the neighbor of a removed control is looked for | The account button came late and pushed its neighbors away from under a press; the scripts failed without a word; coming back to the tab emptied the sign-in page; after a row had arrived above, focus jumped to another row |
 | 2026-12-26 | v0.70: §11 the system metrics and their settings are a section of Activity, not a page; §6.6 an open menu stays on screen when its button leaves it | A busy hour is explained by what was playing and scanning, which was on another page; a table's column menu followed its button out of view as columns were added |
+| 2026-12-26 | v0.71: §4.8 `--z-raised`; §6.2 a card that has grown is drawn over the cards beside it | In 10-foot mode a focused wide card reaches past the gap, and the card after it was drawn over its edge and its focus ring |
