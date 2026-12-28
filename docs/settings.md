@@ -364,6 +364,9 @@ sign-in page is *(planned)*.
   passwords or keys), library folders, plugins, server load, and the accounts that aren't
   visitors, without their email addresses. Not other visitors, the server log, the machine's
   folders or what plugins show.
+- **Look at first:** the addresses notifications go to (an email address, an ntfy topic) are among
+  what they see, and so is the history of settings changes. Take the Notifications area out of
+  the role below to hide the first.
 - **What a visitor may change:** only their own things: what they watched, playlists, views,
   preferences and their signed-in devices. Everything else is refused, their own name, picture
   and sign-in included.
