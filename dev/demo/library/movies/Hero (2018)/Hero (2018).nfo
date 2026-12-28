@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<movie>
+  <title>Hero</title>
+  <year>2018</year>
+  <premiered>2018-04-16</premiered>
+  <runtime>4</runtime>
+  <genre>Animation</genre>
+  <genre>Action</genre>
+  <genre>Adventure</genre>
+  <studio>Blender Studio</studio>
+  <plot>A man fights his way off a rocket high above the clouds to win back something small that glows. His barren home needs it. The film was drawn in 2D inside a 3D program, to show off its new pen. Made by the Blender Foundation and Daniel Martinez Lara, licensed CC BY 4.0.</plot>
+</movie>
