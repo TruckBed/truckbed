@@ -29,9 +29,6 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 **Wave 2**
 - **The screenshot command** (`dev/truckbed`, `docs/screenshots/`, `README.md`): `dev/truckbed screenshots` builds the library with stand-ins, fills a throwaway server and captures the README's images. Two runs in a row stay inside the threshold. It waits until [the library's content](#the-demo-library) is settled.
 
-**Wave 4**
-- **`truckbed-server prepare`** (`crates/server`, `start_playback`, `transcoding.prepared_dir`): the command, the list of request shapes, and the wiring to [the store in `crates/transcode`](#qualities-made-ahead-of-time). After `prepare`, every listed request plays with both caps at 0.
-
 **Wave 5**
 - **Activity names a prepared quality** (`apps/ui`): the label, and a logic spec that holds the player's quality table equal to the list of request shapes.
 - **The update script** (beside the demo's compose file): the script and its nightly systemd timer, proven against stand-ins for `docker`, `git` and `curl`: nothing to do, updated, and failed and put back.
@@ -40,7 +37,7 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 - **The `:edge` image** (`.github/workflows/ci.yml`): any time.
 - **The weekly screenshots job** (a workflow of its own): after the screenshot command.
 
-**A demo can go live without `prepare`,** once `:edge` is merged. It plays files as they are. A quality pick is refused and says so, and Netflix's two titles stay out ([why](#the-demo-library)).
+**A demo can go live** once `:edge` is merged. Until `prepare` has filled its folder it plays files as they are and a quality pick is refused and says so. Netflix's two titles stay out ([why](#the-demo-library)).
 
 **After each wave:** `dev/truckbed codegen` and the check on the merged tree, the *(planned)* marks removed from the decisions the wave built, and its lines deleted here.
 
@@ -379,16 +376,20 @@ Decisions: [visitors](decisions.md#demo-visitors), [what a visitor may read and 
 
 ### Qualities made ahead of time
 
-Decision: [qualities made ahead of time](decisions.md#qualities-made-ahead-of-time). Built in `crates/transcode`: the store, the lookup when a session is made with a file's key, and the making of one rendition. The rest is in the [demo plan](#demo-server-and-scripted-screenshots-planned).
+Decision: [qualities made ahead of time](decisions.md#qualities-made-ahead-of-time). Setting: [qualities made ahead of time](settings.md#qualities-made-ahead-of-time). Built: the store, the setting, `truckbed-server prepare` and playing from the store. Activity's own word for a prepared quality is in the [demo plan](#demo-server-and-scripted-screenshots-planned).
 
-- No server uses it: there is no `transcoding.prepared_dir`, no `truckbed-server prepare`, and `start_playback` passes no key. A request for qualities to switch between is still decided without looking at the store.
-- A making whose process is killed leaves its folder behind under a temporary name (`.<name>.<random>.making`). Nothing serves it, and nothing removes it.
+- A making whose process is killed leaves its folder behind under a temporary name (`.<name>.<random>.making`). Nothing serves it; the next `prepare` and `prepare --prune` remove it. Two `prepare` runs at once would remove each other's: nothing stops a second one.
 - Two files with the same name and size share a folder in the store.
 - A store emptied under a running playback: that playback's requests fail until it is started again. A segment deleted by hand answers 404, since the lookup reads the manifest and the init segment only.
 - The two ffmpeg builds tried (7.1 and 9.1) read different keyframe times from the same sample, so its copy was planned at 10448 and 10427 ms. A store made with one build may not match a server on the other. The cause wasn't looked into.
 - Sound tracks of an MPEG-TS source: two encoder runs wrote init segments that differ in 8 bytes of the sound track's description. Not decoded; the tests compare tracks, not bytes.
 - Only libx264 and stand-in scripts have made a rendition. No graphics card has.
-- Not measured: how long a prepared playback takes to start, and sizes on real films (the decision's 16 GB an hour is an estimate).
+- Not measured: how long a prepared playback takes to start, and sizes on real films. The one measurement is a 20-second test pattern: 11 times its own size.
+- Near-twin qualities: a quality picked from the menu caps the whole stream's bitrate, so its video is made once per sound beside it (7360k, 7808k and 8000k for one 1080p picture). Six of a test file's 33 folders were that one picture. Making the video apart from its sound would cut the store most.
+- The list of requests (`crates/server/src/prepare-shapes.json`) holds Chromium and Chromium 85 as captured, and Firefox and Safari as read from the detection code. The captured Chromium 85 has no H.264 or AAC, which a television with that engine has: no entry describes one. A browser outside the list is refused where conversion is off, and the log names what it looked for.
+- Nothing holds the web player's quality table equal to that list yet (a spec in the [demo plan](#demo-server-and-scripted-screenshots-planned)): a new quality or request field in the player has to be added to the list by hand.
+- `prepare` wasn't run for HDR, 4K, HEVC or AV1 sources, on another machine than the server's, or with a remote bitrate limit set (the variants for remote playbacks have no test).
+- The demo's `prepare` service in `docker/demo/compose.yaml` was never started. It mounts the settings read-only, which the image's entrypoint may not accept for a user other than 1000.
 
 ## Open questions
 
