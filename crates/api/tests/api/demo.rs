@@ -164,7 +164,7 @@ async fn required_two_step_sign_in_does_not_ask_a_visitor() {
 
 /// The reads of the contract by what a visitor gets from them, beside `demo::HIDDEN_READS`.
 /// Their own: their account's data, and the titles their role lets them see.
-const OWN_READS: [&str; 34] = [
+const OWN_READS: [&str; 33] = [
     "/auth/me",
     "/events",
     "/items/latest",
@@ -173,7 +173,6 @@ const OWN_READS: [&str; 34] = [
     "/items/{id}/children",
     "/items/{id}/files/{file_id}/subtitles/{name}",
     "/items/{id}/images/{kind}",
-    "/items/{id}/match/candidates",
     "/items/{id}/next-episode",
     "/items/{id}/similar",
     "/items/{id}/stream",

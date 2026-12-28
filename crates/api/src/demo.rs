@@ -43,10 +43,12 @@ pub const OWN_WRITES: &[(Method, &str)] = &[
     (Method::POST, "/playlists/{id}/items/{item}/move"),
 ];
 
-/// What no visitor may read, whatever their role holds, as routes below `/api/v1`: the server
-/// log, the folders of the machine, and what a plugin answers for itself. The log lines of the
-/// live feed (`GET /events?logs=true`) are refused by its handler, which reads the query.
+/// What no visitor may read, whatever their role holds, as routes below `/api/v1`: the search
+/// for a title's match (it asks the metadata provider, with the visitor's words), what a plugin
+/// answers for itself, the folders of the machine and the server log. The log lines of the live
+/// feed (`GET /events?logs=true`) are refused by its handler, which reads the query.
 pub const HIDDEN_READS: &[&str] = &[
+    "/items/{id}/match/candidates",
     "/plugins/{id}/http/{path}",
     "/system/directories",
     "/system/logs",
