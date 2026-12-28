@@ -94,7 +94,7 @@ async fn password_target(state: &AppState, actor: &User, id: i64) -> ApiResult<U
 
 /// Every account on the server, or only the inactive ones. Needs the `manage_users` permission;
 /// a demo visitor gets themselves and the accounts that aren't visitors, all without their email
-/// addresses.
+/// addresses and without how they sign in.
 #[utoipa::path(get, path = "/users", tag = "users", params(UsersParams),
     responses(
         (status = 200, body = [UserDto]),
@@ -121,6 +121,9 @@ pub async fn list_users(
             user.email = None;
             user.email_verified = false;
             user.awaiting_email = false;
+            // Nor which accounts have no second step.
+            user.totp_enabled = false;
+            user.passkeys = 0;
         }
     }
     Ok(Json(list.into_iter().map(Into::into).collect()))

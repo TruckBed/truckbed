@@ -2447,7 +2447,7 @@ export interface paths {
         /**
          * Every account on the server, or only the inactive ones. Needs the `manage_users` permission;
          *     a demo visitor gets themselves and the accounts that aren't visitors, all without their email
-         *     addresses.
+         *     addresses and without how they sign in.
          */
         get: operations["list_users"];
         put?: never;

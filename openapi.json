@@ -10312,7 +10312,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Every account on the server, or only the inactive ones. Needs the `manage_users` permission;\na demo visitor gets themselves and the accounts that aren't visitors, all without their email\naddresses.",
+        "summary": "Every account on the server, or only the inactive ones. Needs the `manage_users` permission;\na demo visitor gets themselves and the accounts that aren't visitors, all without their email\naddresses and without how they sign in.",
         "operationId": "list_users",
         "parameters": [
           {

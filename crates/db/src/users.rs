@@ -1502,9 +1502,10 @@ mod tests {
             made.permissions.list(),
             [Permission::ManageLibraries, Permission::ManagePlugins]
         );
+        let left_out = [SettingsArea::Logs, SettingsArea::Notifications];
         for area in SettingsArea::ALL {
             let held = made.permissions.settings.has(*area);
-            assert_eq!(held, *area != SettingsArea::Logs, "{area}");
+            assert_eq!(held, !left_out.contains(area), "{area}");
         }
         assert!(made.all_libraries && made.file_details && made.playlists && made.themes.choose);
         assert_eq!(made.remote_streams, 2);

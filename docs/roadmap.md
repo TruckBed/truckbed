@@ -372,8 +372,6 @@ Reported by the agent that built the list. Checked again afterwards: every check
 Decisions: [visitors](decisions.md#demo-visitors), [what a visitor may read and change](decisions.md#what-a-demo-visitor-may-read-and-change). Setting: [demo mode](settings.md#demo-mode). The server's half is built; the web UI's half is in the [demo plan](#demo-server-and-scripted-screenshots-planned).
 
 - With `server.demo` on, the sign-in page has no button yet: a visitor enters through the API only, and the web UI doesn't know a visitor from any other account.
-- Waits for the maintainer: whether the visitors' role should start without the Notifications area. With it, a visitor reads where notifications go, and an ntfy topic works like a password.
-- Waits for the maintainer: a visitor's list of accounts shows, for each account that isn't a visitor, its username, whether two-step sign-in is on and how many passkeys it has.
 - Read in the code, not run: a visitor whose place is taken while a playback of theirs is still registered has it ended after the account is gone, so its history entry fails to save and is logged.
 - A visitor's open live feed ends up to 5 s after the demo is switched off; every other request is refused at once.
 - Not run: a browser as a visitor, and the demo's compose file with visitors entering.

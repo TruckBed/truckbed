@@ -574,7 +574,10 @@ pub(crate) async fn demo(tx: &mut Transaction<'_, Sqlite>) -> Result<(i64, bool)
         name = format!("{DEMO_ROLE} {n}");
     }
     let areas = SettingsArea::ALL.iter().copied();
-    let areas: Vec<SettingsArea> = areas.filter(|a| *a != SettingsArea::Logs).collect();
+    // Not the two that are about other people: what the server logged, and where its
+    // notifications go (an address, or a topic that works like a password).
+    let left_out = [SettingsArea::Logs, SettingsArea::Notifications];
+    let areas: Vec<SettingsArea> = areas.filter(|a| !left_out.contains(a)).collect();
     let new = NewRole {
         name,
         all_libraries: true,

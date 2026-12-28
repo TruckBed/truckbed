@@ -17,7 +17,7 @@ use truckbed_api::playbacks::PlaybackPolicy;
 use truckbed_core::events::Event;
 use truckbed_core::model::SettingsArea;
 use truckbed_db::users::{self, User};
-use truckbed_db::{now_ms, sqlx};
+use truckbed_db::{accounts, now_ms, sqlx};
 use truckbed_settings::{Settings, SettingsRegistry, SettingsSection};
 
 use crate::accounts::confirmed_address;
@@ -82,6 +82,14 @@ async fn anyone_enters_a_demo_with_an_account_of_their_own() {
     assert_eq!(user["visitor"], true, "{user}");
     assert_eq!(user["displayName"], "Visitor");
     assert_eq!(user["roleName"], "Demo visitor");
+    // The role starts without the two areas that are about other people.
+    let left_out = [SettingsArea::Logs, SettingsArea::Notifications];
+    let areas = SettingsArea::ALL.iter().filter(|a| !left_out.contains(a));
+    assert_eq!(
+        user["settingsAreas"],
+        json!(areas.collect::<Vec<_>>()),
+        "{user}"
+    );
     assert_eq!(user["email"], Value::Null);
     let username = user["username"].as_str().unwrap();
     let digits = username.strip_prefix("visitor-").unwrap();
@@ -200,10 +208,8 @@ const OWN_READS: [&str; 33] = [
     "/ui/extensions",
 ];
 /// The dashboard, as anyone with their role reads it.
-const VIEWS: [&str; 13] = [
+const VIEWS: [&str; 11] = [
     "/libraries/activity",
-    "/notifications/destinations",
-    "/notifications/options",
     "/plugins",
     "/plugins/{id}",
     "/plugins/{id}/settings",
@@ -215,6 +221,9 @@ const VIEWS: [&str; 13] = [
     "/system/transcoding",
     "/users/{id}/avatar",
 ];
+/// What the visitors' role doesn't hold as it is made (the Notifications area): refused as
+/// for anyone without it.
+const LEFT_OUT: [&str; 2] = ["/notifications/destinations", "/notifications/options"];
 /// What only `manage_users` gives anyone else, narrowed (`SeesUsers`).
 const NARROWED: [&str; 9] = [
     "/invites",
@@ -248,6 +257,7 @@ async fn a_visitor_gets_from_every_route_what_its_class_says() {
         let classes: Vec<&str> = [
             ("own", own || listed(&OWN_READS)),
             ("view", listed(&VIEWS)),
+            ("left out", listed(&LEFT_OUT)),
             ("narrowed", listed(&NARROWED)),
             ("hidden", listed(HIDDEN_READS)),
             ("refused", !is_read && !own),
@@ -278,6 +288,7 @@ async fn a_visitor_gets_from_every_route_what_its_class_says() {
         let r = h.send(method.clone(), &uri, Some(token), body, &[]).await;
         let problem = match class {
             "hidden" => wrong(&r, StatusCode::FORBIDDEN, "demo_hidden"),
+            "left out" => wrong(&r, StatusCode::FORBIDDEN, "forbidden"),
             "refused" => wrong(&r, StatusCode::FORBIDDEN, "demo_read_only"),
             _ => [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN]
                 .contains(&r.status)
@@ -294,7 +305,7 @@ async fn a_visitor_gets_from_every_route_what_its_class_says() {
             }
         }
     }
-    let reads = [&OWN_READS[..], &VIEWS, &NARROWED, HIDDEN_READS].concat();
+    let reads = [&OWN_READS[..], &VIEWS, &LEFT_OUT, &NARROWED, HIDDEN_READS].concat();
     let reads = reads.into_iter().map(|route| (Method::GET, route));
     for (method, route) in reads.chain(OWN_WRITES.iter().cloned()) {
         if !found.contains(&(method.to_string(), route)) {
@@ -604,6 +615,18 @@ async fn a_visitor_sees_nothing_of_another() {
     let member = json!({"username": "sam", "password": "a good password 1"});
     let member = h.post("/api/v1/users", Some(&admin), member).await;
     let member = member.json_at(StatusCode::CREATED)["id"].as_i64().unwrap();
+    // The member signs in with an authenticator app and a passkey.
+    let db = &h.state.db;
+    assert!(accounts::begin_totp(db, member, b"secret").await.unwrap());
+    assert!(accounts::enable_totp(db, member, &[]).await.unwrap());
+    sqlx::query(
+        "INSERT INTO passkeys (user_id, credential_id, rp_id, name, credential, created_at)
+         VALUES (?, x'01', 'localhost', 'Key', '{}', 0)",
+    )
+    .bind(member)
+    .execute(db.pool())
+    .await
+    .unwrap();
     let invite = json!({"note": "for a friend"});
     let invite = h.post("/api/v1/invites", Some(&admin), invite).await;
     invite.json_at(StatusCode::CREATED);
@@ -631,6 +654,8 @@ async fn a_visitor_sees_nothing_of_another() {
         for account in accounts.as_array().unwrap() {
             assert_eq!(account["email"], Value::Null, "{account}");
             assert_eq!(account["emailVerified"], false, "{account}");
+            assert_eq!(account["totpEnabled"], false, "{account}");
+            assert_eq!(account["passkeys"], 0, "{account}");
         }
         let totals = get("/statistics/users").await.json_ok();
         assert_eq!(ids(&totals["users"], "userId"), [1, second, member]);
@@ -671,6 +696,10 @@ async fn a_visitor_sees_nothing_of_another() {
     let accounts = h.get("/api/v1/users", Some(&admin)).await.json_ok();
     assert_eq!(ids(&accounts, "id"), [1, first, second, member]);
     assert_eq!(accounts[0]["email"], EMAILS[0], "{accounts}");
+    let accounts = accounts.as_array().unwrap();
+    let sam = accounts.iter().find(|a| a["id"] == member).unwrap();
+    let signs_in = (&sam["totpEnabled"], &sam["passkeys"]);
+    assert_eq!(signs_in, (&json!(true), &json!(1)), "{sam}");
     let playing = h.get("/api/v1/playback", Some(&admin)).await.json_ok();
     assert_eq!(playing[0]["address"], ADDRESS, "{playing}");
 }
