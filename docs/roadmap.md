@@ -30,7 +30,6 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 - **The screenshot command** (`dev/truckbed`, `docs/screenshots/`, `README.md`): `dev/truckbed screenshots` builds the library with stand-ins, fills a throwaway server and captures the README's images. Two runs in a row stay inside the threshold. It waits until [the library's content](#the-demo-library) is settled.
 
 **Wave 4**
-- **The demo in the web UI** (`apps/ui`, `DESIGN.md`): "Try the demo", the badge and the notice, one toast for a refused change, and the player's notices for `conversion_off` and `remote_rate_limit`. A spec of its own switches demo mode on and restores it.
 - **`truckbed-server prepare`** (`crates/server`, `start_playback`, `transcoding.prepared_dir`): the command, the list of request shapes, and the wiring to [the store in `crates/transcode`](#qualities-made-ahead-of-time). After `prepare`, every listed request plays with both caps at 0.
 
 **Wave 5**
@@ -41,7 +40,7 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 - **The `:edge` image** (`.github/workflows/ci.yml`): any time.
 - **The weekly screenshots job** (a workflow of its own): after the screenshot command.
 
-**A demo can go live without `prepare`,** once the UI and `:edge` are merged. It plays files as they are. A quality pick is refused and says so, and Netflix's two titles stay out ([why](#the-demo-library)).
+**A demo can go live without `prepare`,** once `:edge` is merged. It plays files as they are. A quality pick is refused and says so, and Netflix's two titles stay out ([why](#the-demo-library)).
 
 **After each wave:** `dev/truckbed codegen` and the check on the merged tree, the *(planned)* marks removed from the decisions the wave built, and its lines deleted here.
 
@@ -250,13 +249,12 @@ Decisions: [slots](decisions.md#transcode-slots), [local and remote](decisions.m
 - A file whose bitrate isn't known is not converted for the remote limit, as for the client's own limit.
 - With conversion off (a cap of 0), a file that has to be repackaged is refused with `conversion_off` until the scan has indexed its keyframes: without the index its video would be converted. The answer says the choice needs conversion, not that the file isn't ready yet.
 - A cap of 0 is tested with the software encoder and stand-in ffmpeg scripts, not on a real card.
-- Read in the code, not tried: the web player shows its general error when a pick is refused with `conversion_off`, and that error's "Try a lower quality" is refused again. Its notice is part of the [demo plan](#demo-server-and-scripted-screenshots-planned).
 - The total rate hasn't been tried with real players. Expected, not measured: players with full buffers pause, the others see more than their lasting share, and Auto steps up and down for a while.
 - Under the total rate a share is a response's, not a playback's: a client with several requests at once gets several until its own meter holds it.
 - One stream alone gets less than a total above about 500 Mbit/s (618 of 1000 measured): the timer ticks in milliseconds. Several together reach it.
 - A stream whose playback has ended (a request that was waiting for its segment) passes the total's meter alone, a local one too.
 - A start refused for the total rate is logged as an error, as every 503 is.
-- Read in the code, not tried: the web player shows `remote_rate_limit` as its general failure, with the server's sentence under Details, also for a refused change whose stream is still running. Its notice is part of the [demo plan](#demo-server-and-scripted-screenshots-planned).
+- The quality menu offers choices a server that converts no video refuses: nothing tells the player beforehand. The pick is refused, put back and explained.
 
 ### Hardware codec switches
 
@@ -372,12 +370,12 @@ Reported by the agent that built the list. Checked again afterwards: every check
 
 ### Demo visitors
 
-Decisions: [visitors](decisions.md#demo-visitors), [what a visitor may read and change](decisions.md#what-a-demo-visitor-may-read-and-change). Setting: [demo mode](settings.md#demo-mode). The server's half is built; the web UI's half is in the [demo plan](#demo-server-and-scripted-screenshots-planned).
+Decisions: [visitors](decisions.md#demo-visitors), [what a visitor may read and change](decisions.md#what-a-demo-visitor-may-read-and-change). Setting: [demo mode](settings.md#demo-mode). Both halves are built.
 
-- With `server.demo` on, the sign-in page has no button yet: a visitor enters through the API only, and the web UI doesn't know a visitor from any other account.
 - Read in the code, not run: a visitor whose place is taken while a playback of theirs is still registered has it ended after the account is gone, so its history entry fails to save and is logged.
 - A visitor's open live feed ends up to 5 s after the demo is switched off; every other request is refused at once.
-- Not run: a browser as a visitor, and the demo's compose file with visitors entering.
+- Not run: the demo's compose file with visitors entering; a real TV, Safari, Firefox or a real phone as a visitor; and the web player against a real server that refuses with `conversion_off` or `remote_rate_limit` (the browser tests fake both answers).
+- In Activity every visitor is named "Visitor": nothing tells an owner two of them apart but the device and the address.
 
 ### Qualities made ahead of time
 

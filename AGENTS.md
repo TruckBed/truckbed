@@ -121,6 +121,7 @@ These add to the **UI** convention above.
 - **Code that loads later.** Every `lazy()` and dynamic `import()` has a failure path the viewer can recover from: a boundary for a component (DESIGN.md §9, page stopped), a handled rejection for anything else.
 - **Writes from queries.** Data that decides a write (a resume position, a chosen folder) never comes from a stale or placeholder query: wait for the fresh answer (`isPlaceholderData`).
 - **Form dialogs** are mounted only while open (`{editing && <RoleDialog … />}`), so a reopened one starts clean.
+- **Demo visitors.** What a visitor is shown is decided by `shows()` in `src/lib/session.ts` alone. A control whose first step is a read the server hides from visitors asks for a need of its own there; one whose change is refused stays, and the API client's one toast says so (DESIGN.md §2.4, §6.8).
 
 ## Maintainer only
 
