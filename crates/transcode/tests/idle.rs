@@ -657,6 +657,16 @@ async fn a_session_is_listed_by_its_best_quality_until_a_player_fetches_one() {
     m.stop(&session.id).await;
 }
 
+/// A graphics card that encodes and leaves decoding to the processor.
+fn card() -> Vaapi {
+    Vaapi {
+        device: "/dev/dri/renderD128".into(),
+        caps: GpuCaps::default(),
+        cpu_decode: false,
+        decode_off: Vec::new(),
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_graphics_card_transcode_takes_a_graphics_card_slot() {
     let work = tempfile::tempdir().unwrap();
@@ -667,12 +677,7 @@ async fn a_graphics_card_transcode_takes_a_graphics_card_slot() {
             max_gpu_transcodes: 1,
             ..Default::default()
         },
-        Arc::new(Vaapi {
-            device: "/dev/dri/renderD128".into(),
-            caps: GpuCaps::default(),
-            cpu_decode: false,
-            decode_off: Vec::new(),
-        }),
+        Arc::new(card()),
     )
     .await;
     let first = m.create(spec()).await.unwrap();
@@ -685,6 +690,59 @@ async fn a_graphics_card_transcode_takes_a_graphics_card_slot() {
     );
     m.stop(&first.id).await;
     m.create(spec()).await.unwrap();
+}
+
+/// With conversion off, what is offered is what is sent as it is: the player has no quality
+/// to ask for that the server wouldn't make. Converting the sound isn't converting the video.
+#[tokio::test(start_paused = true)]
+async fn with_conversion_off_a_copied_video_is_offered_alone() {
+    let work = tempfile::tempdir().unwrap();
+    let m = noting_manager(work.path(), 0, None).await;
+    let session = m.create(remux_spec()).await.unwrap();
+    let offered: Vec<_> = session.renditions().iter().map(|r| &r.decision).collect();
+    assert_eq!(offered, [&remux_spec().decision]);
+    assert!(matches!(offered[0].audio, Some(AudioPlan::Encode { .. })));
+    assert_eq!(outcome(&session.top().segment(0).await), "encoding");
+    until("its ffmpeg", async || !noted_runs(work.path()).is_empty()).await;
+    m.stop_all().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_conversion_off_a_converted_video_is_refused_and_leaves_nothing() {
+    let work = tempfile::tempdir().unwrap();
+    let m = noting_manager(work.path(), 0, None).await;
+    let refused = m.create(spec()).await.err().expect("no session");
+    assert!(
+        matches!(refused, SessionError::ConversionOff),
+        "{refused:?}"
+    );
+    assert!(m.list().await.is_empty());
+    // No session folder, and no `runs` that ffmpeg would have noted itself in.
+    let left: Vec<_> = std::fs::read_dir(work.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// The server's encoder says which kind it converts with; the other kind doesn't step in.
+#[tokio::test(start_paused = true)]
+async fn a_graphics_card_that_is_off_is_not_replaced_by_the_processor() {
+    let work = tempfile::tempdir().unwrap();
+    let config = TranscodeConfig {
+        max_cpu_transcodes: 4,
+        max_gpu_transcodes: 0,
+        ..Default::default()
+    };
+    let m = manager_with(work.path().to_path_buf(), config, Arc::new(card())).await;
+    let refused = m.create(spec()).await.err().expect("no session");
+    assert!(
+        matches!(refused, SessionError::ConversionOff),
+        "{refused:?}"
+    );
+    let session = m.create(remux_spec()).await.unwrap();
+    assert_eq!(session.renditions().len(), 1);
+    m.stop_all().await;
 }
 
 /// A manager whose ffmpeg reports half of realtime.

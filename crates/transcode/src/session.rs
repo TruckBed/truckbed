@@ -1568,6 +1568,12 @@ impl TranscodeManager {
         self.0.encoder.name()
     }
 
+    /// The kind of encoder this server has may convert nothing (its cap is 0). The other kind
+    /// doesn't stand in for it.
+    fn conversion_is_off(&self) -> bool {
+        self.0.slots.is_off(self.0.encoder.kind())
+    }
+
     /// Sets what is told when a playback's conversion fails for good: its encoder failed
     /// (after any fallback), or it couldn't start. Once per session; set once.
     pub fn on_failure(&self, hook: FailureHook) {
@@ -1577,7 +1583,8 @@ impl TranscodeManager {
     }
 
     /// Starts a session with its ladder of renditions, and the best rendition's first job at
-    /// `spec.start_ms`. Lower renditions start when a player asks for them.
+    /// `spec.start_ms`. Lower renditions start when a player asks for them. With conversion
+    /// off, a copied video is the only rendition and a converted one is refused.
     pub async fn create(&self, spec: SessionSpec) -> Result<Arc<Session>, SessionError> {
         let config = &self.0.config;
         let copy_top = spec.decision.video == VideoPlan::Copy;
@@ -1601,6 +1608,13 @@ impl TranscodeManager {
             SessionSlot::on_demand(&self.0.slots, spec.user_id)
         };
 
+        // With conversion off nothing goes below a copied video: every lower quality is
+        // converted.
+        let max_renditions = if self.conversion_is_off() {
+            1
+        } else {
+            config.abr_renditions
+        };
         let decisions = ladder::ladder(
             &spec.decision,
             &LadderSource {
@@ -1611,7 +1625,7 @@ impl TranscodeManager {
                 h264: spec.source_codec.eq_ignore_ascii_case("h264"),
                 codec_switch: spec.codec_switch,
             },
-            config.abr_renditions,
+            max_renditions,
         );
         let id = new_id();
         let failure = Arc::new(FailureReport {
