@@ -254,6 +254,7 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **A video counts by the encoder it starts with.** The per-user cap counts both kinds. A video whose encoder falls back to software keeps the slot it holds.
 - **A full kind is refused:** with every graphics-card slot taken the next such transcode gets 503, even when a software slot is free. Rejected: running it on the software encoder, and a setting to choose.
 - **A cap of 0 turns that kind off** *(planned)*: a ladder leaves its qualities out, and a playback whose own video needs it gets 422 `conversion_off` before the stream it replaces ends, so the player keeps what it was playing. Repackaging a copied video isn't conversion and goes on.
+- **Off covers the fallback** *(planned)*: with the processor's cap at 0, a video the graphics card's encoder fails on stops with an error instead of carrying on on the processor. Rejected: letting it carry on, which converts on a processor the owner turned off.
 - **A finished title gives its slot back:** when a title has played to its end, the player ends the playback instead of reporting it as paused, so a page left open on the end of a film holds no conversion. Playing it again, or going back from the end, starts a new playback. A playback paused at its very start reports like any other paused one, so it is held and ended by the same rules, without a resume point being stored for it.
 
 ### Every playback is a session
