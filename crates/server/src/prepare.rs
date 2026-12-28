@@ -448,8 +448,9 @@ impl Prepare<'_> {
                 Mode::Check => well &= check(&plan),
                 Mode::DryRun => dry_run(&plan),
                 Mode::Prune => {
-                    let names = plan.renditions.into_keys().collect();
-                    kept.insert(plan.key.to_string(), names);
+                    // Two files of one name and size share a folder in the store.
+                    let names = kept.entry(plan.key.to_string()).or_default();
+                    names.extend(plan.renditions.into_keys());
                 }
             }
         }
