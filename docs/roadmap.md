@@ -27,7 +27,6 @@ What is left of a plan. An audit in December 2026 left medium findings open, of 
 A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-visitors), [qualities made ahead of time](decisions.md#qualities-made-ahead-of-time), [a total rate for remote streams](decisions.md#a-total-rate-for-remote-streams) and [conversion turned off](decisions.md#transcode-slots). It [follows `main`](decisions.md#the-demo-follows-main), and the README's images are [made from its library](decisions.md#readme-screenshots-are-made-by-a-script). Those decisions are the spec. Each wave runs in parallel worktrees that share no hand-written file, is merged and checked on `main`, and deletes its lines here. Work that changes the API contract merges before the UI work that reads it.
 
 **Wave 2**
-- **Demo visitors** (`crates/db`, `crates/api`, `server.demo`): the migration, `POST /auth/demo`, the visitor role, the gate and its closed list, the narrowed user pages and the hourly cleanup. A test walks the API contract as a visitor.
 - **Prepared qualities in a session** (`crates/transcode`): the folder layout, the fingerprint, the lookup when a session is created, and making one rendition to its end. A prepared session serves every segment with an ffmpeg that can't start.
 - **The screenshot command** (`dev/truckbed`, `docs/screenshots/`, `README.md`): `dev/truckbed screenshots` builds the library with stand-ins, fills a throwaway server and captures the README's images. Two runs in a row stay inside the threshold. It waits until [the library's content](#the-demo-library) is settled.
 
@@ -368,6 +367,17 @@ Reported by the agent that built the list. Checked again afterwards: every check
 - Elephants Dream and Hero are 720p, the most the video host offers, and Big Buck Bunny is the 60 fps version: its 24 fps one stops at 720p.
 - The script's failure paths (a wrong checksum, a missing tool, an interrupted run) were tried by hand; no test runs them.
 - No container has been started from the demo's compose file, and the proxy range in `docker/demo/local.env.example` is Docker's usual one, not tried behind a proxy.
+
+### Demo visitors
+
+Decisions: [visitors](decisions.md#demo-visitors), [what a visitor may read and change](decisions.md#what-a-demo-visitor-may-read-and-change). Setting: [demo mode](settings.md#demo-mode). The server's half is built; the web UI's half is in the [demo plan](#demo-server-and-scripted-screenshots-planned).
+
+- With `server.demo` on, the sign-in page has no button yet: a visitor enters through the API only, and the web UI doesn't know a visitor from any other account.
+- Waits for the maintainer: whether the visitors' role should start without the Notifications area. With it, a visitor reads where notifications go, and an ntfy topic works like a password.
+- Waits for the maintainer: a visitor's list of accounts shows, for each account that isn't a visitor, its username, whether two-step sign-in is on and how many passkeys it has.
+- Read in the code, not run: a visitor whose place is taken while a playback of theirs is still registered has it ended after the account is gone, so its history entry fails to save and is logged.
+- A visitor's open live feed ends up to 5 s after the demo is switched off; every other request is refused at once.
+- Not run: a browser as a visitor, and the demo's compose file with visitors entering.
 
 ## Open questions
 

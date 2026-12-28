@@ -419,7 +419,7 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **File details off is enforced by the server.** Such a caller gets no file name, path, size, container, bitrate or probe error, no codec, HDR or channel details, and no technical facts on cards. Filter menus list no such values.
 - **Sorting or filtering by a file detail** (size, resolution, codec, HDR) answers 403 for them: the order and the matches would tell what the fields don't.
 - **What the player needs stays:** file ids, durations, chapters, each stream's index, language, title and flags, a video stream's picture size (it labels versions and bounds the quality menu) and a subtitle's format. The playback answer is the same for everyone and names no file.
-- **Required two-step sign-in** set to `admins` covers every role that holds a permission or a settings area. [Demo visitors](#demo-visitors) are never asked *(planned)*.
+- **Required two-step sign-in** set to `admins` covers every role that holds a permission or a settings area. [Demo visitors](#demo-visitors) are never asked.
 - **Open sign-up** gives the default role. `auth.signup_all_libraries` still decides whether such an account starts with the role's libraries or with none (mode `own`, empty list), so turning sign-up on never opens libraries by itself.
 - **Upgrade:** old admins join the Admin role and everyone else the default role, which starts with every library, file details and no permission. An account that saw every library follows the role; a restricted one keeps its list as mode `own`. Invites are mapped the same way.
 - **Live streams** end when what their account may see changes, also when that comes from an edit to its role. Roles publish `role_created`, `role_updated` and `role_deleted` events.
@@ -808,14 +808,14 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 *2026-12-25*
 
-- **Decision** *(planned)*: `server.demo` lets anyone in without an account. "Try the demo" on the sign-in page makes a visitor: a throwaway account with one cookie and no password. It is off by default and applies when saved.
-- **A visitor is an account** *(planned)*: watch state, resume points, playlists, history, devices and preferences are its own, by the rules every account follows. Two visitors share nothing.
-- **Visitors have a role of their own** *(planned)*, "Demo visitor", made with the first visitor and edited like any role. It starts with file details, the library and plugin permissions, every settings area except Logs, and two remote streams.
-- **A visitor lasts 24 hours after their last request** *(planned)*; then the account goes with everything it owns. Nothing else on the server resets. The 24 hours are fixed.
-- **At most 500 visitors** *(planned)*: one more replaces the visitor idle longest, if that is over 15 minutes; else entering answers 503 `demo_full`. Entering is counted per address like sign-up, and the count and the insert are one transaction.
-- **The server says it is a demo** *(planned)*: `GET /auth/options` and the account carry it. The UI shows a "Demo" badge and a notice that says what is kept: the address and the browser's name, until the visitor goes.
-- **Switching it off** *(planned)* refuses every visitor's cookie at once. Their accounts go when their 24 hours are up.
-- **Not for visitors** *(planned)*: required two-step sign-in doesn't ask them, and a visitor entering is no sign-up: no event and no notification.
+- **Decision:** `server.demo` lets anyone in without an account. `POST /auth/demo` makes a visitor: a throwaway account with one cookie and no password. The "Try the demo" button on the sign-in page that calls it is *(planned)*. It is off by default and applies when saved.
+- **A visitor is an account:** watch state, resume points, playlists, history, devices and preferences are its own, by the rules every account follows. Two visitors share nothing.
+- **Visitors have a role of their own,** "Demo visitor", made with the first visitor and edited like any role. It starts with file details, the library and plugin permissions, every settings area except Logs, and two remote streams. Whatever is ticked later, it never gives a visitor `manage_users` or the Logs area: both are about other people.
+- **A visitor lasts 24 hours after their last request;** then the account goes with everything it owns. Nothing else on the server resets. The 24 hours are fixed.
+- **At most 500 visitors:** one more replaces the visitor idle longest, if that is over 15 minutes; else entering answers 503 `demo_full`. Entering is counted per address like sign-up, and the count and the insert are one transaction.
+- **The server says it is a demo:** `GET /auth/options` and the account carry it. A "Demo" badge in the UI, and a notice that says what is kept (the address and the browser's name, until the visitor goes), are *(planned)*.
+- **Switching it off** refuses every visitor's cookie at once. Their accounts go when their 24 hours are up.
+- **Not for visitors:** required two-step sign-in doesn't ask them, and a visitor entering is no sign-up: no event and no notification.
 - **Why:** a demo is for looking around without signing up, and accounts already keep each person's playback, history and settings apart.
 - **Rejected:** one shared account with Activity filtered by cookie (everyone shares resume points); open sign-up (a form, a password hash per visitor, passwords to keep); entering on the first page load (crawlers would make accounts); a build feature (a second binary to test).
 
@@ -823,17 +823,17 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 *2026-12-25*
 
-- **Decision** *(planned)*: a visitor reads every dashboard page except Logs and changes only their own data. The server enforces both; the UI follows it.
-- **One gate for changes** *(planned)*: where a request's account is resolved, a visitor's request that isn't a read must be on a list of own-data routes (progress, playlists, views, preferences, devices, history, playbacks, signing out), or it gets 403 `demo_read_only`.
-- **The list is closed** *(planned)*: a route added later is refused for visitors until it is put on the list. A test walks the whole API contract as a visitor.
-- **Reads follow the role** *(planned)*: the visitor role holds the library and plugin permissions and the settings areas, so the routes every account uses serve the pages' data, with secrets masked as for anyone.
-- **Three reads are refused whatever the role holds** *(planned)*, with 403 `demo_hidden`: the server log, the folder picker (it lists the machine's folders) and plugins' own routes (they run plugin code).
-- **User pages are narrowed, not opened** *(planned)*: the role doesn't hold `manage_users`. Users, Statistics, Roles, Invites and Activity's playbacks answer a visitor with themselves and the accounts that aren't visitors, and with no email address.
-- **A visitor's own profile is fixed** *(planned)*: name, picture, password, two-step sign-in and passkeys can't be set.
+- **Decision:** a visitor reads every dashboard page except Logs and changes only their own data. The server enforces both; the UI that follows it is *(planned)*.
+- **One gate for changes:** where a request's account is resolved, a visitor's request that isn't a read must be on a list of own-data routes (progress, playlists, views, preferences, devices, history, playbacks, signing out), or it gets 403 `demo_read_only`.
+- **The list is closed:** a route added later is refused for visitors until it is put on the list. A test walks the whole API contract as a visitor.
+- **Reads follow the role:** the visitor role holds the library and plugin permissions and the settings areas, so the routes every account uses serve the pages' data, with secrets masked as for anyone.
+- **Four reads are refused whatever the role holds,** with 403 `demo_hidden`: the server log, the folder picker (it lists the machine's folders), plugins' own routes (they run plugin code) and the search for a title's match (it asks the metadata provider, with the visitor's words).
+- **User pages are narrowed, not opened:** the role doesn't hold `manage_users`. Users, Statistics, Roles, Invites and Activity's playbacks answer a visitor with themselves and the accounts that aren't visitors, and with no email address. Another account's id in an address answers 403 `demo_hidden`, whether there is such an account or not.
+- **A visitor's own profile is fixed:** name, picture, password, two-step sign-in and passkeys can't be set.
 - **The controls stay** *(planned)*: a visitor sees the buttons an admin sees, and using one says the demo doesn't save changes. `DESIGN.md` §2.4 leaves out what a role doesn't manage; this role manages them and is stopped one step later.
 - **Why:** showing the dashboard is the point of a demo. One closed list is easier to keep right than a rule in every handler.
 - **Rejected:** hiding pages in the UI only; a role with no permissions plus view grants on every route; giving the role `manage_users` and narrowing every check; a read-only switch for roles in general (it wouldn't narrow user pages to oneself).
-- **Consequences** *(planned)*: visitors can read setting values, folder paths as the server sees them and the machine's load graphs. An owner who minds takes that area out of the visitor role.
+- **Consequences:** visitors can read setting values and their change history, where notifications go (an email address, an ntfy topic), folder paths as the server sees them, the machine's load graphs, and the names, roles, sign-in methods and last activity of the accounts that aren't visitors. An owner who minds takes that area out of the visitor role.
 
 ### The demo library
 

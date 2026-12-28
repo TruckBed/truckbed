@@ -362,7 +362,7 @@ sign-in page is *(planned)*.
 
 - **What a visitor sees:** every library, and the dashboard: the settings and their values (never
   passwords or keys), library folders, plugins, server load, and the accounts that aren't
-  visitors, without their email addresses. Not other visitors, the server log, the machine's
+  visitors, without their email addresses. Not other visitors, the search for a title's match, the server log, the machine's
   folders or what plugins show.
 - **Look at first:** the addresses notifications go to (an email address, an ntfy topic) are among
   what they see, and so is the history of settings changes. Take the Notifications area out of
