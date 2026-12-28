@@ -44,7 +44,9 @@ DOING='starting' REASON='' WORK=''
 IMAGE='' PORT='' PREPARE='' ID='' COMMIT=''
 OLD_IMAGE='' OLD_COMMIT='' NEW_IMAGE='' NEW_COMMIT='' STARTED=''
 
-say() { echo "update: $*"; }
+# Without a reader (a closed pipe or terminal) the run goes on in silence: stopping there could leave
+# the swap half done.
+say() { echo "update: $*" 2>/dev/null || exec >/dev/null 2>&1; }
 step() { DOING="$*"; say "$*"; }
 # Ends the run. on_exit undoes what has to be undone.
 fail() {
@@ -333,7 +335,7 @@ play_first() {
         variant="$(address_in "$address" "$(first_entry)")"
         ask "the playlist of the film's first variant" "$MEDIA_LIMIT" GET "$variant"
         expect 200
-        init="$(sed -n 's/^#EXT-X-MAP:.*URI="\([^"]*\)".*/\1/p' "$WORK/body" | head -n 1)"
+        init="$(sed -n '/^#EXT-X-MAP:/{s/.*URI="\([^"]*\)".*/\1/p;q;}' "$WORK/body")"
         segment="$(first_entry)"
         [ -n "$init" ] && [ -n "$segment" ] || fail "$WHAT names no init piece or no segment"
         ask "the film's init piece" "$MEDIA_LIMIT" GET "$(address_in "$variant" "$init")"
@@ -459,9 +461,9 @@ put_back() {
 # Whatever ends the run comes through here: a failed step, a command nobody expected to fail, a signal.
 on_exit() {
     local status=$?
-    # What puts things back isn't stopped halfway, neither by an error nor by a second signal.
+    # What puts things back isn't stopped halfway: not by an error, a second signal or a closed output.
     trap - EXIT
-    trap '' INT TERM HUP
+    trap '' INT TERM HUP PIPE
     set +eu
     [ "$status" = 0 ] || [ -n "$REASON" ] || { REASON="the script ended unexpectedly while $DOING"; say "failed: $REASON" >&2; }
     case "$PHASE" in
@@ -485,6 +487,7 @@ on_exit() {
 set_traps() {
     trap on_exit EXIT
     trap 'fail "the run was stopped from outside while $DOING"' INT TERM HUP
+    trap '' PIPE
 }
 
 main() {

@@ -295,7 +295,7 @@ run() { # run <expected status>, the expected calls on stdin
     # The process keeps its number across exec, so the stand-ins can find it.
     # shellcheck disable=SC2016
     env -u DEMO_PREPARE_CPUS PATH="${CASE_PATH:-$T/bin:$PATH}" "$BASH" -c 'echo $$ >"$SET/pid"; exec "$1"' run "$DEMO/update.sh" \
-        >"$T/output" 2>&1 </dev/null || status=$?
+        2>&1 </dev/null | ${READER:-cat} >"$T/output" || status="${PIPESTATUS[0]}"
     ended="$(date +%s)"
     [ "$status" = "$1" ] || wrong+=("it ended with status $status, not $1")
     # The time the run began, as an argument, is one between the two taken here.
@@ -657,6 +657,17 @@ $PLAYED
 $(put_back_with "before the update")"
 holds "$DATABASE" "before the update"
 held_with "stopped from outside"
+end
+
+begin "nobody reads its output any more: it goes on, and puts back"
+echo 500 >"$SET/status-segment"
+echo 33 >"$SET/copies"
+READER='head -n 1' run 1 <<<"$ENTERED
+$PLAYED
+$(put_back_with "before the update")"
+holds "$DATABASE" "before the update"
+holds "$SET/running" "$OLD"
+held_with "the film's first segment answered 500"
 end
 
 begin "the old image doesn't say its commit: put back, the clone stays"
