@@ -116,6 +116,11 @@ case "$call" in
             [ ! -e "$SET/fail-up-again" ] || no "the container is unhealthy"
         fi
         ;;
+    'compose logs --no-color --tail 5000 truckbed')
+        [ ! -e "$SET/fail-logs" ] || no "the log can't be read"
+        echo "the log of $(cat "$SET/running")"
+        echo "and what it says on the other stream" >&2
+        ;;
     'compose stop truckbed')
         [ ! -e "$SET/fail-stop" ] || no "it doesn't stop"
         rm -f "$SET/running"
@@ -336,10 +341,10 @@ says() { # says <text>...: in the output
     local text
     for text in "$@"; do grep -qF -- "$text" "$T/output" || wrong+=("it doesn't say \"$text\""); done
 }
-held_with() { # held_with <text>...: in state/hold, beside the two images
+held_with() { # held_with <text>...: in state/hold, beside the two images and the failed server's log
     local text
     [ -e "$STATE/hold" ] || { wrong+=("docker/demo/state/hold isn't there"); return 0; }
-    for text in "$OLD" "$NEW" "$(date +%Y-)" "$@"; do
+    for text in "$OLD" "$NEW" "$(date +%Y-)" docker/demo/state/update-failed.log "$@"; do
         grep -qF -- "$text" "$STATE/hold" || wrong+=("docker/demo/state/hold doesn't say \"$text\"")
     done
 }
@@ -415,7 +420,8 @@ $NAMED_BACK"
 # The calls that put the image before back, with what the database holds when it starts, and the image
 # that runs afterward where that isn't the one before.
 put_back_with() {
-    echo "docker compose stop truckbed
+    echo "docker compose logs --no-color --tail 5000 truckbed
+docker compose stop truckbed
 git checkout --quiet --detach OLD-COMMIT
 docker compose --profile prepare config --format json
 docker tag OLD-IMAGE registry.example.org/demo:edge
@@ -630,6 +636,8 @@ end
 begin "a segment fails after the database changed: image and database put back"
 echo 500 >"$SET/status-segment"
 echo 33 >"$SET/copies"
+echo "the log of last week's failure" >"$STATE/update-failed.log"
+chmod 644 "$STATE/update-failed.log"
 file="$(stat -c '%i %a' "$DATABASE")"
 run 1 <<<"$ENTERED
 $PLAYED
@@ -638,8 +646,21 @@ holds "$DATABASE" "before the update"
 [ "$(stat -c '%i %a' "$DATABASE")" = "$file" ] || wrong+=("the database isn't the same file with the same mode")
 holds "$DATABASE.schema-33" "before the update"
 none "$DATABASE-wal" "$DATABASE-shm" "$STATE/previous-image"
+holds "$STATE/update-failed.log" "the log of $NEW"$'\n'"and what it says on the other stream"
+[ "$(stat -c %a "$STATE/update-failed.log")" = 600 ] || wrong+=("others than its owner can read the failed server's log")
 holds "$SET/running" "$OLD"
 held_with "the film's first segment answered 500"
+end
+
+begin "the failed server's log can't be read: said, and putting back goes on"
+echo 500 >"$SET/status-segment"
+touch "$SET/fail-logs"
+run 1 <<<"$ENTERED
+$PLAYED
+$(put_back_with "before the update, and a -wal file")"
+says "the failed server's log couldn't be kept"
+holds "$SET/running" "$OLD"
+held_with "the failed server's log couldn't be kept"
 end
 
 begin "a segment fails and the database has no newer copy: left as it is"
@@ -755,11 +776,10 @@ echo 500 >"$SET/status-segment"
 echo 33 >"$SET/copies"
 touch "$SET/fail-stop"
 calls="$(put_back_with "changed by the new server, past 33, and a -wal file")"
+calls=${calls/stop truckbed/stop truckbed$'\n'docker compose ps --quiet truckbed}
 run 1 <<<"$ENTERED
 $PLAYED
-docker compose stop truckbed
-docker compose ps --quiet truckbed
-${calls#*$'\n'}"
+$calls"
 holds "$DATABASE" "changed by the new server, past 33"
 holds "$DATABASE-wal" wal
 held_with "truckbed.db.schema-33" "may still be running"
@@ -768,9 +788,11 @@ end
 begin "every step of putting back fails: the next is still tried, and the hold says so"
 echo 500 >"$SET/status-segment"
 touch "$SET/fail-checkout-$COMMIT_OLD" "$SET/fail-tag" "$SET/fail-up-again" "$SET/fail-up"
+# No file can be written there, so Docker isn't asked for the log either.
+mkdir "$STATE/update-failed.log"
 run 1 <<<"$SWAPPED
-$(put_back_with "before the update, and a -wal file" NEW-IMAGE)"
-held_with "healthy" "check" "the name" "isn't the image before"
+$(put_back_with "before the update, and a -wal file" NEW-IMAGE | tail -n +2)"
+held_with "healthy" "log couldn't be kept" "check" "the name" "isn't the image before"
 end
 
 begin "always busy (remote_rate_limit): waited, then passed without a playback"

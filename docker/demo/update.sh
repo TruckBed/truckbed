@@ -14,8 +14,8 @@
 #      The old server keeps serving. A failure up to here checks its commit out again, gives its image
 #      the name in compose.yaml again and ends.
 #   5. Start the new image and visit it: enter, play the first film, fetch every subtitle track.
-#   6. After a failure in step 5, put back the database, the commit and the image, and write
-#      docker/demo/state/hold.
+#   6. After a failure in step 5, keep the failed server's log in docker/demo/state/update-failed.log,
+#      put back the database, the commit and the image, and write docker/demo/state/hold.
 #   7. After a visit that passed, remove the qualities nothing asks for any more and the image before
 #      last. The one just replaced stays; docker/demo/state/previous-image names it.
 #
@@ -432,11 +432,26 @@ copy_to_put_back() {
     echo "$found"
 }
 
+# Keeps the failed server's log: it is gone once the image before gets a container in its place. Only
+# this user may read the file, since a server's log holds addresses.
+keep_log() {
+    local file="$STATE/update-failed.log"
+    rm -f -- "$file"
+    (umask 077 && compose logs --no-color --tail 5000 "$SERVICE" >"$file" 2>&1)
+}
+
 # Puts the image before back. Every step is tried whatever became of the one before, except the
 # database's: replacing it under a server that may be running would destroy it.
 put_back() {
-    local stopped='' running copy wrong=()
+    local stopped='' running copy log='' wrong=()
     say "putting the image before back"
+
+    say "keeping the failed server's log in docker/demo/state/update-failed.log"
+    if keep_log; then
+        log=1
+    else
+        wrong+=("the failed server's log couldn't be kept in docker/demo/state/update-failed.log")
+    fi
 
     say "stopping the server"
     if compose stop "$SERVICE"; then
@@ -481,10 +496,11 @@ put_back() {
         echo "What failed: $REASON"
         echo "The image that failed: $NEW_IMAGE (commit ${NEW_COMMIT:-unknown})"
         echo "The image before: $OLD_IMAGE (commit ${OLD_COMMIT:-unknown})"
+        [ -z "$log" ] || echo "The failed server's log: docker/demo/state/update-failed.log"
         if [ "${#wrong[@]}" = 0 ]; then
             echo "The image before is back and healthy."
         else
-            echo "Putting the image before back went wrong. The demo needs a look:"
+            echo "Not all of putting the image before back worked. The demo needs a look:"
             printf -- '- %s\n' "${wrong[@]}"
         fi
         echo "docker/demo/update.sh does nothing while this file is here. Delete it to let updates go on."

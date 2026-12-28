@@ -36,8 +36,8 @@
 # serving. Then it starts the new image and visits it: it enters, plays the start of a film and
 # fetches the subtitles. If that fails, it puts the image and the database from before back and
 # writes docker/demo/state/hold. No update runs while that file is there: it says what failed, and
-# deleting it lets updates go on. A film that an update added shows once the library is scanned from
-# the dashboard.
+# deleting it lets updates go on. docker/demo/state/update-failed.log is the log of the last server
+# that failed. A film that an update added shows once the library is scanned from the dashboard.
 #
 # A timer runs it every night. To install the timer, as the user who owns the clone, who has to be
 # allowed to use Docker and to have the PUID below as user id:
