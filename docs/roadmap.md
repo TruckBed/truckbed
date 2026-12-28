@@ -30,7 +30,6 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 - **The screenshot command** (`dev/truckbed`, `docs/screenshots/`, `README.md`): `dev/truckbed screenshots` builds the library with stand-ins, fills a throwaway server and captures the README's images. Two runs in a row stay inside the threshold. It waits until [the library's content](#the-demo-library) is settled.
 
 **Wave 5**
-- **Activity names a prepared quality** (`apps/ui`): the label, and a logic spec that holds the player's quality table equal to the list of request shapes.
 - **The update script** (beside the demo's compose file): the script and its nightly systemd timer, proven against stand-ins for `docker`, `git` and `curl`: nothing to do, updated, and failed and put back.
 
 **CI, by the maintainer** (a workflow is proven only by a push)
@@ -376,7 +375,7 @@ Decisions: [visitors](decisions.md#demo-visitors), [what a visitor may read and 
 
 ### Qualities made ahead of time
 
-Decision: [qualities made ahead of time](decisions.md#qualities-made-ahead-of-time). Setting: [qualities made ahead of time](settings.md#qualities-made-ahead-of-time). Built: the store, the setting, `truckbed-server prepare` and playing from the store. Activity's own word for a prepared quality is in the [demo plan](#demo-server-and-scripted-screenshots-planned).
+Decision: [qualities made ahead of time](decisions.md#qualities-made-ahead-of-time). Setting: [qualities made ahead of time](settings.md#qualities-made-ahead-of-time). Built: the store, the setting, `truckbed-server prepare`, playing from the store, and Activity's and the player's words for it.
 
 - A making whose process is killed leaves its folder behind under a temporary name (`.<name>.<random>.making`). Nothing serves it; the next `prepare` and `prepare --prune` remove it. Two `prepare` runs at once would remove each other's: nothing stops a second one.
 - Two files with the same name and size share a folder in the store.
@@ -387,7 +386,8 @@ Decision: [qualities made ahead of time](decisions.md#qualities-made-ahead-of-ti
 - Not measured: how long a prepared playback takes to start, and sizes for films with several audio tracks, image subtitles, HDR or 4K. Two films with one audio track each were made: about 15 to 16 GB an hour, in about 1.4 times their length. A dry run over the demo library gives 55 GB as the most its 18 files can take; the two films came to about half of theirs.
 - Near-twin qualities: a quality picked from the menu caps the whole stream's bitrate, so its video is made once per sound beside it (7360k, 7808k and 8000k for one 1080p picture). Four of a one-audio film's 20 folders are its top picture, and making each picture once would about halve that film's store. Making the video apart from its sound would cut the store most.
 - The list of requests (`crates/server/src/prepare-shapes.json`) holds Chromium and Chromium 85 as captured, and Firefox and Safari as read from the detection code. The captured Chromium 85 has no H.264 or AAC, which a television with that engine has: no entry describes one. A browser outside the list is refused where conversion is off, and the log names what it looked for.
-- Nothing holds the web player's quality table equal to that list yet (a spec in the [demo plan](#demo-server-and-scripted-screenshots-planned)): a new quality or request field in the player has to be added to the list by hand.
+- Nothing holds the list's capability values equal to what the web player detects in each browser: a change to `detectCapabilities` is captured into the list by hand.
+- The player's line for how a title plays follows the stream's top quality. On a server that also converts, it says "ahead of time" while a lower quality that isn't in the store converts live.
 - `prepare` wasn't run for HDR, 4K, HEVC or AV1 sources, on another machine than the server's, or with a remote bitrate limit set (the variants for remote playbacks have no test).
 - The demo's `prepare` service in `docker/demo/compose.yaml` was never started. It mounts the settings read-only, which the image's entrypoint may not accept for a user other than 1000.
 

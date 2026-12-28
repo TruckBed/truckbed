@@ -196,7 +196,7 @@ apply after a restart.
 A folder of finished qualities, for a machine that can't convert video as fast as it plays.
 A playback that finds a quality there serves it from the folder: no encoder runs for it, it
 takes none of the [conversions at once](#conversions-at-once), and nothing in the folder is
-deleted. Activity names such a quality's encoder "prepared". What isn't in the folder is
+deleted. Activity shows such a playback as "Prepared". What isn't in the folder is
 converted while it plays, or refused where conversion is off; the log then names the folder
 the server looked for.
 
