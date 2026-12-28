@@ -456,7 +456,7 @@
         },
         "remote_total_bitrate_mbps": {
           "default": 0,
-          "description": "Mbit/s. All streams to addresses outside the local networks together are sent at most this much video. While all of it is in use they slow down alike. 0: no limit.",
+          "description": "Mbit/s. All streams to addresses outside the local networks together are sent at most this much video. While all of it is in use they slow down alike, and a new stream is refused when there wouldn't be enough for it. 0: no limit.",
           "format": "uint32",
           "minimum": 0,
           "title": "Total rate for remote streams",

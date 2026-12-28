@@ -78,7 +78,8 @@ pub struct PlaybackSettings {
     /// Total rate for remote streams
     ///
     /// Mbit/s. All streams to addresses outside the local networks together are sent at most
-    /// this much video. While all of it is in use they slow down alike. 0: no limit.
+    /// this much video. While all of it is in use they slow down alike, and a new stream is
+    /// refused when there wouldn't be enough for it. 0: no limit.
     #[schemars(extend("x-docs" = "settings.md#total-rate-for-remote-streams"))]
     pub remote_total_bitrate_mbps: u32,
 }

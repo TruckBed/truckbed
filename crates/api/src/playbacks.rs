@@ -312,6 +312,15 @@ impl Drop for RemotePlace {
     }
 }
 
+/// Which limit has no place for one more remote playback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoPlace {
+    /// The account's: it runs this many already.
+    Account(usize),
+    /// The server's: the total rate for remote streams has a stream in each of its places.
+    Server,
+}
+
 /// What [`Playbacks::start`] did.
 #[derive(Debug)]
 pub struct Started {
@@ -515,18 +524,19 @@ impl Playbacks {
             .unwrap_or(remote)
     }
 
-    /// Takes a place for one more remote playback of `user_id`, who may run at most `limit`
-    /// at once (0: no limit), or answers how many they already run. Counted and taken in one
-    /// step, so simultaneous starts can't all pass. `replaces`, when it is the user's own remote
-    /// playback that no other start is replacing, doesn't count: it ends as this one
-    /// starts. The place is the user's until it's handed to [`Self::start_with`], or
-    /// dropped because the start failed.
+    /// Takes a place for one more remote playback of `user_id`, or answers which limit has none:
+    /// the account may run at most `limit` at once (0: no limit), and all accounts together as
+    /// many as the total rate for remote streams has places for ([`Total::places`]). Both are
+    /// counted and taken in one step, so simultaneous starts can't all pass. `replaces`, when it
+    /// is the user's own remote playback that no other start is replacing, doesn't count: it
+    /// ends as this one starts. The place is the user's until it's handed to
+    /// [`Self::start_with`], or dropped because the start failed.
     pub fn reserve_remote(
         &self,
         user_id: i64,
         limit: u32,
         replaces: Option<&str>,
-    ) -> Result<RemotePlace, usize> {
+    ) -> Result<RemotePlace, NoPlace> {
         let live = self.live();
         let mut starting = self.starting.lock().expect("starting playbacks lock");
         let replaced = replaces.filter(|id| {
@@ -534,15 +544,25 @@ impl Playbacks {
                 .is_some_and(|p| p.user_id == user_id && p.remote)
                 && !starting.replacing.contains(*id)
         });
-        let running = live
-            .values()
-            .filter(|p| p.user_id == user_id && p.remote && Some(p.id.as_str()) != replaced)
-            .count();
+        let running = || {
+            live.values()
+                .filter(|p| p.remote && Some(p.id.as_str()) != replaced)
+        };
         let pending = starting.by_user.get(&user_id).copied().unwrap_or(0);
-        let count = running + pending;
+        let count = running().filter(|p| p.user_id == user_id).count() + pending;
         if limit > 0 && count >= limit as usize {
-            return Err(count);
+            return Err(NoPlace::Account(count));
         }
+        if let Some(places) = self.remote_total.places() {
+            // A stream another start is replacing goes on in that start's place: counted once,
+            // or viewers who change their quality at the same moment would refuse each other.
+            let running = running().filter(|p| !starting.replacing.contains(&p.id));
+            let pending: usize = starting.by_user.values().sum();
+            if running.count() + pending >= places {
+                return Err(NoPlace::Server);
+            }
+        }
+        // The place is made last: dropped here, it would wait for the lock held above.
         *starting.by_user.entry(user_id).or_insert(0) += 1;
         if let Some(id) = replaced {
             starting.replacing.insert(id.to_owned());
@@ -1109,7 +1129,7 @@ mod tests {
         let b = all.reserve_remote(1, 2, None).unwrap();
         assert_eq!(
             all.reserve_remote(1, 2, None).unwrap_err(),
-            2,
+            NoPlace::Account(2),
             "one running, one starting"
         );
         assert!(all.reserve_remote(2, 2, None).is_ok(), "per account");
@@ -1138,6 +1158,55 @@ mod tests {
         assert!(all.reserve_remote(1, 3, None).is_ok());
     }
 
+    /// Playbacks under this total rate for remote streams, which has a place per 2.5 Mbit/s.
+    fn with_total(mbps: u32) -> Playbacks {
+        let all = Playbacks::default();
+        all.set_policy(PlaybackPolicy {
+            remote_total_bitrate_mbps: mbps,
+            ..PlaybackPolicy::default()
+        });
+        all
+    }
+
+    #[test]
+    fn the_total_counts_every_account_and_every_start_in_flight() {
+        let all = with_total(5);
+        let of = |id: &str, user_id| NewPlayback {
+            user_id,
+            ..new(id, 7, PlayMode::Direct)
+        };
+        let full = |user_id, limit, replaces| all.reserve_remote(user_id, limit, replaces).err();
+        let a = all.reserve_remote(1, 0, None).unwrap();
+        all.start_with(of("a", 1), None, Some(a));
+        let b = all.reserve_remote(2, 0, None).unwrap();
+        assert_eq!(full(3, 0, None), Some(NoPlace::Server), "b is starting");
+        drop(b);
+        let b = all.reserve_remote(2, 0, None).unwrap();
+        all.start_with(of("b", 2), None, Some(b));
+        assert_eq!(full(3, 0, None), Some(NoPlace::Server));
+        assert_eq!(full(1, 1, None), Some(NoPlace::Account(1)), "her own first");
+
+        // Someone else's stream makes no room. Two viewers' own do, each for one start at a
+        // time and also at the same moment, and nobody gets in between.
+        assert_eq!(full(3, 0, Some("a")), Some(NoPlace::Server));
+        let a2 = all.reserve_remote(1, 0, Some("a")).unwrap();
+        let b2 = all.reserve_remote(2, 0, Some("b")).unwrap();
+        assert_eq!(full(1, 0, Some("a")), Some(NoPlace::Server));
+        assert_eq!(full(3, 0, None), Some(NoPlace::Server));
+        all.start_with(of("a2", 1), Some("a"), Some(a2));
+        drop(b2);
+        assert_eq!(full(3, 0, None), Some(NoPlace::Server), "b goes on");
+
+        // One that ends gives its place back; a local one never had any.
+        all.end("a2").unwrap();
+        let local = NewPlayback {
+            remote: false,
+            ..of("c", 3)
+        };
+        all.start(local, None);
+        assert_eq!(full(3, 0, None), None);
+    }
+
     #[test]
     fn the_last_remote_place_goes_to_one_of_many_at_once() {
         let all = Playbacks::default();
@@ -1153,8 +1222,23 @@ mod tests {
     }
 
     #[test]
+    fn the_totals_last_place_goes_to_one_of_many_accounts_at_once() {
+        let all = &with_total(8);
+        let places = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..16)
+                .map(|user_id| scope.spawn(move || all.reserve_remote(user_id, 0, None)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(places.iter().filter(|p| p.is_ok()).count(), 3);
+    }
+
+    #[test]
     fn only_remote_video_is_paced_and_only_under_a_total() {
-        let all = Playbacks::default();
+        let all = with_total(0);
         all.start(new("away", 7, PlayMode::Direct), None);
         let mut local = new("home", 8, PlayMode::Direct);
         local.remote = false;
@@ -1184,12 +1268,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_playbacks_meter_follows_its_stream_and_keeps_what_it_saved_up() {
-        let all = Playbacks::default();
         // So high that only the playback's own meter holds.
-        all.set_policy(PlaybackPolicy {
-            remote_total_bitrate_mbps: u32::MAX,
-            ..PlaybackPolicy::default()
-        });
+        let all = with_total(u32::MAX);
         let near = |bytes: usize, expected: usize| bytes.abs_diff(expected) <= 64 * 1024;
         // Ten seconds at twice 4 Mbit/s, then nothing more.
         all.start(new("a", 7, PlayMode::Direct), None);
