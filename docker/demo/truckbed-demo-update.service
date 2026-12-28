@@ -1,0 +1,19 @@
+# Updates the demo server once. truckbed-demo-update.timer starts it every night. The clone's path and
+# the user are filled in when it is installed: docker/demo/compose.yaml, "Updating".
+[Unit]
+Description=Update the TruckBed demo server
+Documentation=file://@CLONE@/docker/demo/compose.yaml
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+ExecStart="@CLONE@/docker/demo/update.sh"
+# The script's own work, such as checking the films' checksums, comes after the server's.
+Nice=10
+# After a change to how qualities are made, a night of `prepare` takes hours. What isn't made by then
+# is left to the next night.
+TimeoutStartSec=20h
+# Stopped after the swap and before the visit passed, the script first puts the image before back.
+TimeoutStopSec=20min

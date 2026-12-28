@@ -2,8 +2,8 @@
 # it plays: a file is played as it is or repackaged, and its other qualities, audio tracks and
 # image subtitles come from ./state/prepared, where the `prepare` service below makes them once.
 # It asks nothing of TMDB. Visitors enter without an account:
-# demo.env turns demo mode on ("Demo mode" in docs/settings.md). An app enters with
-# POST /api/v1/auth/demo; the button on the sign-in page is *(planned)*.
+# demo.env turns demo mode on ("Demo mode" in docs/settings.md), and the sign-in page then offers
+# "Try the demo". An app enters with POST /api/v1/auth/demo.
 #
 # First start, on the machine that will serve it:
 #   1. git clone https://github.com/ForeverFreed/truckbed.git && cd truckbed
@@ -27,9 +27,24 @@
 #      docker compose -f docker/demo/compose.yaml logs
 #      shows. Add two libraries: Movies with /media/movies, and Shows with /media/shows.
 #
-# After the library, the image or a transcoding setting changes, run step 4 again: it makes what
-# is missing and leaves the rest. The server may be running. `prepare --prune` with the same
-# folders then removes what nothing asks for any more.
+# After the library or a transcoding setting changes, run step 4 again: it makes what is missing
+# and leaves the rest. The server may be running. `prepare --prune` with the same folders then
+# removes what nothing asks for any more. For a new image the update below does both.
+#
+# Updating: docker/demo/update.sh follows the image CI publishes from `main`. It pulls the image,
+# checks out the commit it was built from, and runs steps 3 and 4 while the old server keeps
+# serving. Then it starts the new image and visits it: it enters, plays the start of a film and
+# fetches the subtitles. If that fails, it puts the image and the database from before back and
+# writes docker/demo/state/hold. No update runs while that file is there: it says what failed, and
+# deleting it lets updates go on. A film that an update added shows once the library is scanned from
+# the dashboard.
+#
+# A timer runs it every night. To install the timer, as the user who owns the clone, who has to be
+# allowed to use Docker and to have the PUID below as user id:
+#   sed -e "s|@CLONE@|$PWD|g" -e "s|@USER@|$USER|g" docker/demo/truckbed-demo-update.service | sudo tee /etc/systemd/system/truckbed-demo-update.service
+#   sed -e "s|@CLONE@|$PWD|g" -e "s|@USER@|$USER|g" docker/demo/truckbed-demo-update.timer | sudo tee /etc/systemd/system/truckbed-demo-update.timer
+#   sudo systemctl enable --now truckbed-demo-update.timer
+# `journalctl -u truckbed-demo-update` shows what it did.
 name: truckbed-demo
 services:
   truckbed:
@@ -59,9 +74,9 @@ services:
       # The qualities made ahead of time. The server only reads them.
       - ./state/prepared:/prepared:ro
 
-  # Makes the qualities the server reads from /prepared. It runs only when asked for (step 4),
-  # ends when it is done, and needs what the server has: the same image, so that both make a
-  # quality the same way, the same two env files and the same settings file.
+  # Makes the qualities the server reads from /prepared. It runs only when asked for (step 4 and
+  # update.sh), ends when it is done, and needs what the server has: the same image, so that both
+  # make a quality the same way, the same two env files and the same settings file.
   prepare:
     profiles: ["prepare"]
     image: ghcr.io/foreverfreed/truckbed:edge

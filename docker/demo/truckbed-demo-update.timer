@@ -1,0 +1,13 @@
+# Updates the demo server every night, at a time that differs by up to an hour. A night the machine was
+# off is made up for at its next start. Installed with the service: docker/demo/compose.yaml, "Updating".
+[Unit]
+Description=Update the TruckBed demo server every night
+Documentation=file://@CLONE@/docker/demo/compose.yaml
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
