@@ -194,8 +194,11 @@ apply after a restart.
 `transcoding.prepared_dir`: a folder; empty by default.
 
 A folder of finished qualities, for a machine that can't convert video as fast as it plays.
-Serving a playback's qualities from the folder, and the command that fills it, are *(planned)*:
-for now the setting only names the folder.
+A playback that finds a quality there serves it from the folder: no encoder runs for it, it
+takes none of the [conversions at once](#conversions-at-once), and nothing in the folder is
+deleted. Activity names such a quality's encoder "prepared". What isn't in the folder is
+converted while it plays, or refused where conversion is off; the log then names the folder
+the server looked for. The command that fills the folder is *(planned)*.
 
 The server only reads the folder, so a read-only mount is fine. It is checked when you save
 it: it must be there and it must be possible to list it. Nothing is created or written. If the
