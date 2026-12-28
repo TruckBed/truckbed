@@ -5,6 +5,10 @@
 //! when players stop fetching it. Each rendition keeps the segments near the player's
 //! position and deletes the rest; one that is asked for again is made again.
 //!
+//! A rendition found finished in the store of prepared renditions ([`crate::prepared`]) is
+//! served from there instead: no job runs for it, and nothing in its folder is deleted.
+//! [`TranscodeManager::make`] puts a rendition there, with the jobs a playback's has.
+//!
 //! A session ends when it's told to, or when no player asks it for anything for
 //! [`TranscodeConfig::idle_timeout`]. A paused player asks for nothing: as long as it says it
 //! is there ([`Session::hold`]) the session stays, without an encoder but with its slot, and
@@ -20,15 +24,17 @@ use std::time::Duration;
 use rand::Rng;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::{Mutex, Notify, oneshot};
+use tokio::sync::{Mutex, Notify, Semaphore, oneshot};
 // The runtime's clock: idle times and deadlines follow it, as the timers here do.
 use tokio::time::Instant;
 
 use crate::command::{BURN_ASS, BURN_FONTS, JobSpec, Keyframes, VideoEncoder};
 use crate::decision::{AudioPlan, Burn, Decision, PlayMode, VideoPlan};
 use crate::hls::{self, SegmentPlan, Variant};
+use crate::in_flight::InFlight;
 use crate::ladder::{self, LadderSource};
 use crate::mp4::{self, Track};
+use crate::prepared::{self, Made, MakeError, Stored};
 use crate::slots::{EncoderGuard, SessionSlot, Slots};
 use crate::subtitles;
 
@@ -80,6 +86,9 @@ pub struct TranscodeConfig {
     /// to another rendition, or is paused). A remux gives its slot back after this long on the
     /// copied rendition.
     pub rendition_idle: Duration,
+    /// The store of renditions made ahead of time ([`crate::prepared`]). `None`: every
+    /// rendition is made while it is played.
+    pub prepared_dir: Option<PathBuf>,
 }
 
 impl Default for TranscodeConfig {
@@ -97,6 +106,7 @@ impl Default for TranscodeConfig {
             segment_wait: Duration::from_secs(30),
             abr_renditions: 4,
             rendition_idle: Duration::from_secs(30),
+            prepared_dir: None,
         }
     }
 }
@@ -370,6 +380,76 @@ fn outside_kept_range(
         .collect()
 }
 
+/// What every job of a rendition is made from: all of a [`JobSpec`] but where the job starts
+/// and where it writes. ffmpeg's arguments are built from it without a process.
+struct JobSource<'a> {
+    input: &'a Path,
+    decision: &'a Decision,
+    plan: &'a SegmentPlan,
+    keyframes: Keyframes,
+    /// Set where a seek lands between keyframes: the source's keyframes (ms), as far as known.
+    positioned: Option<&'a [i64]>,
+    /// [`TranscodeConfig::segment_secs`].
+    segment_secs: u32,
+    source_width: u32,
+    source_height: u32,
+    source_codec: &'a str,
+    source_bit_depth: u32,
+    source_audio_codec: Option<&'a str>,
+    frame_rate: Option<f64>,
+}
+
+impl JobSource<'_> {
+    /// Its jobs start copying a segment early, see [`lead_in_ms`].
+    fn has_lead_in(&self) -> bool {
+        self.positioned.is_some() && self.decision.video == VideoPlan::Copy
+    }
+
+    /// ffmpeg's arguments for job `id`, which starts at segment `index` and writes into
+    /// `out_dir`.
+    fn args(
+        &self,
+        encoder: &dyn VideoEncoder,
+        id: u32,
+        index: usize,
+        out_dir: &Path,
+    ) -> Vec<String> {
+        let start_ms = self.plan.start_ms(index);
+        let segment_ms = self
+            .plan
+            .grouped_ms()
+            .unwrap_or(i64::from(self.segment_secs) * 1000);
+        JobSpec {
+            input: self.input,
+            decision: self.decision,
+            encoder,
+            job_id: id,
+            start_index: index,
+            segments: self.plan.len() - index,
+            long_end: self.plan.segment_duration_ms(self.plan.len() - 1) > segment_ms,
+            start_ms,
+            preroll_ms: match self.positioned {
+                Some(_) if self.has_lead_in() => lead_in_ms(self.plan, index),
+                Some(keyframes) => preroll_ms(keyframes, start_ms),
+                None => 0,
+            },
+            segment_secs: self
+                .plan
+                .grouped_secs()
+                .unwrap_or(f64::from(self.segment_secs)),
+            source_width: self.source_width,
+            source_height: self.source_height,
+            source_codec: self.source_codec,
+            source_bit_depth: self.source_bit_depth,
+            source_audio_codec: self.source_audio_codec,
+            frame_rate: self.frame_rate,
+            keyframes: self.keyframes,
+            out_dir,
+        }
+        .args()
+    }
+}
+
 #[derive(Default)]
 struct State {
     job: Option<Job>,
@@ -404,6 +484,12 @@ pub struct Rendition {
     /// Set where a seek lands between keyframes: the source's keyframes (ms), as far as known.
     positioned: Option<Arc<[i64]>>,
     dir: PathBuf,
+    /// `dir` is a folder of the store of prepared renditions: every segment is in it, no job
+    /// ever runs for this rendition, and nothing in the folder is deleted.
+    prepared: bool,
+    /// It is being made for the store ([`TranscodeManager::make`]): its encoder isn't held
+    /// back, and no segment is deleted.
+    keep_all: bool,
     config: TranscodeConfig,
     /// Current encoder. If it fails before producing anything it is switched to its own
     /// CPU-decoding variant, then to `fallback`.
@@ -468,7 +554,7 @@ pub fn rendition_id(d: &Decision) -> String {
     format!("{video}{audio}{subs}")
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     let mut bytes = [0u8; 16];
     rand::rng().fill_bytes(&mut bytes);
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -495,6 +581,19 @@ fn signal(pid: Option<u32>, pause: bool) {
 /// Whether ffmpeg can be paused here, see [`signal`].
 const CAN_PAUSE: bool = cfg!(unix);
 
+/// How long the making of a rendition for the store waits for each segment: a machine that
+/// converts far slower than a video plays still gets there, and an ffmpeg that hangs is given
+/// up on.
+const MAKING_SEGMENT_WAIT: Duration = Duration::from_secs(30 * 60);
+
+/// Renditions made for the store at once ([`TranscodeManager::make`]). An encoder that isn't
+/// held back takes the whole machine, so more of them finish no sooner.
+const MAKINGS_AT_ONCE: usize = 1;
+
+/// What a rendition served from the store of prepared renditions names as its encoder
+/// ([`RenditionInfo::encoder`]), beside the encoders' own names and `copy`.
+pub const PREPARED_ENCODER: &str = "prepared";
+
 /// What to do with an encoder that is `ahead_ms` ahead of its player: pause it (`Some(true)`)
 /// beyond `limit_ms`, let it go on (`Some(false)`) once less than half of that is left. One that
 /// can't be paused always runs, and doesn't count as paused: its speed is measured without a
@@ -520,14 +619,29 @@ impl Rendition {
         self.encoder.lock().expect("not poisoned").clone()
     }
 
-    /// Name of the encoder re-encoding this session's video (`software`, `vaapi`, ...).
+    /// Name of the encoder re-encoding this session's video (`software`, `vaapi`, ...);
+    /// `prepared` for a rendition that was made ahead of time.
     pub fn encoder_name(&self) -> &'static str {
-        self.encoder().name()
+        if self.prepared {
+            PREPARED_ENCODER
+        } else {
+            self.encoder().name()
+        }
+    }
+
+    /// It is served from the store of prepared renditions.
+    pub fn is_prepared(&self) -> bool {
+        self.prepared
+    }
+
+    /// Playing it takes an encoder: its video is converted, and not ahead of time.
+    fn is_converted_live(&self) -> bool {
+        !self.prepared && self.decision.video != VideoPlan::Copy
     }
 
     /// Its jobs start copying a segment early, see [`lead_in_ms`].
     fn has_lead_in(&self) -> bool {
-        self.positioned.is_some() && self.decision.video == VideoPlan::Copy
+        self.job_source().has_lead_in()
     }
 
     fn touch(&self) {
@@ -535,7 +649,7 @@ impl Rendition {
         *self.last_access.lock().expect("not poisoned") = now;
         *self.session_access.lock().expect("not poisoned") = now;
         self.fetched.store(true, Ordering::Relaxed);
-        if self.decision.video != VideoPlan::Copy {
+        if self.is_converted_live() {
             self.slot.converted_asked_for();
         }
     }
@@ -563,7 +677,8 @@ impl Rendition {
             .expect("not poisoned")
             .get(&self.id)
             .copied();
-        let speed = st.speed.or(measured);
+        // A measurement of this output made live says nothing of one that is on disk.
+        let speed = st.speed.or(measured).filter(|_| !self.prepared);
         RenditionInfo {
             id: self.id.clone(),
             mode: self.decision.mode,
@@ -571,12 +686,13 @@ impl Rendition {
             height,
             bandwidth: self.bandwidth,
             encoder: match self.decision.video {
+                _ if self.prepared => PREPARED_ENCODER.into(),
                 VideoPlan::Copy => "copy".into(),
                 VideoPlan::Encode { .. } => self.encoder().name().into(),
             },
             active: job.is_some(),
             speed,
-            slow: matches!(self.decision.video, VideoPlan::Encode { .. })
+            slow: self.is_converted_live()
                 && match job {
                     Some(job) => is_slow(speed, job.started.elapsed(), job.ever_paused),
                     None => is_slow(measured, Duration::MAX, false),
@@ -652,9 +768,9 @@ impl Rendition {
             return Err(SessionError::NoSuchSegment);
         }
         self.touch();
-        // Only a segment says that the copied quality is played: its init segment is read for
-        // the list of qualities too.
-        if self.decision.video == VideoPlan::Copy {
+        // Only a segment says that a quality which takes no encoder is played (the copied
+        // one, or a prepared one): its init segment is read for the list of qualities too.
+        if !self.is_converted_live() {
             self.slot.copied_asked_for();
         }
         self.position.store(index, Ordering::Relaxed);
@@ -707,6 +823,9 @@ impl Rendition {
     /// Pauses the encoder when it's far ahead of the player and resumes it when the player
     /// catches up.
     fn throttle(&self, st: &mut State) {
+        if self.keep_all {
+            return;
+        }
         let requested_ms = self.plan.start_ms(st.requested);
         let Some(job) = st.job.as_mut().filter(|j| !j.exited) else {
             return;
@@ -731,7 +850,29 @@ impl Rendition {
         }
     }
 
+    /// What this rendition's jobs are made from.
+    fn job_source(&self) -> JobSource<'_> {
+        JobSource {
+            input: &self.input,
+            decision: &self.decision,
+            plan: &self.plan,
+            keyframes: self.keyframes,
+            positioned: self.positioned.as_deref(),
+            segment_secs: self.config.segment_secs,
+            source_width: self.source_width,
+            source_height: self.source_height,
+            source_codec: &self.source_codec,
+            source_bit_depth: self.source_bit_depth,
+            source_audio_codec: self.source_audio_codec.as_deref(),
+            frame_rate: self.frame_rate,
+        }
+    }
+
     fn start_job(self: &Arc<Self>, st: &mut State, index: usize) -> Result<(), SessionError> {
+        if self.prepared {
+            // Every segment it has is in the store, where nothing is written.
+            return Err(SessionError::NoSuchSegment);
+        }
         // Before the old job goes, which runs on when this is refused.
         let (encoder_guard, stopped) = match self.decision.video {
             VideoPlan::Encode { .. } => {
@@ -751,37 +892,9 @@ impl Rendition {
         let id = st.next_job;
         st.next_job += 1;
         let encoder = self.encoder();
-        let start_ms = self.plan.start_ms(index);
-        let fixed_secs = self.config.segment_secs;
-        let segment_ms = self
-            .plan
-            .grouped_ms()
-            .unwrap_or(i64::from(fixed_secs) * 1000);
-        let spec = JobSpec {
-            input: &self.input,
-            decision: &self.decision,
-            encoder: encoder.as_ref(),
-            job_id: id,
-            start_index: index,
-            segments: self.plan.len() - index,
-            long_end: self.plan.segment_duration_ms(self.plan.len() - 1) > segment_ms,
-            start_ms,
-            preroll_ms: match self.positioned.as_deref() {
-                Some(_) if self.has_lead_in() => lead_in_ms(&self.plan, index),
-                Some(keyframes) => preroll_ms(keyframes, start_ms),
-                None => 0,
-            },
-            segment_secs: self.plan.grouped_secs().unwrap_or(f64::from(fixed_secs)),
-            source_width: self.source_width,
-            source_height: self.source_height,
-            source_codec: &self.source_codec,
-            source_bit_depth: self.source_bit_depth,
-            source_audio_codec: self.source_audio_codec.as_deref(),
-            frame_rate: self.frame_rate,
-            keyframes: self.keyframes,
-            out_dir: &self.dir,
-        };
-        let args = spec.args();
+        let args = self
+            .job_source()
+            .args(encoder.as_ref(), id, index, &self.dir);
         tracing::debug!(session = %self.session_id, rendition = %self.id, job = id, index, "ffmpeg {}", args.join(" "));
         let mut child = Command::new(&self.config.ffmpeg_path)
             .args(&args)
@@ -1031,7 +1144,13 @@ impl Rendition {
     ///
     /// A file that can't be deleted (Windows can refuse while it is being read) is still
     /// whole, so its index goes back into `ready` and the next pass tries again.
+    ///
+    /// A prepared rendition's folder is the store's: nothing in it is deleted. Nor is
+    /// anything of one that is being made for the store.
     async fn prune(&self, answered: Option<usize>) {
+        if self.prepared || self.keep_all {
+            return;
+        }
         let _files = self.files.lock().await;
         let stale = {
             let mut st = self.state.lock().await;
@@ -1252,13 +1371,18 @@ pub struct Session {
 
 impl Session {
     /// The rendition whose init segment the master playlist reads: the top when it's a
-    /// copy, else the cheapest (last) one.
+    /// copy. Else every rendition answers for the others' sound: a prepared one, whose init
+    /// segment is there without an encoder, or the cheapest (last) one.
     fn probe_rendition(&self) -> &Arc<Rendition> {
         if self.top().decision.video == VideoPlan::Copy {
-            self.top()
-        } else {
-            self.renditions.last().expect("a session has renditions")
+            return self.top();
         }
+        self.renditions
+            .iter()
+            .rev()
+            .find(|r| r.prepared)
+            .or(self.renditions.last())
+            .expect("a session has renditions")
     }
 
     /// The best rendition (what the client asked for).
@@ -1419,6 +1543,16 @@ impl Session {
     }
 }
 
+/// Where the renditions of a ladder put their keyframes: re-encoded ones below a copied one
+/// cut where the copy does, unless that is cut at set times itself.
+fn keyframes_under(copy_top: bool, plan: &SegmentPlan) -> Keyframes {
+    if copy_top && plan.grouped_ms().is_none() {
+        Keyframes::Source
+    } else {
+        Keyframes::Fixed
+    }
+}
+
 /// Peak bits per second of a rendition, for the master playlist.
 fn bandwidth_of(d: &Decision, source_bitrate: Option<u64>) -> u64 {
     match (&d.video, &d.audio) {
@@ -1489,6 +1623,133 @@ struct Inner {
     /// Encoding speed by rendition id, measured on this server, kept across sessions.
     speeds: Arc<StdMutex<HashMap<String, f64>>>,
     on_failure: Arc<OnceLock<FailureHook>>,
+    /// Folders of the store that were found unusable, so each is logged once.
+    unusable: StdMutex<HashSet<PathBuf>>,
+    /// The turns of [`TranscodeManager::make`]: [`MAKINGS_AT_ONCE`].
+    makings: Semaphore,
+    /// The makings in flight, by the folder each one makes.
+    making: InFlight<Result<Made, MakeError>>,
+}
+
+/// What the renditions of one session share.
+struct Common {
+    session_id: String,
+    /// The timeline every rendition is cut on.
+    plan: SegmentPlan,
+    copy_top: bool,
+    positioned: Option<Arc<[i64]>>,
+    position: Arc<AtomicUsize>,
+    session_access: Arc<StdMutex<Instant>>,
+    slot: Arc<SessionSlot>,
+    failure: Arc<FailureReport>,
+    config: TranscodeConfig,
+}
+
+/// Where a rendition's segments are.
+enum Folder {
+    /// In the session's folder, where its jobs write them and old ones are deleted.
+    Session(PathBuf),
+    /// In the store, all of them.
+    Store(InStore),
+    /// In a folder that becomes the store's once every segment is made.
+    Making(PathBuf),
+}
+
+/// One rendition of the ladder a playback would be offered, planned before anything starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlannedRendition {
+    /// Its id ([`rendition_id`]), as in the session's URLs.
+    pub id: String,
+    pub decision: Decision,
+    /// How this server makes it ([`prepared::recipe`]): with the id, the name of its folder
+    /// in the store ([`prepared::folder_name`]).
+    pub recipe: String,
+    /// The store holds it, whole.
+    pub prepared: bool,
+    /// A playback started now gets it. Where conversion is off that takes a copied video or
+    /// a prepared rendition; without the first one, the playback is refused.
+    pub offered: bool,
+}
+
+/// A ladder as [`TranscodeManager::plan`] lays it out.
+struct Plans {
+    /// The timeline every rendition is cut on.
+    plan: SegmentPlan,
+    copy_top: bool,
+    /// Set where a seek lands between keyframes: the source's keyframes (ms), as far as known.
+    positioned: Option<Arc<[i64]>>,
+    /// Best first.
+    renditions: Vec<(PlannedRendition, Option<InStore>)>,
+}
+
+/// A rendition's folder in the store, and the tracks of its init segment.
+struct InStore {
+    dir: PathBuf,
+    tracks: Vec<Track>,
+}
+
+/// Whether a rendition of `decision` can be made ahead of time. Not with a text subtitle
+/// drawn into it: what the subtitle says isn't part of the rendition's name.
+fn can_be_prepared(decision: &Decision) -> bool {
+    !matches!(
+        decision.burn,
+        Some(Burn::TextStream { .. } | Burn::TextFile { .. })
+    )
+}
+
+/// A making's failure, as its caller is told.
+fn failed(error: impl std::fmt::Display) -> MakeError {
+    MakeError::Failed(error.to_string())
+}
+
+/// A rendition that is being made for the store, in a folder with a temporary name.
+struct Making {
+    rendition: Arc<Rendition>,
+    dir: PathBuf,
+    /// It was finished, or given up: there is nothing left to stop.
+    over: bool,
+}
+
+impl Making {
+    /// Asks for every segment in order, which makes them: the first request starts the
+    /// encoder, and it runs to the end of the video.
+    async fn run(&self) -> Result<(), SessionError> {
+        for index in 0..self.rendition.plan.len() {
+            self.rendition.segment(index).await?;
+        }
+        self.rendition.stop_job().await;
+        Ok(())
+    }
+
+    /// Stops the encoder and deletes what it made.
+    async fn give_up(&mut self) {
+        self.over = true;
+        self.rendition.stop_job().await;
+        // Give ffmpeg a moment to exit before its folder goes.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if let Err(e) = tokio::fs::remove_dir_all(&self.dir).await
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(dir = %self.dir.display(), "cannot remove the folder of a making that failed: {e}");
+        }
+    }
+}
+
+/// A making whose caller stopped waiting for it is given up as well.
+impl Drop for Making {
+    fn drop(&mut self) {
+        if self.over {
+            return;
+        }
+        let mut abandoned = Making {
+            rendition: self.rendition.clone(),
+            dir: std::mem::take(&mut self.dir),
+            over: true,
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { abandoned.give_up().await });
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -1532,6 +1793,9 @@ impl TranscodeManager {
             sessions: StdMutex::new(HashMap::new()),
             speeds: Arc::new(StdMutex::new(HashMap::new())),
             on_failure: Arc::new(OnceLock::new()),
+            unusable: StdMutex::new(HashSet::new()),
+            makings: Semaphore::new(MAKINGS_AT_ONCE),
+            making: InFlight::default(),
         }));
         let weak = Arc::downgrade(&manager.0);
         tokio::spawn(async move {
@@ -1577,8 +1841,10 @@ impl TranscodeManager {
         self.0.slots.is_off(self.0.encoder.kind())
     }
 
-    /// How many renditions a playback is offered at most. With conversion off nothing goes
-    /// below a copied video: every lower quality is converted.
+    /// How many renditions a playback is offered at most where none of them is prepared. With
+    /// conversion off nothing goes below a copied video then: every lower quality is
+    /// converted. What a playback of one file is offered, with what the store holds of it, is
+    /// [`Self::renditions`].
     pub fn renditions_per_playback(&self) -> usize {
         if self.conversion_is_off() {
             1
@@ -1588,14 +1854,140 @@ impl TranscodeManager {
     }
 
     /// Whether a playback of `decision` would be refused because conversion is off: its own
-    /// video is converted. Takes no slot and changes nothing, so it can be asked before the
-    /// playback it would replace ends. The caps hold until a restart: what this allows,
-    /// [`Self::create`] doesn't refuse for that reason either.
-    pub fn check_conversion(&self, decision: &Decision) -> Result<(), SessionError> {
-        if decision.mode == PlayMode::Transcode && self.conversion_is_off() {
+    /// video is converted, and not ahead of time. `top_prepared` says that the store holds
+    /// that rendition (the first of [`Self::renditions`]). Takes no slot and changes nothing,
+    /// so it can be asked before the playback it would replace ends. The caps hold until a
+    /// restart: what this allows, [`Self::create_keyed`] doesn't refuse for that reason
+    /// either, as long as the store still holds what it held.
+    pub fn check_conversion(
+        &self,
+        decision: &Decision,
+        top_prepared: bool,
+    ) -> Result<(), SessionError> {
+        if decision.mode == PlayMode::Transcode && !top_prepared && self.conversion_is_off() {
             return Err(SessionError::ConversionOff);
         }
         Ok(())
+    }
+
+    /// Lays out the ladder of `spec` and looks each rendition up in the store, under the
+    /// folder `key` names. Without a store or a key nothing is looked up, and nothing awaited.
+    async fn plan(
+        &self,
+        spec: &SessionSpec,
+        key: Option<&prepared::Key>,
+    ) -> Result<Plans, SessionError> {
+        let config = &self.0.config;
+        let copy_top = spec.decision.video == VideoPlan::Copy;
+        let plan = match (&spec.decision.video, &spec.keyframes_ms) {
+            (VideoPlan::Copy, Some(kf)) => SegmentPlan::from_keyframes(kf, spec.duration_ms),
+            (VideoPlan::Copy, None) => None,
+            (VideoPlan::Encode { .. }, _) => Some(SegmentPlan::fixed(
+                spec.duration_ms,
+                i64::from(config.segment_secs) * 1000,
+                spec.last_frame_ms,
+            )),
+        }
+        .ok_or_else(|| SessionError::Failed("no keyframe index for stream copy".into()))?;
+        let decisions = ladder::ladder(
+            &spec.decision,
+            &LadderSource {
+                width: spec.source_width,
+                height: spec.source_height,
+                hdr: spec.source_hdr,
+                bitrate: spec.source_bitrate,
+                h264: spec.source_codec.eq_ignore_ascii_case("h264"),
+                codec_switch: spec.codec_switch,
+            },
+            config.abr_renditions,
+        );
+        let positioned: Option<Arc<[i64]>> = spec
+            .seeks_by_position
+            .then(|| spec.keyframes_ms.as_deref().unwrap_or_default().into());
+        let store = config.prepared_dir.as_deref().zip(key);
+        let conversion_off = self.conversion_is_off();
+        let mut renditions = Vec::with_capacity(decisions.len());
+        for decision in decisions {
+            let id = rendition_id(&decision);
+            // The folder is one no job writes to: the recipe doesn't say where that is.
+            let out_dir = Path::new("dir");
+            let args = JobSource {
+                input: &spec.input,
+                decision: &decision,
+                plan: &plan,
+                keyframes: keyframes_under(copy_top, &plan),
+                positioned: positioned.as_deref(),
+                segment_secs: config.segment_secs,
+                source_width: spec.source_width,
+                source_height: spec.source_height,
+                source_codec: &spec.source_codec,
+                source_bit_depth: spec.source_bit_depth,
+                source_audio_codec: spec.source_audio_codec.as_deref(),
+                frame_rate: spec.frame_rate,
+            }
+            .args(self.0.encoder.as_ref(), 0, 0, out_dir);
+            let recipe = prepared::recipe(&args, &spec.input, out_dir, &plan);
+            let in_store = match store {
+                Some((store, key)) if can_be_prepared(&decision) => {
+                    let dir =
+                        prepared::key_dir(store, key).join(prepared::folder_name(&id, &recipe));
+                    match prepared::stored(&dir, &id, &recipe, plan.len()).await {
+                        Stored::Complete(tracks) => Some(InStore { dir, tracks }),
+                        Stored::Absent => None,
+                        Stored::Unusable(why) => {
+                            self.note_unusable(dir, &why);
+                            None
+                        }
+                    }
+                }
+                _ => None,
+            };
+            let converted = decision.video != VideoPlan::Copy;
+            renditions.push((
+                PlannedRendition {
+                    id,
+                    decision,
+                    recipe,
+                    prepared: in_store.is_some(),
+                    offered: in_store.is_some() || !(converted && conversion_off),
+                },
+                in_store,
+            ));
+        }
+        // Nothing is offered below a top that isn't.
+        if renditions.first().is_some_and(|(top, _)| !top.offered) {
+            for (rendition, _) in &mut renditions {
+                rendition.offered = false;
+            }
+        }
+        Ok(Plans {
+            plan,
+            copy_top,
+            positioned,
+            renditions,
+        })
+    }
+
+    /// Logs, once per folder, that the store holds something under a rendition's name that
+    /// can't be served. The rendition is then made while it plays, or left out.
+    fn note_unusable(&self, dir: PathBuf, why: &str) {
+        let shown = dir.display().to_string();
+        if self.0.unusable.lock().expect("not poisoned").insert(dir) {
+            tracing::warn!(folder = %shown, "ignoring a prepared rendition: {why}");
+        }
+    }
+
+    /// The renditions a playback of `spec` would be offered, best first, and what the store
+    /// holds of them under `key`: nothing, without a key or a store. Starts nothing and takes
+    /// no slot. The first one is the playback's own: where it isn't `offered`,
+    /// [`Self::create_keyed`] refuses the playback.
+    pub async fn renditions(
+        &self,
+        spec: &SessionSpec,
+        key: Option<&prepared::Key>,
+    ) -> Result<Vec<PlannedRendition>, SessionError> {
+        let plans = self.plan(spec, key).await?;
+        Ok(plans.renditions.into_iter().map(|(r, _)| r).collect())
     }
 
     /// Sets what is told when a playback's conversion fails for good: its encoder failed
@@ -1610,40 +2002,42 @@ impl TranscodeManager {
     /// `spec.start_ms`. Lower renditions start when a player asks for them. With conversion
     /// off, a copied video is the only rendition and a converted one is refused.
     pub async fn create(&self, spec: SessionSpec) -> Result<Arc<Session>, SessionError> {
-        let config = &self.0.config;
-        let copy_top = spec.decision.video == VideoPlan::Copy;
-        let plan = match (&spec.decision.video, &spec.keyframes_ms) {
-            (VideoPlan::Copy, Some(kf)) => SegmentPlan::from_keyframes(kf, spec.duration_ms),
-            (VideoPlan::Copy, None) => None,
-            (VideoPlan::Encode { .. }, _) => Some(SegmentPlan::fixed(
-                spec.duration_ms,
-                i64::from(config.segment_secs) * 1000,
-                spec.last_frame_ms,
-            )),
-        }
-        .ok_or_else(|| SessionError::Failed("no keyframe index for stream copy".into()))?;
+        self.create_keyed(spec, None).await
+    }
 
-        // Taken before the first await: two requests can't both get the last slot. Dropped
-        // (given back) with the session, or right here if setting it up fails. Its kind is
-        // the encoder's the session starts with.
-        let slot = if spec.decision.mode == PlayMode::Transcode {
+    /// [`Self::create`] for the file `key` names in the store of prepared renditions. A
+    /// rendition found there is served from its folder: no job starts for it, and a session
+    /// whose own rendition is there takes no slot. With conversion off, the prepared
+    /// renditions are offered beside a copied video, and a converted one that is prepared
+    /// plays.
+    pub async fn create_keyed(
+        &self,
+        spec: SessionSpec,
+        key: Option<&prepared::Key>,
+    ) -> Result<Arc<Session>, SessionError> {
+        let config = &self.0.config;
+        let Plans {
+            plan,
+            copy_top,
+            positioned,
+            renditions: planned,
+        } = self.plan(&spec, key).await?;
+        // The playback's own rendition would be converted now, which is off.
+        if planned.first().is_none_or(|(top, _)| !top.offered) {
+            return Err(SessionError::ConversionOff);
+        }
+        let top_prepared = planned.first().is_some_and(|(top, _)| top.prepared);
+
+        // Taken in one step, after the look at the store that says whether it is needed: two
+        // requests can't both get the last slot. Dropped (given back) with the session, or
+        // right here if setting it up fails. Its kind is the encoder's the session starts
+        // with.
+        let slot = if spec.decision.mode == PlayMode::Transcode && !top_prepared {
             SessionSlot::reserve(&self.0.slots, spec.user_id, self.0.encoder.kind())?
         } else {
             SessionSlot::on_demand(&self.0.slots, spec.user_id)
         };
 
-        let decisions = ladder::ladder(
-            &spec.decision,
-            &LadderSource {
-                width: spec.source_width,
-                height: spec.source_height,
-                hdr: spec.source_hdr,
-                bitrate: spec.source_bitrate,
-                h264: spec.source_codec.eq_ignore_ascii_case("h264"),
-                codec_switch: spec.codec_switch,
-            },
-            self.renditions_per_playback(),
-        );
         let id = new_id();
         let failure = Arc::new(FailureReport {
             session_id: id.clone(),
@@ -1654,81 +2048,67 @@ impl TranscodeManager {
         });
         // Absolute: jobs run with the rendition folder as their working directory.
         let root = std::path::absolute(&config.work_dir)?.join(format!("session-{id}"));
-        let position = Arc::new(AtomicUsize::new(plan.index_at(spec.start_ms.max(0))));
-        let positioned: Option<Arc<[i64]>> = spec
-            .seeks_by_position
-            .then(|| spec.keyframes_ms.as_deref().unwrap_or_default().into());
-        let session_access = Arc::new(StdMutex::new(Instant::now()));
-        let mut renditions = Vec::with_capacity(decisions.len());
-        for (i, decision) in decisions.into_iter().enumerate() {
-            let rid = rendition_id(&decision);
-            let dir = root.join(&rid);
-            if let Err(e) = tokio::fs::create_dir_all(&dir).await {
-                let _ = tokio::fs::remove_dir_all(&root).await;
-                return Err(e.into());
-            }
-            let prepared = if i == 0 {
-                prepare_burn(&config.ffmpeg_path, &spec.input, &decision, &dir).await
-            } else if decision.burn.is_some() && !matches!(decision.burn, Some(Burn::Image { .. }))
-            {
-                copy_burn(
-                    renditions
-                        .first()
-                        .map(|r: &Arc<Rendition>| r.dir())
-                        .unwrap_or(&dir),
-                    &dir,
-                )
-                .await
-                .map_err(SessionError::from)
-            } else {
-                Ok(())
+        let common = Common {
+            session_id: id.clone(),
+            position: Arc::new(AtomicUsize::new(plan.index_at(spec.start_ms.max(0)))),
+            plan,
+            copy_top,
+            positioned,
+            session_access: Arc::new(StdMutex::new(Instant::now())),
+            slot,
+            failure,
+            config: config.clone(),
+        };
+        let offered = planned
+            .into_iter()
+            .filter(|(rendition, _)| rendition.offered);
+        let mut renditions: Vec<Arc<Rendition>> = Vec::new();
+        for (i, (rendition, in_store)) in offered.enumerate() {
+            let PlannedRendition {
+                id: rid, decision, ..
+            } = rendition;
+            let folder = match in_store {
+                Some(in_store) => Folder::Store(in_store),
+                None => {
+                    let dir = root.join(&rid);
+                    if let Err(e) = tokio::fs::create_dir_all(&dir).await {
+                        let _ = tokio::fs::remove_dir_all(&root).await;
+                        return Err(e.into());
+                    }
+                    let burn = if i == 0 {
+                        prepare_burn(&config.ffmpeg_path, &spec.input, &decision, &dir).await
+                    } else if !can_be_prepared(&decision) {
+                        // A text subtitle: no rendition of this ladder is prepared, so the
+                        // first one's folder is the session's, where its subtitle was written.
+                        copy_burn(
+                            renditions
+                                .first()
+                                .map(|r: &Arc<Rendition>| r.dir())
+                                .unwrap_or(&dir),
+                            &dir,
+                        )
+                        .await
+                        .map_err(SessionError::from)
+                    } else {
+                        Ok(())
+                    };
+                    if let Err(e) = burn {
+                        common.failure.report(&e.to_string());
+                        let _ = tokio::fs::remove_dir_all(&root).await;
+                        return Err(e);
+                    }
+                    Folder::Session(dir)
+                }
             };
-            if let Err(e) = prepared {
-                failure.report(&e.to_string());
-                let _ = tokio::fs::remove_dir_all(&root).await;
-                return Err(e);
-            }
-            renditions.push(Arc::new(Rendition {
-                session_id: id.clone(),
-                id: rid,
-                bandwidth: bandwidth_of(&decision, spec.source_bitrate),
-                decision,
-                plan: plan.clone(),
-                // Re-encoded renditions below a copied one cut where the copy does.
-                keyframes: if copy_top && plan.grouped_ms().is_none() {
-                    Keyframes::Source
-                } else {
-                    Keyframes::Fixed
-                },
-                position: position.clone(),
-                session_access: session_access.clone(),
-                speeds: self.0.speeds.clone(),
-                input: spec.input.clone(),
-                positioned: positioned.clone(),
-                dir,
-                config: config.clone(),
-                encoder: StdMutex::new(self.0.encoder.clone()),
-                fallback: self.0.fallback.clone(),
-                source_width: spec.source_width,
-                source_height: spec.source_height,
-                source_codec: spec.source_codec.clone(),
-                source_bit_depth: spec.source_bit_depth,
-                source_audio_codec: spec.source_audio_codec.clone(),
-                frame_rate: spec.frame_rate,
-                state: Mutex::new(State {
-                    requested: position.load(Ordering::Relaxed),
-                    ..State::default()
-                }),
-                files: Mutex::new(()),
-                changed: Notify::new(),
-                // Lower renditions count as idle until a player asks for them.
-                last_access: Arc::new(StdMutex::new(Instant::now())),
-                fetched: AtomicBool::new(false),
-                slot: slot.clone(),
-                stderr: Arc::new(StdMutex::new(VecDeque::new())),
-                failure: failure.clone(),
-            }));
+            renditions.push(self.rendition(&spec, &common, rid, decision, folder));
         }
+        let Common {
+            plan,
+            session_access,
+            slot,
+            failure,
+            ..
+        } = common;
         let session = Arc::new(Session {
             id: id.clone(),
             user_id: spec.user_id,
@@ -1742,12 +2122,17 @@ impl TranscodeManager {
             frame_rate: spec.frame_rate,
             slot,
         });
-        // Start what the master playlist waits for (and what players start on).
+        // Start what the master playlist waits for (and what players start on), unless that
+        // is in the store.
         let started = {
             let first = session.probe_rendition();
-            let mut st = first.state.lock().await;
-            let at = st.requested;
-            first.start_job(&mut st, at)
+            if first.prepared {
+                Ok(())
+            } else {
+                let mut st = first.state.lock().await;
+                let at = st.requested;
+                first.start_job(&mut st, at)
+            }
         };
         if let Err(e) = started {
             failure.report(&e.to_string());
@@ -1765,9 +2150,202 @@ impl TranscodeManager {
             item = session.item_id,
             mode = ?session.decision().mode,
             renditions = ?session.renditions.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            prepared = ?session.renditions.iter().filter(|r| r.prepared).map(|r| r.id.as_str()).collect::<Vec<_>>(),
             "playback session started"
         );
         Ok(session)
+    }
+
+    /// One rendition of a session of `spec`, with its segments in `folder`.
+    fn rendition(
+        &self,
+        spec: &SessionSpec,
+        common: &Common,
+        id: String,
+        decision: Decision,
+        folder: Folder,
+    ) -> Arc<Rendition> {
+        let mut state = State {
+            requested: common.position.load(Ordering::Relaxed),
+            ..State::default()
+        };
+        let (dir, prepared, keep_all) = match folder {
+            Folder::Session(dir) => (dir, false, false),
+            // The store's folder, as it is: every segment is ready.
+            Folder::Store(InStore { dir, tracks }) => {
+                state.ready = (0..common.plan.len()).collect();
+                state.tracks = Some(tracks);
+                (dir, true, false)
+            }
+            Folder::Making(dir) => (dir, false, true),
+        };
+        Arc::new(Rendition {
+            session_id: common.session_id.clone(),
+            id,
+            bandwidth: bandwidth_of(&decision, spec.source_bitrate),
+            decision,
+            plan: common.plan.clone(),
+            keyframes: keyframes_under(common.copy_top, &common.plan),
+            position: common.position.clone(),
+            session_access: common.session_access.clone(),
+            speeds: self.0.speeds.clone(),
+            input: spec.input.clone(),
+            positioned: common.positioned.clone(),
+            dir,
+            prepared,
+            keep_all,
+            config: common.config.clone(),
+            encoder: StdMutex::new(self.0.encoder.clone()),
+            fallback: self.0.fallback.clone(),
+            source_width: spec.source_width,
+            source_height: spec.source_height,
+            source_codec: spec.source_codec.clone(),
+            source_bit_depth: spec.source_bit_depth,
+            source_audio_codec: spec.source_audio_codec.clone(),
+            frame_rate: spec.frame_rate,
+            state: Mutex::new(state),
+            files: Mutex::new(()),
+            changed: Notify::new(),
+            // Lower renditions count as idle until a player asks for them.
+            last_access: Arc::new(StdMutex::new(Instant::now())),
+            fetched: AtomicBool::new(false),
+            slot: common.slot.clone(),
+            stderr: Arc::new(StdMutex::new(VecDeque::new())),
+            failure: common.failure.clone(),
+        })
+    }
+
+    /// The facts the store holds of the file `key` names ([`prepared::Source`]): what its
+    /// renditions there were cut by. `None` without a store, or where it has none.
+    pub async fn prepared_source(&self, key: &prepared::Key) -> Option<prepared::Source> {
+        prepared::read_source(self.0.config.prepared_dir.as_deref()?, key).await
+    }
+
+    /// Makes one rendition of `spec`'s ladder (an id of [`Self::renditions`]) from its first
+    /// segment to its last, and puts it into the store under `key`, where playbacks of the
+    /// same file find it from then on. Stores the file's facts beside it
+    /// ([`Self::prepared_source`]).
+    ///
+    /// It is made as a playback's rendition is: by this server's encoder, in a session that
+    /// is asked for every segment in order, but whose encoder isn't held back and whose
+    /// segments aren't deleted. The folder gets its name only when every segment is in it;
+    /// a making that fails or is given up leaves none.
+    ///
+    /// This isn't a playback, and takes none of the slots playbacks convert in: it works
+    /// where their caps are 0. One rendition is made at a time on a server, and calls for a
+    /// rendition that is being made wait for that making. Nothing is written to the work
+    /// folder.
+    pub async fn make(
+        &self,
+        spec: &SessionSpec,
+        key: &prepared::Key,
+        rendition: &str,
+    ) -> Result<Made, MakeError> {
+        let store = self.0.config.prepared_dir.as_deref();
+        // Absolute: the job that makes it runs with the rendition's folder as its working
+        // directory.
+        let store = std::path::absolute(store.ok_or(MakeError::NoStore)?).map_err(failed)?;
+        let store = store.as_path();
+        let plans = self.plan(spec, Some(key)).await.map_err(failed)?;
+        let Some(index) = plans.renditions.iter().position(|(r, _)| r.id == rendition) else {
+            return Err(MakeError::NoSuchRendition(rendition.to_owned()));
+        };
+        let (planned, in_store) = &plans.renditions[index];
+        if !can_be_prepared(&planned.decision) {
+            return Err(MakeError::NotPreparable(planned.id.clone()));
+        }
+        let facts = prepared::Source {
+            duration_ms: spec.duration_ms,
+            last_frame_ms: spec.last_frame_ms,
+        };
+        prepared::write_source(store, key, facts)
+            .await
+            .map_err(failed)?;
+        let name = prepared::folder_name(&planned.id, &planned.recipe);
+        let folder = prepared::key_dir(store, key).join(&name);
+        if in_store.is_some() {
+            return Ok(Made {
+                folder,
+                was_there: true,
+            });
+        }
+        let make = async {
+            let _turn = self.0.makings.acquire().await.map_err(failed)?;
+            let manifest = prepared::Manifest {
+                rendition: planned.id.clone(),
+                recipe: planned.recipe.clone(),
+                segments: plans.plan.len(),
+            };
+            // Made by another server since this one looked.
+            let there = prepared::stored(&folder, &planned.id, &planned.recipe, manifest.segments);
+            if let Stored::Complete(_) = there.await {
+                return Ok(Made {
+                    folder: folder.clone(),
+                    was_there: true,
+                });
+            }
+            let temporary = prepared::temporary_dir(store, key, &name)
+                .await
+                .map_err(failed)?;
+            let mut making = Making {
+                rendition: self.making_rendition(spec, &plans, index, temporary.clone()),
+                dir: temporary,
+                over: false,
+            };
+            let made = making.run().await;
+            let finished = match made {
+                Ok(()) => prepared::finish(&making.dir, &folder, &manifest)
+                    .await
+                    .map_err(failed),
+                Err(e) => Err(failed(e)),
+            };
+            if finished.is_err() {
+                making.give_up().await;
+            }
+            making.over = true;
+            finished.map(|()| Made {
+                folder: folder.clone(),
+                was_there: false,
+            })
+        };
+        self.0.making.run(&folder, make, Clone::clone).await
+    }
+
+    /// The rendition `index` of `plans` as the session that makes it for the store has it:
+    /// alone, with its segments in `dir`, and a slot of its own.
+    fn making_rendition(
+        &self,
+        spec: &SessionSpec,
+        plans: &Plans,
+        index: usize,
+        dir: PathBuf,
+    ) -> Arc<Rendition> {
+        let session_id = new_id();
+        let common = Common {
+            session_id: session_id.clone(),
+            plan: plans.plan.clone(),
+            copy_top: plans.copy_top,
+            positioned: plans.positioned.clone(),
+            position: Arc::new(AtomicUsize::new(0)),
+            session_access: Arc::new(StdMutex::new(Instant::now())),
+            // One of each kind, whatever the server's playbacks may convert.
+            slot: SessionSlot::on_demand(&Slots::new(1, 1, 0), spec.user_id),
+            // Nobody plays it: the failure is the making's answer.
+            failure: Arc::new(FailureReport {
+                session_id,
+                user_id: spec.user_id,
+                item_id: spec.item_id,
+                hook: Arc::new(OnceLock::new()),
+                reported: AtomicBool::new(false),
+            }),
+            config: TranscodeConfig {
+                segment_wait: MAKING_SEGMENT_WAIT,
+                ..self.0.config.clone()
+            },
+        };
+        let (planned, _) = &plans.renditions[index];
+        let (id, decision) = (planned.id.clone(), planned.decision.clone());
+        self.rendition(spec, &common, id, decision, Folder::Making(dir))
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<Session>> {
@@ -2042,6 +2620,46 @@ mod tests {
         assert!(!exited.will_reach(&plan, 40));
     }
 
+    /// A ten-minute video that is converted to 720p: 100 segments.
+    fn ten_minute_spec() -> SessionSpec {
+        SessionSpec {
+            user_id: 1,
+            item_id: 1,
+            file_id: 1,
+            input: "/nonexistent/input.mkv".into(),
+            decision: Decision {
+                mode: PlayMode::Transcode,
+                reasons: vec![],
+                video_index: 0,
+                video: VideoPlan::Encode {
+                    codec: "h264".into(),
+                    width: 1280,
+                    height: 720,
+                    bitrate: 4_000_000,
+                    tonemap: false,
+                },
+                audio_index: None,
+                audio: None,
+                burn: None,
+                subtitle_offset_ms: 0,
+            },
+            start_ms: 0,
+            duration_ms: 600_000,
+            last_frame_ms: None,
+            keyframes_ms: None,
+            seeks_by_position: false,
+            source_width: 1280,
+            source_height: 720,
+            source_codec: "h264".into(),
+            source_bit_depth: 8,
+            source_audio_codec: None,
+            frame_rate: Some(24.0),
+            source_bitrate: None,
+            source_hdr: false,
+            codec_switch: true,
+        }
+    }
+
     /// The one rendition of a ten-minute session whose ffmpeg writes nothing.
     #[cfg(unix)]
     async fn idle_rendition(work: &Path) -> (TranscodeManager, Arc<Rendition>) {
@@ -2061,47 +2679,33 @@ mod tests {
         )
         .await
         .unwrap();
-        let session = m
-            .create(SessionSpec {
-                user_id: 1,
-                item_id: 1,
-                file_id: 1,
-                input: "/nonexistent/input.mkv".into(),
-                decision: Decision {
-                    mode: PlayMode::Transcode,
-                    reasons: vec![],
-                    video_index: 0,
-                    video: VideoPlan::Encode {
-                        codec: "h264".into(),
-                        width: 1280,
-                        height: 720,
-                        bitrate: 4_000_000,
-                        tonemap: false,
-                    },
-                    audio_index: None,
-                    audio: None,
-                    burn: None,
-                    subtitle_offset_ms: 0,
-                },
-                start_ms: 0,
-                duration_ms: 600_000,
-                last_frame_ms: None,
-                keyframes_ms: None,
-                seeks_by_position: false,
-                source_width: 1280,
-                source_height: 720,
-                source_codec: "h264".into(),
-                source_bit_depth: 8,
-                source_audio_codec: None,
-                frame_rate: Some(24.0),
-                source_bitrate: None,
-                source_hdr: false,
-                codec_switch: true,
-            })
-            .await
-            .unwrap();
+        let session = m.create(ten_minute_spec()).await.unwrap();
         let r = session.top().clone();
         (m, r)
+    }
+
+    /// A job's arguments say where it starts and where it writes, and building them starts
+    /// nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_jobs_arguments_are_built_without_a_process() {
+        let work = tempfile::tempdir().unwrap();
+        let (m, r) = idle_rendition(work.path()).await;
+        r.stop_job().await;
+        let encoder = r.encoder();
+        let out = Path::new("/elsewhere");
+        let args = r.job_source().args(encoder.as_ref(), 7, 5, out);
+        let after = |flag: &str| {
+            let at = args.iter().position(|a| a == flag).unwrap();
+            args[at + 1].as_str()
+        };
+        assert_eq!(after("-i"), "/nonexistent/input.mkv");
+        assert_eq!(after("-ss"), "30.000", "segment 5 of 6 s segments");
+        assert_eq!(after("-start_number"), "5");
+        assert_eq!(after("-hls_fmp4_init_filename"), "job7-init.mp4");
+        assert_eq!(args.last().map(PathBuf::from), Some(out.join("job7.m3u8")));
+        assert!(r.state.lock().await.job.is_none(), "nothing was started");
+        m.stop_all().await;
     }
 
     /// A job held far ahead of the player proves an older slow measurement wrong.
@@ -2198,5 +2802,137 @@ mod tests {
         r.prune(None).await;
         assert_eq!(ready().await, (18..30).collect::<Vec<_>>());
         m.stop_all().await;
+    }
+
+    /// A server that can't start an encoder, with a store that holds the one rendition of
+    /// [`ten_minute_spec`] under the key returned, in a folder that lists `listed` segments.
+    async fn with_a_store(
+        root: &Path,
+        listed: usize,
+    ) -> (TranscodeManager, prepared::Key, PathBuf) {
+        let store = root.join("store");
+        let config = TranscodeConfig {
+            ffmpeg_path: "/nonexistent/ffmpeg".into(),
+            work_dir: root.join("work"),
+            prepared_dir: Some(store.clone()),
+            keep_behind: Duration::from_secs(12),
+            throttle_ahead: Duration::from_secs(12),
+            abr_renditions: 1,
+            ..Default::default()
+        };
+        let software = crate::command::Software {
+            preset: "ultrafast".into(),
+        };
+        let m = TranscodeManager::start(config, Arc::new(software))
+            .await
+            .unwrap();
+        let key = prepared::Key::new("input.mkv.1").unwrap();
+        let planned = m.renditions(&ten_minute_spec(), Some(&key)).await.unwrap();
+        let name = prepared::folder_name(&planned[0].id, &planned[0].recipe);
+        let dir = prepared::key_dir(&store, &key).join(name);
+        crate::store_fixture::put(&dir, &planned[0].id, &planned[0].recipe, 100, listed);
+        (m, key, dir)
+    }
+
+    /// Whatever asks: no job starts for a prepared rendition, and nothing in its folder is
+    /// deleted.
+    #[tokio::test]
+    async fn a_prepared_rendition_has_no_job_and_keeps_every_segment() {
+        let root = tempfile::tempdir().unwrap();
+        let (m, key, dir) = with_a_store(root.path(), 100).await;
+        let session = m.create_keyed(ten_minute_spec(), Some(&key)).await.unwrap();
+        let r = session.top();
+        assert!(r.prepared);
+        assert_eq!(r.dir(), dir);
+        let on_disk = || (0..100).filter(|&i| r.segment_path(i).exists()).count();
+
+        let refused = {
+            let mut st = r.state.lock().await;
+            let refused = r.start_job(&mut st, 3);
+            assert!(st.job.is_none());
+            refused
+        };
+        assert!(
+            matches!(refused, Err(SessionError::NoSuchSegment)),
+            "{refused:?}"
+        );
+
+        // The player is in the middle: a live rendition keeps 12 s around that.
+        r.position.store(50, Ordering::Relaxed);
+        r.prune(Some(50)).await;
+        r.prune(None).await;
+        r.stop_if_idle(Duration::ZERO).await;
+        assert_eq!(r.state.lock().await.ready.len(), 100);
+        assert_eq!(on_disk(), 100);
+        m.stop_all().await;
+        assert_eq!(on_disk(), 100);
+    }
+
+    /// A folder that can't be served is passed over at every start, and said once.
+    #[tokio::test]
+    async fn a_folder_that_cannot_be_served_is_noted_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (m, key, dir) = with_a_store(root.path(), 99).await;
+        for _ in 0..3 {
+            let planned = m.renditions(&ten_minute_spec(), Some(&key)).await.unwrap();
+            assert!(!planned[0].prepared);
+        }
+        let noted: Vec<PathBuf> = m.0.unusable.lock().unwrap().iter().cloned().collect();
+        assert_eq!(noted, [dir]);
+    }
+
+    /// The recipe a rendition is looked up by is the one of the job that would make it from
+    /// its first segment on, in whatever folder.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_recipe_is_that_of_the_renditions_first_job() {
+        let work = tempfile::tempdir().unwrap();
+        let (m, r) = idle_rendition(work.path()).await;
+        let planned = m.renditions(&ten_minute_spec(), None).await.unwrap();
+        let encoder = r.encoder();
+        let recipe_of = |job: u32, index: usize| {
+            let args = r.job_source().args(encoder.as_ref(), job, index, r.dir());
+            prepared::recipe(&args, &r.input, r.dir(), &r.plan)
+        };
+        assert_eq!(planned[0].recipe, recipe_of(0, 0));
+        assert_ne!(
+            planned[0].recipe,
+            recipe_of(0, 5),
+            "a job from another segment"
+        );
+        m.stop_all().await;
+    }
+
+    /// A rendition that is being made for the store: its encoder isn't paused however far
+    /// ahead it is, and nothing it made is deleted behind the segment asked for.
+    #[tokio::test]
+    async fn a_rendition_being_made_is_not_held_back_and_keeps_every_segment() {
+        let root = tempfile::tempdir().unwrap();
+        let (m, key, _) = with_a_store(root.path(), 99).await;
+        let spec = ten_minute_spec();
+        let plans = m.plan(&spec, Some(&key)).await.unwrap();
+        let dir = root.path().join("making");
+        std::fs::create_dir(&dir).unwrap();
+        let r = m.making_rendition(&spec, &plans, 0, dir);
+        assert_eq!(r.config.segment_wait, MAKING_SEGMENT_WAIT);
+        for i in 0..100 {
+            std::fs::write(r.segment_path(i), b"x").unwrap();
+        }
+        {
+            // Asked for the first segment, with the encoder at the last: ten minutes ahead.
+            let mut st = r.state.lock().await;
+            st.ready = (0..100).collect();
+            st.job = Some(job(0, Some(98)));
+            r.throttle(&mut st);
+            assert!(!st.job.as_ref().unwrap().paused);
+            st.job = None;
+        }
+        // Asked for the middle: a playback keeps 12 s around that.
+        r.position.store(50, Ordering::Relaxed);
+        r.prune(Some(50)).await;
+        r.prune(None).await;
+        assert_eq!(r.state.lock().await.ready.len(), 100);
+        let on_disk = (0..100).filter(|&i| r.segment_path(i).exists()).count();
+        assert_eq!(on_disk, 100);
     }
 }
