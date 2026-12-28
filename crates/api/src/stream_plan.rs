@@ -13,10 +13,12 @@ use std::path::PathBuf;
 use truckbed_core::model::StreamKind;
 use truckbed_db::media::{MediaFile, MediaStream};
 use truckbed_transcode::decision::{
-    self, BurnSource, ClientCapabilities, Decision, DecisionError, PlayMode, VideoPlan,
+    self, AudioPlan, BurnSource, ClientCapabilities, Decision, DecisionError, PlayMode, VideoPlan,
 };
 use truckbed_transcode::prepared::{self, Key};
-use truckbed_transcode::{PlannedRendition, SessionError, SessionSpec, TranscodeManager};
+use truckbed_transcode::{
+    HardwareInfo, PlannedRendition, SessionError, SessionSpec, TranscodeManager,
+};
 
 /// HDR that is converted without GPU tone-mapping is tone-mapped on the CPU: re-encode at most
 /// this high, or the encoder can't keep up with playback (1080p x264 on one core
@@ -53,6 +55,22 @@ pub struct Server {
     /// Bits per second a playback from outside the local networks may be sent
     /// (`playback.remote_max_bitrate_mbps`). `None` for a local playback, and without a limit.
     pub remote_max_bitrate: Option<u64>,
+}
+
+impl Server {
+    /// The facts of a server with this `transcoding.max_height` and this hardware, for a
+    /// playback that may be sent `remote_max_bitrate` bits per second.
+    pub fn of(
+        max_transcode_height: Option<u32>,
+        hardware: &HardwareInfo,
+        remote_max_bitrate: Option<u64>,
+    ) -> Self {
+        Self {
+            max_transcode_height,
+            gpu_tonemap: hardware.gpu.as_ref().is_some_and(|c| c.tonemap),
+            remote_max_bitrate,
+        }
+    }
 }
 
 /// Whose playback it is and where it starts. None of it is part of how a rendition is made.
@@ -166,6 +184,22 @@ impl Plan<'_> {
             source_hdr: video.is_some_and(|v| v.hdr.is_some()),
             codec_switch: self.codec_switch,
         }
+    }
+}
+
+/// Bits per second of what a playback sends, as far as cheaply known: the file's bitrate
+/// when the video is copied (direct play and remux), the encoder's targets when it is
+/// converted (the best rendition's; audio counts only when it is converted too).
+pub fn sent_bitrate(d: &Decision, file_bitrate: Option<i64>) -> Option<u64> {
+    match &d.video {
+        VideoPlan::Copy => file_bitrate.filter(|b| *b > 0).map(|b| b as u64),
+        VideoPlan::Encode { bitrate, .. } => Some(
+            bitrate
+                + match &d.audio {
+                    Some(AudioPlan::Encode { bitrate, .. }) => *bitrate,
+                    _ => 0,
+                },
+        ),
     }
 }
 

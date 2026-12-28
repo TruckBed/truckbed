@@ -280,12 +280,22 @@ pub(crate) async fn stored(dir: &Path, rendition: &str, recipe: &str, segments: 
     }
 }
 
+/// How the name of a folder ends that a rendition is being made in.
+const MAKING_SUFFIX: &str = ".making";
+
+/// Whether `name`, an entry of a file's folder in the store, is a folder a rendition is being
+/// made in ([`temporary_dir`]). A making that was killed leaves its own behind.
+pub fn is_making(name: &str) -> bool {
+    name.starts_with('.') && name.ends_with(MAKING_SUFFIX)
+}
+
 /// A new folder beside the one `name` will have in `key`'s folder, for making it in. Its name
 /// is unique, and no rendition's: nothing looks for it.
 pub(crate) async fn temporary_dir(store: &Path, key: &Key, name: &str) -> std::io::Result<PathBuf> {
     let parent = key_dir(store, key);
     tokio::fs::create_dir_all(&parent).await?;
-    let dir = parent.join(format!(".{name}.{}.making", crate::session::new_id()));
+    let id = crate::session::new_id();
+    let dir = parent.join(format!(".{name}.{id}{MAKING_SUFFIX}"));
     tokio::fs::create_dir(&dir).await?;
     Ok(dir)
 }
@@ -510,6 +520,17 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[tokio::test]
+    async fn a_folder_a_rendition_is_made_in_is_told_by_its_name() {
+        let store = tempfile::tempdir().unwrap();
+        let key = Key::new("a.mkv.5").unwrap();
+        let name = folder_name("h264-480p-2000k-a1", "00112233aabbccdd");
+        let temporary = temporary_dir(store.path(), &key, &name).await.unwrap();
+        assert!(is_making(&temporary.file_name().unwrap().to_string_lossy()));
+        assert!(!is_making(&name));
+        assert!(!is_making(SOURCE_FILE));
     }
 
     #[tokio::test]

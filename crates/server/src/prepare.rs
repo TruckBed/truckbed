@@ -1,16 +1,30 @@
 //! Making a library's qualities ahead of time (`truckbed-server prepare`), for the store
 //! `transcoding.prepared_dir` names ([`truckbed_transcode::prepared`]).
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
+use tracing_subscriber::EnvFilter;
+use truckbed_api::stream_plan::{self, Counted, Folder, PlanError};
 use truckbed_core::model::{ItemKind, LibraryKind, StreamKind};
 use truckbed_db::media::{self, MediaFile, MediaStream};
 use truckbed_db::{Db, items, libraries};
 use truckbed_library::probe::ProbeError;
-use truckbed_library::scan::FoundFile;
+use truckbed_library::scan::{self, FoundFile};
 use truckbed_library::{Prober, ScanOptions};
-use truckbed_transcode::ClientCapabilities;
+use truckbed_settings::Settings;
+use truckbed_transcode::decision::BurnSource;
+use truckbed_transcode::prepared::{self, Key};
 use truckbed_transcode::subtitles::{self, SubtitleFormat, SubtitleKey};
+use truckbed_transcode::{ClientCapabilities, HardwareInfo, SessionSpec, TranscodeManager, tail};
+
+use crate::config::{
+    self, Dirs, LibrarySettings, LoggingSettings, ServerSettings, TranscodingSettings,
+};
+use crate::startup;
 
 /// The playback requests the web player can send, as data: every value of each field that
 /// shapes a stream, and the capabilities of the browsers it runs in.
@@ -224,6 +238,427 @@ impl Analyzer {
             streams: media::streams(&self.db, id).await?,
             keyframes: media::keyframes(&self.db, id).await?,
         })
+    }
+}
+
+/// What `truckbed-server prepare` does about the renditions the given folders' files need.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Makes the ones the store doesn't hold.
+    Make,
+    /// Lists the ones the store doesn't hold.
+    Check,
+    /// Lists every one, with the room it takes.
+    DryRun,
+    /// Removes what the store holds beyond them.
+    Prune,
+}
+
+/// Runs `truckbed-server prepare` over the videos under `folders`, as a server with these
+/// `settings` would play them. A line per rendition goes to stdout, tab-separated: what
+/// happened, its folder under the store, and its size.
+///
+/// `Ok(false)`: a rendition is missing ([`Mode::Check`]) or something failed; the command
+/// ends with status 1.
+///
+/// Nothing of a running server is touched: not its database, its lock or its work folder.
+/// The command works in a folder of its own under the cache folder and removes it.
+pub async fn run(
+    dirs: &Dirs,
+    settings: &Settings,
+    mode: Mode,
+    folders: &[PathBuf],
+) -> anyhow::Result<bool> {
+    let transcoding: TranscodingSettings = settings.get();
+    let Some(store) = config::folder(&transcoding.prepared_dir) else {
+        anyhow::bail!(
+            "transcoding.prepared_dir is empty: set it to the folder the qualities are kept in \
+             (in truckbed.toml, or as TRUCKBED__TRANSCODING__PREPARED_DIR)"
+        );
+    };
+    let store = std::path::absolute(store)
+        .with_context(|| format!("{} can't be a folder", store.display()))?;
+    let files = videos(folders, mode).await?;
+    if mode == Mode::Make {
+        tokio::fs::create_dir_all(&store)
+            .await
+            .with_context(|| format!("cannot create {}", store.display()))?;
+    }
+    // Starting a manager empties its work folder, so the server's own is never used.
+    let work = dirs.cache.join(format!("prepare-{}", std::process::id()));
+    let (transcoder, hardware) =
+        startup::transcoder(&transcoding, work.clone(), &dirs.cache).await?;
+    let library: LibrarySettings = settings.get();
+    let done = async {
+        let prepare = Prepare {
+            analyzer: Analyzer::new(startup::scan_options(&library)).await?,
+            shapes: Shapes::built_in()?,
+            servers: servers(settings, transcoding.max_height, &hardware),
+            transcoder: &transcoder,
+            store: &store,
+        };
+        prepare.go(mode, &files).await
+    }
+    .await;
+    transcoder.stop_all().await;
+    if let Err(e) = tokio::fs::remove_dir_all(&work).await
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(folder = %work.display(), "cannot remove the work folder: {e}");
+    }
+    done
+}
+
+/// What the command logs: what a server with these settings would, and `RUST_LOG` over them.
+pub fn log_filter(logging: &LoggingSettings) -> EnvFilter {
+    let env = std::env::var("RUST_LOG").ok().filter(|v| !v.is_empty());
+    let wanted = match &env {
+        Some(env) => EnvFilter::try_new(env).ok(),
+        None => config::log_filter(&logging.level).ok(),
+    };
+    wanted.unwrap_or_else(|| EnvFilter::new(LoggingSettings::default().level))
+}
+
+/// The video files under `folders`, as a scan of a library with these folders finds them.
+///
+/// A folder that can't be read is refused. [`Mode::Prune`] also refuses one that holds no
+/// video file, or holds a folder that can't be read: a library that isn't mounted would
+/// otherwise empty the store.
+async fn videos(folders: &[PathBuf], mode: Mode) -> anyhow::Result<Vec<FoundFile>> {
+    let mut found = Vec::new();
+    for folder in folders {
+        // A rendition's job runs in its own folder: it needs the whole path to the file.
+        let root = std::path::absolute(folder)
+            .with_context(|| format!("{} can't be a folder", folder.display()))?;
+        let walked = root.clone();
+        let walk = tokio::task::spawn_blocking(move || scan::walk(&walked)).await?;
+        if walk.unreadable {
+            anyhow::bail!("{} isn't a folder that can be read", root.display());
+        }
+        for error in &walk.errors {
+            tracing::warn!("{error}");
+        }
+        if mode == Mode::Prune && (walk.files.is_empty() || !walk.unread.is_empty()) {
+            let why = match walk.unread.first() {
+                Some(unread) => format!("{} in it can't be read", unread.display()),
+                None => "it holds no video file".to_owned(),
+            };
+            anyhow::bail!(
+                "nothing is removed: {why} ({}). Is the library there? Give every library \
+                 folder, each with its videos.",
+                root.display()
+            );
+        }
+        found.extend(walk.files);
+    }
+    Ok(found)
+}
+
+/// The servers a playback can meet, by what it may be sent: a local one, and where
+/// `playback.remote_max_bitrate_mbps` sets a limit, a remote one. Without
+/// `server.local_networks` every playback is remote.
+fn servers(
+    settings: &Settings,
+    max_height: Option<u32>,
+    hardware: &HardwareInfo,
+) -> Vec<stream_plan::Server> {
+    let limit = config::playback_policy(settings).remote_max_bitrate();
+    let server: ServerSettings = settings.get();
+    let local = limit.is_none() || !server.local_networks.is_empty();
+    let rates = local.then_some(None).into_iter().chain(limit.map(Some));
+    rates
+        .map(|rate| stream_plan::Server::of(max_height, hardware, rate))
+        .collect()
+}
+
+impl Shape {
+    /// The shape as the playback route reads it from a request.
+    fn asked(&self) -> stream_plan::Asked<'_> {
+        let drawn = self.burn_subtitle.as_deref().and_then(SubtitleKey::parse);
+        stream_plan::Asked {
+            capabilities: &self.capabilities,
+            audio_stream_index: self.audio_stream_index,
+            burn_subtitle: match drawn {
+                Some(SubtitleKey::Stream(index)) => Some(BurnSource::Stream(index)),
+                Some(SubtitleKey::External(_)) | None => None,
+            },
+            subtitle_offset_ms: self.subtitle_offset_ms,
+            preferred_max_height: Some(self.preferred_max_height),
+            force_transcode: self.force_transcode,
+        }
+    }
+}
+
+/// A rendition the store should hold.
+struct Wanted {
+    /// Its id in the session it belongs to.
+    id: String,
+    /// A session whose ladder holds it.
+    spec: SessionSpec,
+    /// Bits per second it is made for at most, where that is known.
+    bitrate: Option<u64>,
+    /// The store holds it.
+    prepared: bool,
+}
+
+/// What the store should hold of one file.
+struct FilePlan {
+    key: Key,
+    duration_ms: i64,
+    /// By the name of each one's folder.
+    renditions: BTreeMap<String, Wanted>,
+}
+
+/// One run of the command.
+struct Prepare<'a> {
+    analyzer: Analyzer,
+    shapes: Shapes,
+    servers: Vec<stream_plan::Server>,
+    transcoder: &'a TranscodeManager,
+    store: &'a Path,
+}
+
+impl Prepare<'_> {
+    async fn go(&self, mode: Mode, files: &[FoundFile]) -> anyhow::Result<bool> {
+        let mut well = true;
+        if mode == Mode::Make {
+            well &= self.remove_leftovers().await?;
+        }
+        // What the store should hold, by file: only the names, for what is removed.
+        let mut kept: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for found in files {
+            let plan = match self.plan(found).await {
+                Ok(plan) => plan,
+                // Without its plan, what the store holds of the file can't be told from
+                // what it shouldn't.
+                Err(e) if mode == Mode::Prune => {
+                    return Err(e.context(format!(
+                        "nothing is removed: {} can't be read",
+                        found.path.display()
+                    )));
+                }
+                Err(e) => {
+                    println!("failed\t{}\t{e:#}", found.path.display());
+                    well = false;
+                    continue;
+                }
+            };
+            match mode {
+                Mode::Make => well &= self.make(&plan).await,
+                Mode::Check => well &= check(&plan),
+                Mode::DryRun => dry_run(&plan),
+                Mode::Prune => {
+                    let names = plan.renditions.into_keys().collect();
+                    kept.insert(plan.key.to_string(), names);
+                }
+            }
+        }
+        if mode == Mode::Prune {
+            well &= self.prune(&kept).await?;
+        }
+        Ok(well)
+    }
+
+    /// Every rendition the shapes lead to for one file, looked up in the store.
+    async fn plan(&self, found: &FoundFile) -> anyhow::Result<FilePlan> {
+        let analyzed = self.analyzer.analyze(found).await?;
+        let file = &analyzed.file;
+        // As a playback does: with the facts the store has of the file, once it has them.
+        let folder = match Folder::of(self.transcoder, file).await {
+            Some(folder) => folder,
+            None => {
+                let key = stream_plan::key(file)
+                    .context("its name and size can't name a folder in the store")?;
+                let duration_ms =
+                    stream_plan::duration_ms(file, None).context("its duration is unknown")?;
+                let prober = self.analyzer.prober();
+                let ends = prepared::Source {
+                    duration_ms,
+                    last_frame_ms: tail::last_frame_ms(prober, &found.path, duration_ms).await,
+                };
+                Folder::new(self.transcoder, key, ends)
+            }
+        };
+        let source = stream_plan::Source {
+            file,
+            streams: &analyzed.streams,
+            keyframes: analyzed.keyframes.as_deref(),
+        };
+        let start = stream_plan::Start::default();
+        let mut renditions = BTreeMap::new();
+        for shape in self.shapes.of(&analyzed.streams) {
+            let asked = shape.asked();
+            for server in &self.servers {
+                let all = Counted::All;
+                let planned = folder.plan(source, &asked, shape.adaptive, server, &start, all);
+                let session = match planned.await {
+                    Ok(stored) => stored.session,
+                    // A playback that asks this is answered that the file can't be played:
+                    // there is nothing to make for it.
+                    Err(PlanError::Decision(_)) => None,
+                    Err(PlanError::Session(e)) => return Err(e.into()),
+                };
+                let Some(session) = session else { continue };
+                for rendition in session.renditions {
+                    let name = prepared::folder_name(&rendition.id, &rendition.recipe);
+                    renditions.entry(name).or_insert_with(|| Wanted {
+                        bitrate: stream_plan::sent_bitrate(&rendition.decision, file.bitrate),
+                        id: rendition.id,
+                        spec: session.spec.clone(),
+                        prepared: rendition.prepared,
+                    });
+                }
+            }
+        }
+        Ok(FilePlan {
+            key: folder.key,
+            duration_ms: folder.ends.duration_ms,
+            renditions,
+        })
+    }
+
+    /// Makes what the store doesn't hold of one file, one rendition at a time. A making that
+    /// fails is said and the next one goes on. `false`: one failed.
+    async fn make(&self, plan: &FilePlan) -> bool {
+        let mut well = true;
+        for (name, wanted) in &plan.renditions {
+            let path = format!("{}/{name}", plan.key);
+            let started = Instant::now();
+            let made = self.transcoder.make(&wanted.spec, &plan.key, &wanted.id);
+            match made.await {
+                Ok(made) => {
+                    let size = readable(folder_size(&made.folder).await);
+                    let took = started.elapsed().as_secs_f64();
+                    match made.was_there {
+                        true => println!("was there\t{path}\t{size}"),
+                        false => println!("made\t{path}\t{size}\t{took:.1} s"),
+                    }
+                }
+                Err(e) => {
+                    println!("failed\t{path}\t{e}");
+                    well = false;
+                }
+            }
+        }
+        well
+    }
+
+    /// Removes the folders a making that was killed left in the store. `false`: one couldn't
+    /// be removed.
+    async fn remove_leftovers(&self) -> anyhow::Result<bool> {
+        let mut well = true;
+        for file in folders_in(self.store).await? {
+            for (name, path) in folders_in(&file.1).await? {
+                if prepared::is_making(&name) {
+                    well &= remove(&path).await;
+                }
+            }
+        }
+        Ok(well)
+    }
+
+    /// Removes what the store holds beyond `kept` (the folder names by file): the folders a
+    /// making left behind, the renditions no shape leads to, and the folders of files that
+    /// aren't under the given folders. What isn't a file's folder is left alone.
+    async fn prune(&self, kept: &BTreeMap<String, BTreeSet<String>>) -> anyhow::Result<bool> {
+        let mut well = true;
+        for (key, folder) in folders_in(self.store).await? {
+            let Some(renditions) = kept.get(&key) else {
+                // Only what the store made: a file's folder has its facts in it.
+                let source = folder.join(prepared::SOURCE_FILE);
+                if tokio::fs::try_exists(&source).await.unwrap_or(false) {
+                    well &= remove(&folder).await;
+                }
+                continue;
+            };
+            for (name, path) in folders_in(&folder).await? {
+                if prepared::is_making(&name) || !renditions.contains(&name) {
+                    well &= remove(&path).await;
+                }
+            }
+        }
+        Ok(well)
+    }
+}
+
+/// Lists what the store doesn't hold of one file. `false`: something.
+fn check(plan: &FilePlan) -> bool {
+    let missing = plan
+        .renditions
+        .iter()
+        .filter(|(_, wanted)| !wanted.prepared);
+    let mut well = true;
+    for (name, _) in missing {
+        println!("missing\t{}/{name}", plan.key);
+        well = false;
+    }
+    well
+}
+
+/// Lists every rendition one file needs, with the room it takes at most: its bitrate over
+/// the file's duration.
+fn dry_run(plan: &FilePlan) {
+    for (name, wanted) in &plan.renditions {
+        let state = if wanted.prepared { "there" } else { "missing" };
+        let seconds = u64::try_from(plan.duration_ms).unwrap_or(0) / 1000;
+        let size = match wanted.bitrate {
+            Some(bitrate) => format!("about {}", readable(bitrate / 8 * seconds)),
+            None => "size unknown".to_owned(),
+        };
+        println!("{state}\t{}/{name}\t{size}", plan.key);
+    }
+}
+
+/// The folders in `dir`, by name, sorted. None where `dir` isn't there.
+async fn folders_in(dir: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
+    let mut entries = match tokio::fs::read_dir(dir).await {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).with_context(|| format!("cannot list {}", dir.display())),
+    };
+    let mut folders = Vec::new();
+    while let Some(entry) = entries.next_entry().await? {
+        if entry.file_type().await?.is_dir() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            folders.push((name, entry.path()));
+        }
+    }
+    folders.sort();
+    Ok(folders)
+}
+
+/// Removes a folder of the store and says so. `false`: it couldn't be removed.
+async fn remove(folder: &Path) -> bool {
+    match tokio::fs::remove_dir_all(folder).await {
+        Ok(()) => {
+            println!("removed\t{}", folder.display());
+            true
+        }
+        Err(e) => {
+            println!("failed\t{}\tcannot remove it: {e}", folder.display());
+            false
+        }
+    }
+}
+
+/// The bytes of the files in `folder`.
+async fn folder_size(folder: &Path) -> u64 {
+    let mut size = 0;
+    let Ok(mut entries) = tokio::fs::read_dir(folder).await else {
+        return size;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        size += entry.metadata().await.map_or(0, |file| file.len());
+    }
+    size
+}
+
+/// A size in the unit it reads best in.
+fn readable(bytes: u64) -> String {
+    const UNITS: [(u64, &str); 3] = [(1_000_000_000, "GB"), (1_000_000, "MB"), (1_000, "kB")];
+    match UNITS.iter().find(|(unit, _)| bytes >= *unit) {
+        Some((unit, name)) => format!("{:.1} {name}", bytes as f64 / *unit as f64),
+        None => format!("{bytes} B"),
     }
 }
 

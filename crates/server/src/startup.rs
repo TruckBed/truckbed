@@ -173,13 +173,7 @@ pub async fn start(
     };
     let metadata_service = Arc::new(metadata_service);
 
-    let options = ScanOptions {
-        ffprobe_path: library.ffprobe_path.clone(),
-        probe_concurrency: library.probe_concurrency as usize,
-        extract_keyframes: library.extract_keyframes,
-        scan_interval: library.scan_interval(),
-        ..ScanOptions::default()
-    };
+    let options = scan_options(&library);
     let manager = LibraryManager::start(db.clone(), bus.clone(), options, metadata_service.clone());
     match manager.prober().version().await {
         Ok(version) => tracing::info!(%version, "ffprobe found"),
@@ -218,31 +212,8 @@ pub async fn start(
 
     problems.extend(drop_unusable_transcode_dir(&mut transcoding).await);
     problems.extend(drop_unusable_prepared_dir(&mut transcoding).await);
-    let software: Arc<dyn truckbed_transcode::VideoEncoder> =
-        Arc::new(truckbed_transcode::Software {
-            preset: transcoding.software_preset.as_str().into(),
-        });
-    let (gpu, hardware) = pick_gpu(&transcoding, &dirs.cache).await;
-    let (encoder, fallback) = match gpu {
-        Some(gpu) => (gpu, Some(software)),
-        None => (software, None),
-    };
-    let transcoder = truckbed_transcode::TranscodeManager::start_with_fallback(
-        truckbed_transcode::TranscodeConfig {
-            ffmpeg_path: transcoding.ffmpeg_path.clone(),
-            work_dir: transcode_dir(&transcoding, dirs),
-            max_cpu_transcodes: transcoding.max_cpu_transcodes as usize,
-            max_gpu_transcodes: transcoding.max_gpu_transcodes as usize,
-            max_transcodes_per_user: transcoding.max_transcodes_per_user as usize,
-            abr_renditions: transcoding.abr_renditions as usize,
-            prepared_dir: crate::config::folder(&transcoding.prepared_dir).map(Path::to_path_buf),
-            ..Default::default()
-        },
-        encoder,
-        fallback,
-    )
-    .await
-    .context("cannot prepare the transcode folder")?;
+    let work_dir = transcode_dir(&transcoding, dirs);
+    let (transcoder, hardware) = transcoder(&transcoding, work_dir, &dirs.cache).await?;
     match tokio::process::Command::new(&transcoding.ffmpeg_path)
         .arg("-version")
         .output()
@@ -451,6 +422,59 @@ async fn drop_unusable_prepared_dir(transcoding: &mut TranscodingSettings) -> Op
 fn transcode_dir(transcoding: &TranscodingSettings, dirs: &Dirs) -> PathBuf {
     crate::config::folder(&transcoding.transcode_dir)
         .map_or_else(|| dirs.cache.join("transcodes"), Path::to_path_buf)
+}
+
+/// How a server with these settings reads its libraries' files.
+pub fn scan_options(library: &LibrarySettings) -> ScanOptions {
+    ScanOptions {
+        ffprobe_path: library.ffprobe_path.clone(),
+        probe_concurrency: library.probe_concurrency as usize,
+        extract_keyframes: library.extract_keyframes,
+        scan_interval: library.scan_interval(),
+        ..ScanOptions::default()
+    }
+}
+
+/// Starts the transcode manager of a server with these settings, working in `work_dir`: with
+/// the encoder the settings and this machine lead to, and the report of its hardware.
+///
+/// The server's startup and `truckbed-server prepare` both get theirs here. A rendition in
+/// the store of prepared qualities is found under a name that follows the encoder and its
+/// settings, so the two have to set it up alike.
+pub async fn transcoder(
+    transcoding: &TranscodingSettings,
+    work_dir: PathBuf,
+    cache_dir: &Path,
+) -> anyhow::Result<(
+    truckbed_transcode::TranscodeManager,
+    truckbed_transcode::HardwareInfo,
+)> {
+    let software: Arc<dyn truckbed_transcode::VideoEncoder> =
+        Arc::new(truckbed_transcode::Software {
+            preset: transcoding.software_preset.as_str().into(),
+        });
+    let (gpu, hardware) = pick_gpu(transcoding, cache_dir).await;
+    let (encoder, fallback) = match gpu {
+        Some(gpu) => (gpu, Some(software)),
+        None => (software, None),
+    };
+    let transcoder = truckbed_transcode::TranscodeManager::start_with_fallback(
+        truckbed_transcode::TranscodeConfig {
+            ffmpeg_path: transcoding.ffmpeg_path.clone(),
+            work_dir,
+            max_cpu_transcodes: transcoding.max_cpu_transcodes as usize,
+            max_gpu_transcodes: transcoding.max_gpu_transcodes as usize,
+            max_transcodes_per_user: transcoding.max_transcodes_per_user as usize,
+            abr_renditions: transcoding.abr_renditions as usize,
+            prepared_dir: crate::config::folder(&transcoding.prepared_dir).map(Path::to_path_buf),
+            ..Default::default()
+        },
+        encoder,
+        fallback,
+    )
+    .await
+    .context("cannot prepare the transcode folder")?;
+    Ok((transcoder, hardware))
 }
 
 /// Finds what this machine lets the server measure (the GPU among the cards the transcoder

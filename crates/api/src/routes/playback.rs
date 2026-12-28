@@ -12,7 +12,7 @@ use truckbed_core::events::Event;
 use truckbed_core::model::{Permission, StreamKind};
 use truckbed_db::{items, media};
 use truckbed_transcode::decision::{
-    self, AudioPlan, BurnSource, ClientCapabilities, Decision, PlayMode, Reason, VideoPlan,
+    AudioPlan, BurnSource, ClientCapabilities, Decision, PlayMode, Reason, VideoPlan,
 };
 use truckbed_transcode::prepared;
 use truckbed_transcode::session::{PREPARED_ENCODER, rendition_id};
@@ -242,13 +242,13 @@ pub async fn start_playback(
         preferred_max_height: req.preferred_max_height,
         force_transcode: req.force_transcode,
     };
-    let server = stream_plan::Server {
-        max_transcode_height: state.max_transcode_height,
-        gpu_tonemap: state.hardware.gpu.as_ref().is_some_and(|c| c.tonemap),
-        remote_max_bitrate: remote
+    let server = stream_plan::Server::of(
+        state.max_transcode_height,
+        &state.hardware,
+        remote
             .then(|| state.playbacks.policy().remote_max_bitrate())
             .flatten(),
-    };
+    );
     let start = stream_plan::Start {
         user_id: current.user.id,
         item_id: id,
@@ -315,7 +315,7 @@ pub async fn start_playback(
         stream_token: None,
     };
     let (device, client) = device_of(&state, &current).await;
-    let bitrate = sent_bitrate(d, file.bitrate);
+    let bitrate = stream_plan::sent_bitrate(d, file.bitrate);
     let new_playback = |session: String, mode: PlayMode| NewPlayback {
         id: session,
         user_id: current.user.id,
@@ -518,22 +518,6 @@ fn register(
     }
     if let Some(event) = started.started {
         state.bus.publish(event);
-    }
-}
-
-/// Bits per second of what a playback sends, as far as cheaply known: the file's bitrate
-/// when the video is copied (direct play and remux), the encoder's targets when it is
-/// converted (the best rendition's; audio counts only when it is converted too).
-fn sent_bitrate(d: &decision::Decision, file_bitrate: Option<i64>) -> Option<u64> {
-    match &d.video {
-        VideoPlan::Copy => file_bitrate.filter(|b| *b > 0).map(|b| b as u64),
-        VideoPlan::Encode { bitrate, .. } => Some(
-            bitrate
-                + match &d.audio {
-                    Some(AudioPlan::Encode { bitrate, .. }) => *bitrate,
-                    _ => 0,
-                },
-        ),
     }
 }
 
