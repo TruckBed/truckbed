@@ -13,7 +13,8 @@ import { idle, opened, settled } from "./wait";
  * What the server refuses on a demo, and on any server set never to convert video or to a total
  * rate for remote streams (docs/decisions.md, "Demo visitors", "Transcode slots", "A total rate for
  * remote streams"): what the page says of each, and that it says it once. The refusals are
- * answered here, as the server words them; demo.alone.spec.ts meets the real ones.
+ * answered here, as the server words them. Of these, demo.alone.spec.ts meets one for real: a
+ * change that isn't saved.
  */
 
 /** The shot of a screen for review, one per size. */
