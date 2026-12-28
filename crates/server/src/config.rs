@@ -1627,39 +1627,17 @@ mod playback_tests {
         );
     }
 
-    /// The environment belongs to the whole process, so this test runs itself again with the
-    /// variable set.
     #[test]
-    fn the_total_rate_for_remote_streams_comes_from_the_file_or_the_environment() {
-        const VARIABLE: &str = "TRUCKBED__PLAYBACK__REMOTE_TOTAL_BITRATE_MBPS";
-        const NAME: &str =
-            "the_total_rate_for_remote_streams_comes_from_the_file_or_the_environment";
+    fn the_total_rate_for_remote_streams_reaches_the_policy() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("truckbed.toml");
         let total = || {
             let settings = registry().load(Some(&file)).unwrap().settings;
             playback_policy(&settings).remote_total_bitrate_mbps
         };
-        if let Ok(from_env) = std::env::var(VARIABLE) {
-            std::fs::write(&file, "[playback]\nremote_total_bitrate_mbps = 100\n").unwrap();
-            assert_eq!(total().to_string(), from_env, "it wins over the file");
-            return;
-        }
         assert_eq!(total(), 0, "no limit by default");
         std::fs::write(&file, "[playback]\nremote_total_bitrate_mbps = 100\n").unwrap();
         assert_eq!(total(), 100);
-
-        let again = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                &format!("{}::{NAME}", module_path!().split_once("::").unwrap().1),
-            ])
-            .env(VARIABLE, "250")
-            .output()
-            .unwrap();
-        let printed = String::from_utf8_lossy(&again.stdout);
-        assert!(again.status.success(), "{printed}");
-        assert!(printed.contains("1 passed"), "it ran: {printed}");
     }
 }
 

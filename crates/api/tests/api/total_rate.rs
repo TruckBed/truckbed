@@ -347,6 +347,11 @@ async fn a_total_has_places_for_so_many_remote_streams() {
     no_place(&start(&ann, AWAY, direct()).await);
     save_total(&h, 5);
     assert_eq!(live(&h, &admin).await, expected);
+    // Nor does it refuse a change of a stream it didn't end.
+    let changed = session_of(&start(&ann, AWAY, instead_of(&anns)).await);
+    expected.remove(&anns);
+    expected.insert(changed);
+    assert_eq!(live(&h, &admin).await, expected);
     for (who, session) in [(&ben, &bens), (&cat, &cats)] {
         no_place(&start(&ann, AWAY, direct()).await);
         let uri = format!("/api/v1/playback/{session}");
@@ -387,18 +392,19 @@ async fn a_refused_change_leaves_the_stream_running() {
     let h = with_idle_ffmpeg().await;
     let admin = h.admin().await;
     let (_, film) = movie(&h, "Film").await;
+    let (_, next) = movie(&h, "Next").await;
     let (_, ann) = user(&h, &admin, "ann", json!({})).await;
     let mut conversion = direct();
     conversion["forceTranscode"] = json!(true);
-    save_total(&h, 5);
-    let anns = session_of(&play(&h, &ann, film, AWAY, conversion.clone()).await);
+    // One place, and a stream in it. At home she needs none.
+    save_total(&h, 2);
+    let anns = session_of(&play(&h, &ann, film, HOME, conversion.clone()).await);
     let other = session_of(&play(&h, &admin, film, AWAY, direct()).await);
 
-    // The owner lowers the total: there is one place now, and the other stream has it.
-    save_total(&h, 2);
+    // From outside she goes on to the next film: one more remote stream.
     conversion["replacesSession"] = json!(anns);
     for body in [instead_of(&anns), conversion] {
-        no_place(&play(&h, &ann, film, AWAY, body).await);
+        no_place(&play(&h, &ann, next, AWAY, body).await);
         assert!(h.state.transcoder.get(&anns).is_some(), "it still converts");
         let expected = HashSet::from([anns.clone(), other.clone()]);
         assert_eq!(live(&h, &admin).await, expected);

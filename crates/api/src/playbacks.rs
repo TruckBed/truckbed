@@ -528,8 +528,9 @@ impl Playbacks {
     /// the account may run at most `limit` at once (0: no limit), and all accounts together as
     /// many as the total rate for remote streams has places for ([`Total::places`]). Both are
     /// counted and taken in one step, so simultaneous starts can't all pass. `replaces`, when it
-    /// is the user's own remote playback that no other start is replacing, doesn't count: it
-    /// ends as this one starts. The place is the user's until it's handed to
+    /// is the user's own remote playback that no other start is replacing, ends as this one
+    /// starts: the start adds no stream, and no limit refuses it, also one lowered below
+    /// what is running. The place is the user's until it's handed to
     /// [`Self::start_with`], or dropped because the start failed.
     pub fn reserve_remote(
         &self,
@@ -544,22 +545,21 @@ impl Playbacks {
                 .is_some_and(|p| p.user_id == user_id && p.remote)
                 && !starting.replacing.contains(*id)
         });
-        let running = || {
-            live.values()
-                .filter(|p| p.remote && Some(p.id.as_str()) != replaced)
-        };
-        let pending = starting.by_user.get(&user_id).copied().unwrap_or(0);
-        let count = running().filter(|p| p.user_id == user_id).count() + pending;
-        if limit > 0 && count >= limit as usize {
-            return Err(NoPlace::Account(count));
-        }
-        if let Some(places) = self.remote_total.places() {
-            // A stream another start is replacing goes on in that start's place: counted once,
-            // or viewers who change their quality at the same moment would refuse each other.
-            let running = running().filter(|p| !starting.replacing.contains(&p.id));
-            let pending: usize = starting.by_user.values().sum();
-            if running.count() + pending >= places {
-                return Err(NoPlace::Server);
+        if replaced.is_none() {
+            let running = || live.values().filter(|p| p.remote);
+            let pending = starting.by_user.get(&user_id).copied().unwrap_or(0);
+            let count = running().filter(|p| p.user_id == user_id).count() + pending;
+            if limit > 0 && count >= limit as usize {
+                return Err(NoPlace::Account(count));
+            }
+            if let Some(places) = self.remote_total.places() {
+                // A stream another start is replacing goes on in that start's place:
+                // counted once, or a change in flight would hold two.
+                let running = running().filter(|p| !starting.replacing.contains(&p.id));
+                let pending: usize = starting.by_user.values().sum();
+                if running.count() + pending >= places {
+                    return Err(NoPlace::Server);
+                }
             }
         }
         // The place is made last: dropped here, it would wait for the lock held above.
@@ -1205,6 +1205,33 @@ mod tests {
         };
         all.start(local, None);
         assert_eq!(full(3, 0, None), None);
+    }
+
+    #[test]
+    fn a_change_of_ones_own_stream_is_refused_by_no_limit() {
+        let all = with_total(5);
+        let of = |id: &str, user_id| NewPlayback {
+            user_id,
+            ..new(id, 7, PlayMode::Direct)
+        };
+        for id in ["a", "b"] {
+            let place = all.reserve_remote(1, 2, None).unwrap();
+            all.start_with(of(id, 1), None, Some(place));
+        }
+        // Both limits are lowered below what is running: one place, and one stream for her.
+        all.set_policy(PlaybackPolicy {
+            remote_total_bitrate_mbps: 2,
+            ..PlaybackPolicy::default()
+        });
+        let full = |user_id, replaces| all.reserve_remote(user_id, 1, replaces).err();
+        assert_eq!(full(1, None), Some(NoPlace::Account(2)));
+        assert_eq!(full(2, None), Some(NoPlace::Server));
+        assert_eq!(full(2, Some("a")), Some(NoPlace::Server), "not theirs");
+        let changing = all.reserve_remote(1, 1, Some("a")).unwrap();
+        // Once: a second start can't stand in for the same stream.
+        assert_eq!(full(1, Some("a")), Some(NoPlace::Account(3)));
+        all.start_with(of("a2", 1), Some("a"), Some(changing));
+        assert_eq!(full(2, None), Some(NoPlace::Server), "no stream was added");
     }
 
     #[test]
