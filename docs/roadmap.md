@@ -29,7 +29,7 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 **Wave 2**
 - **Demo visitors** (`crates/db`, `crates/api`, `server.demo`): the migration, `POST /auth/demo`, the visitor role, the gate and its closed list, the narrowed user pages and the hourly cleanup. A test walks the API contract as a visitor.
 - **Prepared qualities in a session** (`crates/transcode`): the folder layout, the fingerprint, the lookup when a session is created, and making one rendition to its end. A prepared session serves every segment with an ffmpeg that can't start.
-- **The screenshot command** (`dev/truckbed`, `docs/screenshots/`, `README.md`): `dev/truckbed screenshots` builds the library with stand-ins, fills a throwaway server and captures the README's images. Two runs in a row stay inside the threshold.
+- **The screenshot command** (`dev/truckbed`, `docs/screenshots/`, `README.md`): `dev/truckbed screenshots` builds the library with stand-ins, fills a throwaway server and captures the README's images. Two runs in a row stay inside the threshold. It waits until [the library's content](#the-demo-library) is settled.
 
 **Wave 3**
 - **A total rate for remote streams** (a meter module in `crates/api`, `crates/api/src/playbacks.rs`, the two places video leaves, `playback.remote_total_bitrate_mbps`): the meter, the places and 503 `remote_rate_limit`. Its tests run on a paused clock.
@@ -362,7 +362,7 @@ Reported by the agent that built the list. Checked again afterwards: every check
 - Meridian's own credits say all rights reserved, beside the CC BY 4.0 text in its folder. No artwork of it was found under a stated license, so it has no poster or backdrop.
 - Llama Drama comes from a third party's upload at archive.org, which states CC BY 3.0 as the film does: the studio's open hosts don't have the file. Gran Dillama is labeled share-alike on Wikimedia Commons and CC BY 3.0 in its own credits.
 - Singularity is left out: its project page is said to state CC BY 4.0, and the studio's video host labels it share-alike with downloads off.
-- Netflix's two files can't be shown as HDR as they are, and making qualities ahead of time would treat them as ordinary video. They need their color tags set first, or other sources, or they go.
+- Netflix's two files can't be shown as HDR as they are, and making qualities ahead of time would treat them as ordinary video. The maintainer wants these titles in real HDR and will look for other sources; until then the list keeps the two rows, and `--films` leaves them out unless `--all` is given.
 - No subtitles: Sintel's are on the site that turns agents away, Sprite Fright's captions state no license, and the dev image's ffmpeg reads nothing from Meridian's EBU STL files.
 - The credit lines of Big Buck Bunny, Cosmos Laundromat, Hero, The Daily Dweebs, Meridian and Caminandes were put together from the films' credits, not taken from a wording their makers ask for.
 - Elephants Dream and Hero are 720p, the most the video host offers, and Big Buck Bunny is the 60 fps version: its 24 fps one stops at 720p.
