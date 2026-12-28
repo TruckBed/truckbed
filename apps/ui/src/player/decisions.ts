@@ -14,6 +14,9 @@ export const QUALITIES = [
 ] as const;
 export type QualityId = (typeof QUALITIES)[number]["id"];
 
+/** Every height the player can report for its screen (`screenHeight`, `@/platform/capabilities`). */
+export const SCREEN_HEIGHTS: readonly number[] = [480, 720, 1080, 1440, 2160];
+
 /**
  * Whether to offer a resolution for a source this tall: only clearly below it (the server's
  * ABR ladder uses the same 90% rule), since Auto already plays the source's own size. Unknown
@@ -43,6 +46,16 @@ export function bestLevelAtMost(levels: readonly PlayerLevel[], maxHeight: numbe
     if (l.height <= maxHeight) best = i;
   });
   return best;
+}
+
+/**
+ * What made a converted video, by the encoder the server names: `prepared`, made ahead of time;
+ * `cpu`, `software` or none named; `gpu`, any other. Ask only about a transcode: the `copy` of
+ * a repackaged video is no conversion.
+ */
+export function conversionBy(encoder: string | null | undefined): "prepared" | "gpu" | "cpu" {
+  if (encoder === "prepared") return "prepared";
+  return !encoder || encoder === "software" ? "cpu" : "gpu";
 }
 
 /** What the engine is doing, as progress reports say it. The last one, of a finished title, says paused. */

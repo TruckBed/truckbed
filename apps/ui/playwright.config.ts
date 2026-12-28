@@ -133,6 +133,7 @@ export const LOGIC = [
   "passkeys-logic.spec.ts",
   "player-logic.spec.ts",
   "plugin-slots-logic.spec.ts",
+  "prepare-shapes.spec.ts",
   "routing.spec.ts",
   "series-playback.spec.ts",
   "strings.spec.ts",

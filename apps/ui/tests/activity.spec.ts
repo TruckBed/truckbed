@@ -36,11 +36,11 @@ const playback = (n: number) => ({
 /** Keeps the live events out: the server's own state arrives with them. */
 const noEvents = (page: Page) => page.route("**/api/v1/events*", (route) => route.fulfill({ status: 503, body: "" }));
 
-/** Activity with two playbacks. */
-async function openActivity(page: Page) {
+/** Activity with these playbacks: two, unless others are given. */
+async function openActivity(page: Page, playing: object[] = [playback(1), playback(2)]) {
   await signIn(page);
   await noEvents(page);
-  await page.route("**/api/v1/playback", (route) => route.fulfill({ json: [playback(1), playback(2)] }));
+  await page.route("**/api/v1/playback", (route) => route.fulfill({ json: playing }));
   await page.goto("/admin/activity");
   const table = page.getByRole("table", { name: "Playing now" });
   await expect(table.getByRole("row").filter({ hasText: "viewer-1" })).toBeVisible();
@@ -142,6 +142,20 @@ test("the columns menu stays on screen while the columns it adds push its button
   }
   await expect(button).toHaveCount(1);
   await expect(button).not.toBeInViewport();
+});
+
+test("a quality made ahead of time isn't said to be converting", async ({ page }, info) => {
+  const table = await openActivity(page, [playback(1), { ...playback(2), encoder: "prepared", speed: null }]);
+  // A phone starts without the column.
+  if (info.project.name === "xs") {
+    await table.getByRole("button", { name: "Columns" }).click();
+    await page.getByRole("dialog").getByRole("checkbox", { name: "How" }).click();
+    await page.keyboard.press("Escape");
+  }
+  const row = (n: number) => table.getByRole("row").filter({ hasText: `viewer-${n}` });
+  await expect(row(2)).toContainText("Prepared");
+  await expect(row(2)).not.toContainText("Converting");
+  await expect(row(1)).toContainText("Converting (GPU)");
 });
 
 /** Activity with the library index in this state. */
