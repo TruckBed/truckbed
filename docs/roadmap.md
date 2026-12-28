@@ -410,7 +410,7 @@ Problems found by a review of the whole repository in December 2026 and still pr
 **Smaller**
 - **TB-027** (`apps/ui/scripts/check-budget.mjs`). The header of `check-budget.mjs` still calls the account JS class "PROPOSED, pending a decision" although the script reports it like the others; settle the open question in `docs/roadmap.md` and drop the wording.
 - **TB-047** (`apps/ui/tests`). `marks.spec.ts`, `dialog-focus.spec.ts` and `chromium85.cjs` still name what they create by the millisecond alone, and `themes.ts` keeps its own copy of `unique` (`tests/unique.ts`).
-- **TB-044** (`.github/workflows/ci.yml`). The docs-only job, image publishing and the weekly advisory lookup have never run: each is proven only by the first push, tag or Monday that starts it.
+- **TB-044** (`.github/workflows/ci.yml`). The docs-only job and image publishing have never run: each is proven only by the first docs-only push or version tag that starts it.
 - **TB-050** (`crates/api/src/images.rs`). `requests_for_one_copy_share_a_run` failed once on a busy machine (two runs where one was expected) and passed ten reruns: it counts on 1,000 `yield_now` calls being enough for the second request to arrive.
 - **TB-036** (`.github/workflows/ci.yml`). The `image` job pushes the multi-arch image on a `v*` tag, but asks for no SBOM, provenance or signature, and nothing creates a GitHub release. Turn on provenance and SBOM and add the release step, once the tag scheme and signing are decided. Its `docker/metadata-action` tags and labels haven't run yet: check them on the first tag push.
 
