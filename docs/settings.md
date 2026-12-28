@@ -189,6 +189,20 @@ A fast SSD is a good place for it. A RAM disk (tmpfs) is faster still and spares
 it has to be big enough: when the folder is full, the conversions writing to it fail. Changes
 apply after a restart.
 
+## Qualities made ahead of time
+
+`transcoding.prepared_dir`: a folder; empty by default.
+
+A folder of finished qualities, for a machine that can't convert video as fast as it plays.
+Serving a playback's qualities from the folder, and the command that fills it, are *(planned)*:
+for now the setting only names the folder.
+
+The server only reads the folder, so a read-only mount is fine. It is checked when you save
+it: it must be there and it must be possible to list it. Nothing is created or written. If the
+folder isn't there at startup (a disk that is away, a mount that is missing), the server starts
+without it, plays as it does with the setting empty, and the dashboard says so. Changes apply
+after a restart.
+
 ## Index for fast seeking
 
 `library.extract_keyframes`: default on.

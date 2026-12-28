@@ -217,6 +217,7 @@ pub async fn start(
     };
 
     problems.extend(drop_unusable_transcode_dir(&mut transcoding).await);
+    problems.extend(drop_unusable_prepared_dir(&mut transcoding).await);
     let software: Arc<dyn truckbed_transcode::VideoEncoder> =
         Arc::new(truckbed_transcode::Software {
             preset: transcoding.software_preset.as_str().into(),
@@ -234,6 +235,7 @@ pub async fn start(
             max_gpu_transcodes: transcoding.max_gpu_transcodes as usize,
             max_transcodes_per_user: transcoding.max_transcodes_per_user as usize,
             abr_renditions: transcoding.abr_renditions as usize,
+            prepared_dir: crate::config::folder(&transcoding.prepared_dir).map(Path::to_path_buf),
             ..Default::default()
         },
         encoder,
@@ -422,6 +424,25 @@ async fn drop_unusable_transcode_dir(transcoding: &mut TranscodingSettings) -> O
     transcoding.transcode_dir = None;
     Some(setting_fallback(
         "transcoding.transcode_dir",
+        format!("{}: {reason}", dir.display()),
+    ))
+}
+
+/// Unsets `transcoding.prepared_dir` when that folder isn't there or can't be listed, so the
+/// server plays as it does without one: a playback then looks nothing up. Returns the problem
+/// to list. The folder is read only, so it is never created here.
+async fn drop_unusable_prepared_dir(transcoding: &mut TranscodingSettings) -> Option<Problem> {
+    let dir = crate::config::folder(&transcoding.prepared_dir)?.to_path_buf();
+    let tried = dir.clone();
+    let reason = match tokio::task::spawn_blocking(move || crate::config::list_folder(&tried)).await
+    {
+        Ok(Ok(())) => return None,
+        Ok(Err(e)) => e.to_string(),
+        Err(e) => e.to_string(),
+    };
+    transcoding.prepared_dir = None;
+    Some(setting_fallback(
+        "transcoding.prepared_dir",
         format!("{}: {reason}", dir.display()),
     ))
 }

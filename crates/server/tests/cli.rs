@@ -26,7 +26,8 @@ fn server_with(config: &Path, data: &Path, cache: &Path, env: &[(&str, &str)]) -
         .arg(cache)
         .env_remove("RUST_LOG")
         .env_remove("TRUCKBED__LOGGING__LEVEL")
-        .env_remove("TRUCKBED__TRANSCODING__TRANSCODE_DIR");
+        .env_remove("TRUCKBED__TRANSCODING__TRANSCODE_DIR")
+        .env_remove("TRUCKBED__TRANSCODING__PREPARED_DIR");
     for (key, value) in env {
         command.env(key, value);
     }
@@ -528,6 +529,46 @@ fn an_unusable_conversion_folder_from_the_environment_falls_back_too() {
     let env = [("TRUCKBED__TRANSCODING__TRANSCODE_DIR", folder.as_str())];
     let server = Running::start(dir.path(), "", &env);
     assert_eq!(server.fallbacks().len(), 1);
+}
+
+/// The folder of prepared qualities is one the server reads and never makes. One that isn't
+/// there (a disk that is away, a mount that is missing) doesn't stop the server: it says so
+/// once and goes on without the folder.
+#[test]
+fn a_missing_prepared_folder_is_reported_once_and_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("prepared");
+    let settings = format!("transcoding.prepared_dir = {}\n", json!(folder));
+    let server = Running::start(dir.path(), &settings, &[]);
+    let problems = server.fallbacks();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0]["severity"], "warning");
+    assert_eq!(
+        problems[0]["params"],
+        json!({"setting": "transcoding.prepared_dir"})
+    );
+    let detail = problems[0]["detail"].as_str().unwrap();
+    assert!(detail.starts_with(folder.to_str().unwrap()), "{detail}");
+    let warnings = server.log.iter().filter(|line| {
+        let message = line["message"].as_str().unwrap_or_default();
+        line["level"] == "WARN" && message.contains("transcoding.prepared_dir can't be used")
+    });
+    assert_eq!(warnings.count(), 1, "{:#?}", server.log);
+    assert!(!folder.exists(), "the server doesn't create the folder");
+
+    // Saving it again is refused, with the folder and why; once it is there, it is accepted,
+    // and nothing is written into it.
+    let name_it = json!({"prepared_dir": folder});
+    let put = |fields: &Value| server.request("PUT", "/settings/transcoding", Some(fields.clone()));
+    let (status, error) = put(&name_it);
+    assert_eq!(status, 400, "{error}");
+    let message = error["message"].as_str().unwrap();
+    let named = format!("prepared_dir: `{}` can't be listed (", folder.display());
+    assert!(message.contains(&named), "{message}");
+    std::fs::create_dir(&folder).unwrap();
+    let (status, view) = put(&name_it);
+    assert_eq!(status, 200, "{view}");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
 }
 
 #[test]

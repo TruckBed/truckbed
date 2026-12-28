@@ -973,6 +973,12 @@ pub fn try_folder(dir: &Path) -> std::io::Result<()> {
     std::fs::remove_file(&file)
 }
 
+/// Tries a folder the server only reads: it is there and can be listed. Nothing is created
+/// or written, so a read-only mount passes. Blocks.
+pub fn list_folder(dir: &Path) -> std::io::Result<()> {
+    std::fs::read_dir(dir).map(drop)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct TranscodingSettings {
@@ -1052,6 +1058,17 @@ pub struct TranscodingSettings {
         "x-docs" = "settings.md#conversion-folder"
     ))]
     pub transcode_dir: Option<PathBuf>,
+    /// Qualities made ahead of time
+    ///
+    /// A folder of finished qualities. A playback serves the ones it finds there and converts
+    /// nothing for them. The server only reads the folder. Empty: every quality is made while
+    /// it plays.
+    #[schemars(extend(
+        "x-restart" = true,
+        "x-advanced" = true,
+        "x-docs" = "settings.md#qualities-made-ahead-of-time"
+    ))]
+    pub prepared_dir: Option<PathBuf>,
     /// Qualities per playback
     ///
     /// How many qualities a player can switch between, the best one included. Lower ones
@@ -1138,6 +1155,7 @@ impl Default for TranscodingSettings {
             max_gpu_transcodes: 4,
             max_transcodes_per_user: 3,
             transcode_dir: None,
+            prepared_dir: None,
             abr_renditions: 4,
         }
     }
@@ -1169,6 +1187,12 @@ impl SettingsSection for TranscodingSettings {
                     dir.display()
                 )
             })?;
+        }
+        if fields.contains_key("prepared_dir")
+            && let Some(dir) = folder(&self.prepared_dir)
+        {
+            list_folder(dir)
+                .map_err(|e| format!("prepared_dir: `{}` can't be listed ({e})", dir.display()))?;
         }
         Ok(())
     }
@@ -1504,6 +1528,55 @@ mod tests {
         );
         assert_eq!(folder(&settings.get::<PluginsSettings>().directory), None);
         assert_eq!(folder(&settings.get::<ServerSettings>().web_dir), None);
+    }
+
+    /// The folder of prepared qualities is one the server only reads: a save needs it to be
+    /// there and listable, and writes nothing into it.
+    #[test]
+    fn the_prepared_folder_is_checked_when_saved_and_never_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("truckbed.toml");
+        let save = |folder: &Path| {
+            let change = serde_json::json!({ "prepared_dir": folder });
+            registry().save_section(&file, "transcoding", change.as_object().unwrap())
+        };
+        let missing = dir.path().join("not-there");
+        let a_file = dir.path().join("a-file");
+        std::fs::write(&a_file, "").unwrap();
+        for unusable in [&missing, &a_file] {
+            let e = save(unusable).unwrap_err().to_string();
+            let named = format!("prepared_dir: `{}` can't be listed (", unusable.display());
+            assert!(e.contains(&named), "{e}");
+        }
+        assert!(!missing.exists(), "a save doesn't create the folder");
+        assert!(!file.exists(), "nothing was saved");
+
+        let there = dir.path().join("prepared");
+        std::fs::create_dir(&there).unwrap();
+        let saved = save(&there).unwrap().settings.to_json();
+        assert_eq!(
+            saved["transcoding"]["prepared_dir"],
+            serde_json::json!(there)
+        );
+        assert_eq!(std::fs::read_dir(&there).unwrap().count(), 0);
+
+        // A read-only mount is the usual way to give the server this folder.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let read_only = dir.path().join("read-only");
+            std::fs::create_dir(&read_only).unwrap();
+            std::fs::set_permissions(&read_only, std::fs::Permissions::from_mode(0o555)).unwrap();
+            save(&read_only).unwrap();
+        }
+
+        // None by default, and cleared the way the dashboard clears a folder.
+        let defaults = registry().load(None).unwrap().settings.to_json();
+        assert_eq!(defaults["transcoding"]["prepared_dir"], Value::Null);
+        let cleared = serde_json::json!({ "prepared_dir": "" });
+        registry()
+            .save_section(&file, "transcoding", cleared.as_object().unwrap())
+            .unwrap();
     }
 
     /// Every "Learn more" link lands on a heading of its page in `docs/`.

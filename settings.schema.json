@@ -776,6 +776,20 @@
           "x-env": "TRUCKBED__TRANSCODING__MAX_TRANSCODES_PER_USER",
           "x-restart": true
         },
+        "prepared_dir": {
+          "default": null,
+          "description": "A folder of finished qualities. A playback serves the ones it finds there and converts nothing for them. The server only reads the folder. Empty: every quality is made while it plays.",
+          "title": "Qualities made ahead of time",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-advanced": true,
+          "x-category": "transcoding",
+          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#qualities-made-ahead-of-time",
+          "x-env": "TRUCKBED__TRANSCODING__PREPARED_DIR",
+          "x-restart": true
+        },
         "software_preset": {
           "default": "veryfast",
           "description": "Faster presets use less processor time; slower ones give smaller, sharper video.",
