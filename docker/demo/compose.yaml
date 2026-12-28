@@ -1,0 +1,45 @@
+# A public demo server that shows the freely licensed films of dev/demo. It plays files as they are
+# or repackaged, never converts, and asks nothing of TMDB. Visitors need an account; entering
+# without one is planned.
+#
+# First start, on the machine that will serve it:
+#   1. git clone https://github.com/ForeverFreed/truckbed.git && cd truckbed
+#   2. cp docker/demo/local.env.example docker/demo/local.env, and fill it in.
+#   3. dev/demo/build-library.sh docker/demo/state/media --films
+#      It prints the films' size before it fetches them. The two HDR films are left out: browsers
+#      can't play them as they are, and this server doesn't convert.
+#   4. docker compose -f docker/demo/compose.yaml up -d --wait
+#      It returns when the server is healthy.
+#   5. Point the reverse proxy's host name at 127.0.0.1:8420, over HTTPS. It has to pass the
+#      visitor's address in X-Forwarded-For and must not buffer responses. docs/settings.md says
+#      what the server expects under "Trusted proxies", "HTTPS-only sign-in cookie", "Public
+#      address" and "Local networks".
+#   6. Open the address in a browser and set the server up, with the setup token that
+#      docker compose -f docker/demo/compose.yaml logs
+#      shows. Add two libraries: Movies with /media/movies, and Shows with /media/shows.
+name: truckbed-demo
+services:
+  truckbed:
+    # CI doesn't publish this tag yet. Until it does, build the image and give it the name:
+    #   docker build -f docker/Dockerfile -t ghcr.io/foreverfreed/truckbed:edge .
+    image: ghcr.io/foreverfreed/truckbed:edge
+    container_name: truckbed-demo
+    restart: unless-stopped
+    # Time to finish what is playing and close the database before Docker kills the server.
+    stop_grace_period: 30s
+    ports:
+      # Only this machine reaches the port: the reverse proxy stands in front.
+      - "127.0.0.1:8420:8420"
+    env_file:
+      - demo.env
+      - local.env
+    environment:
+      # Who the server runs as, and who owns ./state/config and ./state/cache.
+      PUID: "1000"
+      PGID: "1000"
+    volumes:
+      - ./state/config:/config   # all state: settings, database, images, plugins
+      - ./state/media:/media:ro  # the library dev/demo/build-library.sh made
+      # On disk, not on a RAM disk as in docker/compose.yaml: converted subtitles and resized
+      # images are kept here too, and survive a restart this way.
+      - ./state/cache:/cache
