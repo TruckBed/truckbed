@@ -165,7 +165,8 @@ echo "sleep $*" >>"$LOG"
 EOF
 
 # curl: the new server. $SET/<name> with a status in it answers that call with it; $SET/busy-<call>
-# holds how often the call is answered 503 with the code in $SET/busy-code.
+# holds how often the call is answered with the code in $SET/busy-code, and the status in
+# $SET/busy-status (503 without the file).
 stand_in curl <<'EOF'
 method=GET address='' limit='' range='' data='' token='' body=/dev/null headers=/dev/null
 while [ "$#" -gt 0 ]; do
@@ -199,7 +200,7 @@ busy() { # busy <call> <seconds>: whether the server has no place, this time
     left="$(cat "$SET/busy-$1" 2>/dev/null)" || return 0
     [ "$left" -gt 0 ] || return 0
     echo "$((left - 1))" >"$SET/busy-$1"
-    after="$2" answer 503 "{\"code\":\"$(cat "$SET/busy-code")\",\"message\":\"no place\"}"
+    after="$2" answer "$(cat "$SET/busy-status" 2>/dev/null || echo 503)" "{\"code\":\"$(cat "$SET/busy-code")\",\"message\":\"no place\"}"
 }
 status() { cat "$SET/status-$1" 2>/dev/null || echo "$2"; }
 
@@ -758,6 +759,28 @@ ${tries}curl POST /api/v1/auth/demo
 $PRUNED"
 none "$STATE/hold"
 says "wasn't tried"
+end
+
+begin "too many entries from one address (429 too_many_requests): waited, then passed without a visitor"
+echo 1000 >"$SET/busy-enter"
+echo 429 >"$SET/busy-status"
+echo too_many_requests >"$SET/busy-code"
+run 0 <<<"$STARTED
+${tries}curl POST /api/v1/auth/demo
+$PRUNED"
+holds "$SET/running" "$NEW"
+none "$STATE/hold"
+says "wasn't tried"
+end
+
+begin "a 429 with another code isn't busy: put back"
+echo 1000 >"$SET/busy-playback"
+echo 429 >"$SET/busy-status"
+echo remote_stream_limit >"$SET/busy-code"
+run 1 <<<"$ENTERED
+curl POST /api/v1/items/11/playback
+$(put_back_with "before the update, and a -wal file")"
+held_with "429 (remote_stream_limit)"
 end
 
 begin "a 503 with another code isn't busy: put back"

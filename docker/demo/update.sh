@@ -247,14 +247,18 @@ read_answer() { # read_answer <jq filter>
     ANSWER="$(jq -r "$1" "$WORK/body")" || fail "$WHAT answered something else than the API describes"
 }
 
-# Asks for something the server has a limited number of places for. A server with none left answers as
-# it is built to: wait as long as it says and ask again. Returns 1 when it is still busy at the limit.
+# Asks for something the server has a limited number of places for. A server with none left, or with too
+# many entries from this address, answers as it is built to: wait as long as it says and ask again.
+# Returns 1 when it is still busy at the limit.
 ask_for_a_place() { # as ask
     local code after
     while true; do
         ask "$@"
         code="$(code_of)"
-        [ "$STATUS" = 503 ] && [[ "$code" =~ ^(demo_full|remote_rate_limit)$ ]] || return 0
+        case "$STATUS $code" in
+            '503 demo_full' | '503 remote_rate_limit' | '429 too_many_requests') ;;
+            *) return 0 ;;
+        esac
         after="$(sed -n 's/^retry-after:[[:space:]]*\([0-9]\{1,4\}\)[[:space:]]*$/\1/Ip' "$WORK/headers" | tail -n 1)"
         [ "${after:=30}" -gt 0 ] || after=1
         [ $((WAITED + after)) -le "$BUSY_LIMIT" ] || return 1
