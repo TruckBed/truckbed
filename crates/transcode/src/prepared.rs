@@ -21,6 +21,9 @@
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
 use crate::hls::SegmentPlan;
 use crate::mp4::{self, Track};
 
@@ -106,69 +109,6 @@ pub enum MakeError {
     Failed(String),
 }
 
-/// SHA-256 (FIPS 180-4) of `data`.
-fn sha256(data: &[u8]) -> [u8; 32] {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-    let mut state: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    // The message, a 1 bit, zeros up to 8 bytes short of a block, and its length in bits.
-    let mut message = data.to_vec();
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&(data.len() as u64 * 8).to_be_bytes());
-    for block in message.as_chunks::<64>().0 {
-        let mut w = [0u32; 64];
-        for (word, bytes) in w.iter_mut().zip(block.as_chunks::<4>().0) {
-            *word = u32::from_be_bytes(*bytes);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-        for (k, w) in K.iter().zip(w) {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let choose = (e & f) ^ (!e & g);
-            let t1 = h
-                .wrapping_add(s1)
-                .wrapping_add(choose)
-                .wrapping_add(*k)
-                .wrapping_add(w);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let majority = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(majority);
-            (h, g, f, e, d, c, b, a) = (g, f, e, d.wrapping_add(t1), c, b, a, t1.wrapping_add(t2));
-        }
-        for (sum, add) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
-            *sum = sum.wrapping_add(add);
-        }
-    }
-    let mut digest = [0u8; 32];
-    for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(state) {
-        *bytes = word.to_be_bytes();
-    }
-    digest
-}
-
 /// The fingerprint of how a rendition is made: 16 hex digits of the SHA-256 over
 ///
 /// * `args`, ffmpeg's arguments for the rendition's job that starts at the first segment,
@@ -202,13 +142,13 @@ pub fn recipe(args: &[String], input: &Path, dir: &Path, plan: &SegmentPlan) -> 
         let _ = write!(text, "{},", plan.start_ms(index));
     }
     let _ = write!(text, "\n{}\n{:?}", plan.duration_ms(), plan.grouped_ms());
-    sha256(text.as_bytes())[..8]
+    Sha256::digest(text.as_bytes())[..8]
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
 
-/// Whether `text` goes into a folder name and into JSON as it is.
+/// Whether `text` goes into a folder name as it is.
 fn is_plain(text: &str) -> bool {
     !text.is_empty()
         && text
@@ -216,26 +156,15 @@ fn is_plain(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// The value of `name` in a JSON object as this module writes them: one level, with plain
-/// strings, whole numbers and `null`.
-fn json_value<'a>(json: &'a str, name: &str) -> Option<&'a str> {
-    let inner = json.trim().strip_prefix('{')?.strip_suffix('}')?;
-    inner.split(',').find_map(|pair| {
-        let (key, value) = pair.split_once(':')?;
-        let key = key.trim().strip_prefix('"')?.strip_suffix('"')?;
-        (key == name).then_some(value.trim())
-    })
-}
-
-fn json_text<'a>(json: &'a str, name: &str) -> Option<&'a str> {
-    let text = json_value(json, name)?
-        .strip_prefix('"')?
-        .strip_suffix('"')?;
-    is_plain(text).then_some(text)
+/// `value` as the one line of JSON a file of the store holds.
+fn json_line(value: &impl Serialize) -> String {
+    let mut json = serde_json::to_string(value).expect("plain data is JSON");
+    json.push('\n');
+    json
 }
 
 /// `prepared.json`: what a finished rendition's folder holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
     /// The rendition's id ([`crate::session::rendition_id`]).
     pub rendition: String,
@@ -247,50 +176,36 @@ pub struct Manifest {
 
 impl Manifest {
     fn to_json(&self) -> String {
-        format!(
-            "{{\"rendition\":\"{}\",\"recipe\":\"{}\",\"segments\":{}}}\n",
-            self.rendition, self.recipe, self.segments
-        )
+        json_line(self)
     }
 
+    /// Only with names that go into a folder's name as they are.
     fn from_json(json: &str) -> Option<Self> {
-        Some(Self {
-            rendition: json_text(json, "rendition")?.to_owned(),
-            recipe: json_text(json, "recipe")?.to_owned(),
-            segments: json_value(json, "segments")?.parse().ok()?,
-        })
+        let manifest: Self = serde_json::from_str(json).ok()?;
+        (is_plain(&manifest.rendition) && is_plain(&manifest.recipe)).then_some(manifest)
     }
 }
 
 /// `source.json`: what a playback needs to know of the file before it starts, so that one
 /// served from the store runs neither ffmpeg nor ffprobe, and cuts its segments where the
 /// renditions in the store were cut.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Source {
     pub duration_ms: i64,
     /// When the video's last frame is shown ([`crate::tail`]), if that could be read.
+    /// Written as `null` where it couldn't: a file without the field isn't one of these.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub last_frame_ms: Option<i64>,
 }
 
 impl Source {
     fn to_json(self) -> String {
-        let last_frame = self
-            .last_frame_ms
-            .map_or_else(|| "null".to_owned(), |ms| ms.to_string());
-        format!(
-            "{{\"durationMs\":{},\"lastFrameMs\":{last_frame}}}\n",
-            self.duration_ms
-        )
+        json_line(&self)
     }
 
     fn from_json(json: &str) -> Option<Self> {
-        Some(Self {
-            duration_ms: json_value(json, "durationMs")?.parse().ok()?,
-            last_frame_ms: match json_value(json, "lastFrameMs")? {
-                "null" => None,
-                ms => Some(ms.parse().ok()?),
-            },
-        })
+        serde_json::from_str(json).ok()
     }
 }
 
@@ -430,33 +345,6 @@ pub(crate) async fn finish(
 mod tests {
     use super::*;
     use crate::store_fixture::{put, write_segments};
-
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
-    }
-
-    /// The examples of FIPS 180-4, and a message whose padding takes a block of its own.
-    #[test]
-    fn sha256_of_known_messages() {
-        assert_eq!(
-            hex(&sha256(b"")),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-        assert_eq!(
-            hex(&sha256(b"abc")),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        assert_eq!(
-            hex(&sha256(
-                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
-            )),
-            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
-        );
-        assert_eq!(
-            hex(&sha256(&vec![b'a'; 1_000_000])),
-            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
-        );
-    }
 
     /// ffmpeg's arguments for a rendition's first job, as [`crate::command::JobSpec`] writes
     /// them: reading `input`, writing into `dir`.
