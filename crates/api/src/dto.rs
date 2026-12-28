@@ -67,6 +67,10 @@ pub struct UserDto {
     pub totp_enabled: bool,
     /// Registered passkeys.
     pub passkeys: i64,
+    /// A demo visitor (`POST /auth/demo`): the account is deleted once it has been idle for 24
+    /// hours. `permissions` and `settingsAreas` say what it may see; it changes only what is
+    /// its own.
+    pub visitor: bool,
     /// The server requires a second sign-in step this user hasn't set up yet; until then
     /// only setting one up works. Only reported for the signed-in user.
     pub mfa_setup_required: bool,
@@ -107,6 +111,7 @@ impl From<User> for UserDto {
             awaiting_email: u.awaiting_email,
             totp_enabled: u.totp_enabled,
             passkeys: u.passkeys,
+            visitor: u.visitor,
             mfa_setup_required: false,
             language_defaults: None,
             role_language_defaults: None,

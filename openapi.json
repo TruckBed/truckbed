@@ -90,6 +90,77 @@
         }
       }
     },
+    "/api/v1/auth/demo": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Enters a demo server without an account. Makes a visitor's account and signs in to it:\nreturns a bearer token and also sets the session cookie for browsers, as `POST /auth/login`\ndoes.",
+        "description": "A visitor reads what their role lets them and changes only what is their own: anything else\nis a 403 `demo_read_only`, and the few reads no visitor gets are a 403 `demo_hidden`. The\naccount is deleted with everything it owns once it has been idle for 24 hours.",
+        "operationId": "enter_demo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`demo_off`: this server is no demo (`server.demo`), or isn't set up yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many entries from this address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`demo_full`: there are as many visitors as the server takes, and all were active a moment ago. `Retry-After` says when to try again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
     "/api/v1/auth/invites/{token}": {
       "get": {
         "tags": [
@@ -367,7 +438,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "What the sign-in page can offer: sign-up, password reset, quick connect.",
+        "summary": "What the sign-in page can offer: sign-up, password reset, quick connect, the demo.",
         "operationId": "options",
         "responses": {
           "200": {
@@ -11431,9 +11502,14 @@
           "verifyEmail",
           "passwordReset",
           "quickConnect",
-          "emailLinks"
+          "emailLinks",
+          "demo"
         ],
         "properties": {
+          "demo": {
+            "type": "boolean",
+            "description": "Anyone may enter without an account, as a demo visitor (`POST /auth/demo`)."
+          },
           "emailLinks": {
             "type": "boolean",
             "description": "The server can email links (confirmation, reset): email is set up and it knows its\npublic address. When it's off, nobody gets a link to confirm a new email address."
@@ -12121,6 +12197,26 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "DemoRequest": {
+        "type": "object",
+        "description": "The device a demo visitor enters on.",
+        "properties": {
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client app identifier, e.g. \"truckbed-web\"."
+          },
+          "deviceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Shown in the device list, e.g. \"Living room TV\"."
           }
         }
       },
@@ -18585,6 +18681,7 @@
           "awaitingEmail",
           "totpEnabled",
           "passkeys",
+          "visitor",
           "mfaSetupRequired"
         ],
         "properties": {
@@ -18723,6 +18820,10 @@
           },
           "username": {
             "type": "string"
+          },
+          "visitor": {
+            "type": "boolean",
+            "description": "A demo visitor (`POST /auth/demo`): the account is deleted once it has been idle for 24\nhours. `permissions` and `settingsAreas` say what it may see; it changes only what is\nits own."
           }
         }
       },

@@ -351,6 +351,35 @@ Signing in inside the frame only works when the dashboard and TruckBed are on th
 the same host name or IP address (ports may differ), or subdomains of one domain. Browsers
 don't send TruckBed's sign-in cookie to a frame on an unrelated site.
 
+## Demo mode
+
+`server.demo`: default off.
+
+For a server that shows TruckBed to strangers. Anyone who can reach the server may enter without
+an account, as a visitor: a throwaway account with no password, which only the browser or app
+that entered is signed in to. Entering is an API call (`POST /api/v1/auth/demo`); the button on the
+sign-in page is *(planned)*.
+
+- **What a visitor sees:** every library, and the dashboard: the settings and their values (never
+  passwords or keys), library folders, plugins, server load, and the accounts that aren't
+  visitors, without their email addresses. Not other visitors, the server log, the machine's
+  folders or what plugins show.
+- **What a visitor may change:** only their own things: what they watched, playlists, views,
+  preferences and their signed-in devices. Everything else is refused, their own name, picture
+  and sign-in included.
+- **How long they stay:** until 24 hours after their last request. Then the account is deleted
+  with everything it owns, their address and browser name too. There are at most 500 visitors: one
+  more takes the place of the one idle longest, if that is for more than 15 minutes, and is turned
+  away otherwise.
+
+Visitors share a role, "Demo visitor", made when the first one enters. Change it in Server → Roles
+like any other: take a settings area out of it to hide those settings, or limit its libraries. It
+never lets a visitor manage accounts or read the log, whatever you tick.
+
+Turn it on only on a server whose settings strangers may read. Changes apply when saved.
+Turning it off refuses every visitor's next request; their accounts are deleted once their
+24 hours are over.
+
 ## Anyone can create an account
 
 `auth.open_signup`: default off.

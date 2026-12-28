@@ -29,6 +29,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enters a demo server without an account. Makes a visitor's account and signs in to it:
+         *     returns a bearer token and also sets the session cookie for browsers, as `POST /auth/login`
+         *     does.
+         * @description A visitor reads what their role lets them and changes only what is their own: anything else
+         *     is a 403 `demo_read_only`, and the few reads no visitor gets are a 403 `demo_hidden`. The
+         *     account is deleted with everything it owns once it has been idle for 24 hours.
+         */
+        post: operations["enter_demo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/invites/{token}": {
         parameters: {
             query?: never;
@@ -132,7 +156,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the sign-in page can offer: sign-up, password reset, quick connect. */
+        /** What the sign-in page can offer: sign-up, password reset, quick connect, the demo. */
         get: operations["options"];
         put?: never;
         post?: never;
@@ -2729,6 +2753,8 @@ export interface components {
         };
         /** @description What the sign-in page can offer. */
         AuthOptions: {
+            /** @description Anyone may enter without an account, as a demo visitor (`POST /auth/demo`). */
+            demo: boolean;
             /**
              * @description The server can email links (confirmation, reset): email is set up and it knows its
              *     public address. When it's off, nobody gets a link to confirm a new email address.
@@ -3043,6 +3069,13 @@ export interface components {
              */
             roleId?: number | null;
             username: string;
+        };
+        /** @description The device a demo visitor enters on. */
+        DemoRequest: {
+            /** @description Client app identifier, e.g. "truckbed-web". */
+            client?: string | null;
+            /** @description Shown in the device list, e.g. "Living room TV". */
+            deviceName?: string | null;
         };
         /** @enum {string} */
         Density: "comfortable" | "compact";
@@ -5553,6 +5586,12 @@ export interface components {
             /** @description An authenticator app is set up. */
             totpEnabled: boolean;
             username: string;
+            /**
+             * @description A demo visitor (`POST /auth/demo`): the account is deleted once it has been idle for 24
+             *     hours. `permissions` and `settingsAreas` say what it may see; it changes only what is
+             *     its own.
+             */
+            visitor: boolean;
         };
         /**
          * @description Per-user UI preferences (DESIGN.md §10–11). Stored server-side so they follow the user
@@ -5733,6 +5772,64 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    enter_demo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description `demo_off`: this server is no demo (`server.demo`), or isn't set up yet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Too many entries from this address */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description `demo_full`: there are as many visitors as the server takes, and all were active a moment ago. `Retry-After` says when to try again */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -24,6 +24,7 @@ use utoipa_axum::routes;
 
 pub mod accounts;
 pub mod branding;
+pub mod demo;
 pub mod dto;
 pub mod emails;
 pub mod error;
@@ -168,6 +169,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::change_password))
         .routes(routes!(account::options))
         .routes(routes!(account::signup))
+        .routes(routes!(account::enter_demo))
         .routes(routes!(account::invite_info))
         .routes(routes!(account::verify_email))
         .routes(routes!(account::request_reset))
