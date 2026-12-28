@@ -1577,6 +1577,16 @@ impl TranscodeManager {
         self.0.slots.is_off(self.0.encoder.kind())
     }
 
+    /// How many renditions a playback is offered at most. With conversion off nothing goes
+    /// below a copied video: every lower quality is converted.
+    pub fn renditions_per_playback(&self) -> usize {
+        if self.conversion_is_off() {
+            1
+        } else {
+            self.0.config.abr_renditions
+        }
+    }
+
     /// Whether a playback of `decision` would be refused because conversion is off: its own
     /// video is converted. Takes no slot and changes nothing, so it can be asked before the
     /// playback it would replace ends. The caps hold until a restart: what this allows,
@@ -1622,13 +1632,6 @@ impl TranscodeManager {
             SessionSlot::on_demand(&self.0.slots, spec.user_id)
         };
 
-        // With conversion off nothing goes below a copied video: every lower quality is
-        // converted.
-        let max_renditions = if self.conversion_is_off() {
-            1
-        } else {
-            config.abr_renditions
-        };
         let decisions = ladder::ladder(
             &spec.decision,
             &LadderSource {
@@ -1639,7 +1642,7 @@ impl TranscodeManager {
                 h264: spec.source_codec.eq_ignore_ascii_case("h264"),
                 codec_switch: spec.codec_switch,
             },
-            max_renditions,
+            self.renditions_per_playback(),
         );
         let id = new_id();
         let failure = Arc::new(FailureReport {

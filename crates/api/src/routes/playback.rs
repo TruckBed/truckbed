@@ -246,7 +246,7 @@ pub async fn start_playback(
             audio_index: req.audio_stream_index,
             burn_subtitle: burn,
             force_transcode: req.force_transcode,
-            adaptive: req.adaptive && state.transcoder.config().abr_renditions > 1,
+            adaptive: req.adaptive && state.transcoder.renditions_per_playback() > 1,
             has_keyframes: keyframes.as_ref().is_some_and(|k| !k.is_empty()),
             max_transcode_height: height_cap,
             remote_max_bitrate: remote

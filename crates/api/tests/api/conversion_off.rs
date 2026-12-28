@@ -61,6 +61,20 @@ async fn a_file_the_client_can_play_plays() {
     assert_eq!((file.status, &file.body[..]), (StatusCode::OK, CONTENT));
 }
 
+/// A player that keeps running out of buffer asks for qualities to switch between. There are
+/// none to offer, so it gets the file as it is, as on a server set to one rendition.
+#[tokio::test]
+async fn a_request_for_qualities_to_switch_between_plays_the_file_as_it_is() {
+    let h = converts_nothing().await;
+    let admin = h.admin().await;
+    let (film, _) = film_on_disk(&h, "Film").await;
+    let mut body = direct();
+    body["adaptive"] = json!(true);
+    let uri = format!("/api/v1/items/{film}/playback");
+    let info = h.post(&uri, Some(&admin), body).await.json_ok();
+    assert_eq!(info["mode"], "direct", "{info}");
+}
+
 #[tokio::test]
 async fn a_playback_that_needs_a_conversion_is_refused() {
     let h = converts_nothing().await;
