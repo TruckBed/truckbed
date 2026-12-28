@@ -140,6 +140,8 @@ full_check() {
         echo "Generated files are stale. Run dev/truckbed codegen and commit the result." >&2
         exit 1
     fi
+    # The demo library's credits are made from its list.
+    dev/demo/build-library.sh --credits --check
 
     step "third-party license notices (the server's crates)"
     dev/scripts/notices.sh
