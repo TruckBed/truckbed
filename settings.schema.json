@@ -454,6 +454,17 @@
           "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#bitrate-limit-for-remote-streams",
           "x-env": "TRUCKBED__PLAYBACK__REMOTE_MAX_BITRATE_MBPS"
         },
+        "remote_total_bitrate_mbps": {
+          "default": 0,
+          "description": "Mbit/s. All streams to addresses outside the local networks together are sent at most this much video. While all of it is in use they slow down alike, and a new stream is refused when there wouldn't be enough for it. 0: no limit.",
+          "format": "uint32",
+          "minimum": 0,
+          "title": "Total rate for remote streams",
+          "type": "integer",
+          "x-category": "playback",
+          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#total-rate-for-remote-streams",
+          "x-env": "TRUCKBED__PLAYBACK__REMOTE_TOTAL_BITRATE_MBPS"
+        },
         "shutdown_message": {
           "default": null,
           "description": "Shown to everyone watching when the server stops or restarts, up to 500 characters. Empty: a standard sentence saying the server is stopping or restarting.",

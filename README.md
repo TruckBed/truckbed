@@ -59,7 +59,7 @@ What works today:
 
 **Accounts**
 - First-run setup with a one-time token. Roles you define: which libraries a role sees, whether it sees file details, which parts of the server it manages, and how many streams from outside your local network each of its accounts may run at once.
-- Remote streams: you say which networks are local; streams from anywhere else can be held to a bitrate limit, and Activity shows which streams are remote.
+- Remote streams: you say which networks are local; streams from anywhere else can be held to a bitrate limit each and to a total rate all together, and Activity shows which streams are remote.
 - Optional open sign-up, invite links, email confirmation and password reset over SMTP.
 - Two-step sign-in with an authenticator app (plus recovery codes) or passkeys, optionally required for admins or everyone. Passwordless sign-in with a passkey.
 - Quick connect: a TV shows a code, you approve it from your phone.

@@ -7709,7 +7709,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Too many videos are being converted, of this encoder kind on the server or by this user; `analysis_unavailable`: the file hasn't been analyzed yet and can't be for now (its disk is away, or ffprobe doesn't run) */
+            /** @description Too many videos are being converted, of this encoder kind on the server or by this user; `remote_rate_limit`: from outside the local networks, the server already sends as many streams as its total rate for them carries, and `Retry-After` says when to ask again; the playback named in `replacesSession` goes on; `analysis_unavailable`: the file hasn't been analyzed yet and can't be for now (its disk is away, or ffprobe doesn't run) */
             503: {
                 headers: {
                     [name: string]: unknown;

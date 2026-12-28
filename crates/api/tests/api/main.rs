@@ -46,6 +46,7 @@ mod settings_files;
 mod steps;
 mod stream_tokens;
 mod themes;
+mod total_rate;
 mod transcoding;
 mod turns;
 mod unknown_fields;

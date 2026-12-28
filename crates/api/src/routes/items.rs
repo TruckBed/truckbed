@@ -27,6 +27,7 @@ use crate::dto::{
 };
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path, Query};
+use crate::pacing::paced;
 use crate::state::{AppState, CurrentUser, ManageLibraries};
 
 /// Loads an item the user may see, or 404 (also for items in libraries they can't access,
@@ -802,7 +803,7 @@ pub async fn stream(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-transform"),
     );
-    Ok(response)
+    Ok(paced(response, state.playbacks.pace(Some(&playback))))
 }
 
 /// Reports the playback position and what the player is doing (call every ~10 s, paused or

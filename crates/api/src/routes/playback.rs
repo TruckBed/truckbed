@@ -24,8 +24,13 @@ use crate::dto::{
 };
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
-use crate::playbacks::{NewPlayback, Playback, Playbacks, RemotePlace, finish};
+use crate::pacing::paced;
+use crate::playbacks::{NewPlayback, NoPlace, Playback, Playbacks, RemotePlace, finish};
 use crate::state::{AnyArea, AppState, CurrentUser, ManageUsers, SeesUsers};
+
+/// Seconds after which a start the total rate for remote streams had no place for is worth
+/// another try, as `Retry-After`: as long as for one that found every conversion slot taken.
+const REMOTE_RATE_RETRY: HeaderValue = HeaderValue::from_static("30");
 
 /// HDR that is converted without GPU tone-mapping is tone-mapped on the CPU: re-encode at most
 /// this high, or the encoder can't keep up with playback (1080p x264 on one core
@@ -130,7 +135,7 @@ async fn device_of(state: &AppState, current: &CurrentUser) -> (String, String) 
         (status = 404, body = truckbed_core::ApiErrorBody),
         (status = 422, description = "This client can't play the file; `not_analysed`: the server can't read it; `conversion_off`: the video would have to be converted, which this server doesn't do; the playback named in `replacesSession` goes on", body = truckbed_core::ApiErrorBody),
         (status = 429, description = "`remote_stream_limit`: from outside the local networks, the account already runs as many playbacks as its role allows", body = truckbed_core::ApiErrorBody),
-        (status = 503, description = "Too many videos are being converted, of this encoder kind on the server or by this user; `analysis_unavailable`: the file hasn't been analyzed yet and can't be for now (its disk is away, or ffprobe doesn't run)", body = truckbed_core::ApiErrorBody),
+        (status = 503, description = "Too many videos are being converted, of this encoder kind on the server or by this user; `remote_rate_limit`: from outside the local networks, the server already sends as many streams as its total rate for them carries, and `Retry-After` says when to ask again; the playback named in `replacesSession` goes on; `analysis_unavailable`: the file hasn't been analyzed yet and can't be for now (its disk is away, or ffprobe doesn't run)", body = truckbed_core::ApiErrorBody),
     ))]
 pub async fn start_playback(
     State(state): State<AppState>,
@@ -304,19 +309,27 @@ pub async fn start_playback(
     };
     // Counted and taken in one step, after the last await before the playback is
     // registered or its stream set up; given back if the start fails.
-    let place = if remote && remote_limit > 0 {
+    let total = state.playbacks.policy().remote_total_bitrate_mbps;
+    let place = if remote && (remote_limit > 0 || total > 0) {
         let place = state
             .playbacks
             .reserve_remote(current.user.id, remote_limit, replaces)
-            .map_err(|running| {
-                ApiError::new(
+            .map_err(|full| match full {
+                NoPlace::Account(running) => ApiError::new(
                     StatusCode::TOO_MANY_REQUESTS,
                     "remote_stream_limit",
                     format!(
                         "your account already runs {running} of the {remote_limit} streams \
                          its role allows from outside the local network; stop one and try again"
                     ),
+                ),
+                NoPlace::Server => ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "remote_rate_limit",
+                    "The server is sending as many streams outside its network as its \
+                     connection carries. Try again in a moment.",
                 )
+                .with_header(header::RETRY_AFTER, REMOTE_RATE_RETRY),
             })?;
         Some(place)
     } else {
@@ -637,9 +650,9 @@ pub async fn rendition_file(
         .rendition(&rendition)
         .ok_or_else(|| ApiError::not_found("rendition"))?
         .clone();
-    match file.as_str() {
-        "index.m3u8" => Ok(playlist(rendition.media_playlist(), request.uri())),
-        "init.mp4" => media_file(&rendition.init_segment().await?, request).await,
+    let response = match file.as_str() {
+        "index.m3u8" => return Ok(playlist(rendition.media_playlist(), request.uri())),
+        "init.mp4" => media_file(&rendition.init_segment().await?, request).await?,
         name => {
             let index: usize = name
                 .strip_suffix(".m4s")
@@ -651,12 +664,15 @@ pub async fn rendition_file(
             let ask = || Request::from_parts(parts.clone(), Body::empty());
             match media_file(&rendition.segment(index).await?, ask()).await {
                 Err(e) if e.code() == "not_found" => {
-                    media_file(&rendition.segment(index).await?, ask()).await
+                    media_file(&rendition.segment(index).await?, ask()).await?
                 }
-                answer => answer,
+                answer => answer?,
             }
         }
-    }
+    };
+    // Looked up only now: the file may have taken a while to be made.
+    let playback = state.playbacks.get(&session.id);
+    Ok(paced(response, state.playbacks.pace(playback.as_ref())))
 }
 
 /// A session's state: each rendition's encoder, speed and whether it keeps up. Players use
