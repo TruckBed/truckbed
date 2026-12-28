@@ -45,6 +45,16 @@ export function bestLevelAtMost(levels: readonly PlayerLevel[], maxHeight: numbe
   return best;
 }
 
+/**
+ * What made a converted video, by the encoder the server names: `prepared`, made ahead of time;
+ * `cpu`, `software` or none named; `gpu`, any other. Ask only about a transcode: the `copy` of
+ * a repackaged video is no conversion.
+ */
+export function conversionBy(encoder: string | null | undefined): "prepared" | "gpu" | "cpu" {
+  if (encoder === "prepared") return "prepared";
+  return !encoder || encoder === "software" ? "cpu" : "gpu";
+}
+
 /** What the engine is doing, as progress reports say it. The last one, of a finished title, says paused. */
 export function playbackState(p: Pick<Player, "paused" | "ended" | "loading">): PlaybackState {
   if (p.paused || p.ended) return "paused";

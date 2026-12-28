@@ -2,6 +2,7 @@
 import type { MediaStream, PlaybackInfo, SubtitleTrack } from "@truckbed/api-client";
 import { i18n } from "@/i18n";
 import { channelsLabel, codecName, joinMeta, languageName } from "@/lib/format";
+import { conversionBy } from "./decisions";
 
 /** A track title that only repeats a tag we print anyway ("Commentary") adds nothing. */
 function sameText(a: string | null | undefined, b: string): boolean {
@@ -38,5 +39,7 @@ export function audioLabel(stream: MediaStream): string {
 export function modeText(info: PlaybackInfo): string {
   if (info.mode === "direct") return i18n.t("player.modeDirect");
   if (info.mode === "remux") return i18n.t("player.modeRemux");
-  return info.encoder && info.encoder !== "software" ? i18n.t("player.modeTranscodeGpu") : i18n.t("player.modeTranscodeCpu");
+  const by = conversionBy(info.encoder);
+  if (by === "prepared") return i18n.t("player.modePrepared");
+  return by === "gpu" ? i18n.t("player.modeTranscodeGpu") : i18n.t("player.modeTranscodeCpu");
 }

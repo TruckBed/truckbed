@@ -5,7 +5,7 @@ import { chapterAt, chapterTickPositions, neighborChapterStartSec } from "../src
 import { MAX_SHOWN, queueMessages } from "../src/lib/playerMessages";
 import { shouldRetry } from "../src/lib/retry";
 import { clampOffset, formatOffset, MAX_OFFSET_MS, shiftSubtitleCues } from "../src/lib/subtitleOffset";
-import { bestLevelAtMost, canKeepPlaying, levelCap, offersCap, playbackState, reportIsNews, reportsAtStart } from "../src/player/decisions";
+import { bestLevelAtMost, canKeepPlaying, conversionBy, levelCap, offersCap, playbackState, reportIsNews, reportsAtStart } from "../src/player/decisions";
 import { STALL_LONG_MS, STALL_WINDOW_MS, StallWatch } from "../src/player/stalls";
 import { test } from "./test";
 
@@ -97,6 +97,15 @@ test("renditions: Auto is capped below the ones the server can't encode in time,
   expect(offersCap(1080, 1080)).toBe(false);
   expect(offersCap(720, 1080)).toBe(true);
   expect(offersCap(1080, null)).toBe(true);
+});
+
+test("what made a converted video: the server ahead of time, its graphics card or its processor", () => {
+  expect(conversionBy("prepared")).toBe("prepared");
+  expect(conversionBy("software")).toBe("cpu");
+  expect(conversionBy("vaapi")).toBe("gpu");
+  expect(conversionBy("nvenc")).toBe("gpu");
+  // No encoder named.
+  expect([null, undefined, ""].map(conversionBy)).toEqual(["cpu", "cpu", "cpu"]);
 });
 
 test("engine state: what reports say, and when the buffer can carry on without the server", () => {

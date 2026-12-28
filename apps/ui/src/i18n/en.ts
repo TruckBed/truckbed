@@ -670,6 +670,7 @@ export const en = {
     modeRemux: "Repackaged by the server for this device; the picture isn't re-encoded.",
     modeTranscodeGpu: "Converted by the server on its graphics card.",
     modeTranscodeCpu: "Converted by the server on its processor.",
+    modePrepared: "Converted by the server ahead of time.",
     nothingToPlay: "There's nothing to play",
     noPicture: "This browser can't show this video.",
     cantPlay: "This video can't play on this device.",
