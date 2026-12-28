@@ -27,7 +27,6 @@ What is left of a plan. An audit in December 2026 left medium findings open, of 
 A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-visitors), [qualities made ahead of time](decisions.md#qualities-made-ahead-of-time), [a total rate for remote streams](decisions.md#a-total-rate-for-remote-streams) and [conversion turned off](decisions.md#transcode-slots). It [follows `main`](decisions.md#the-demo-follows-main), and the README's images are [made from its library](decisions.md#readme-screenshots-are-made-by-a-script). Those decisions are the spec. Each wave runs in parallel worktrees that share no hand-written file, is merged and checked on `main`, and deletes its lines here. Work that changes the API contract merges before the UI work that reads it.
 
 **Wave 1**
-- **Never convert** (`crates/transcode`, `start_playback` in `crates/api/src/routes/playback.rs`, the two caps in `crates/server/src/config.rs`): a cap of 0 turns that kind of conversion off, and a playback that needs it gets 422 `conversion_off` before the stream it replaces ends.
 - **The demo library** (new folders under `dev/` and `docker/`): the list of sources with checksums and licenses, the NFO files, the script that fetches them, the credits made from the list, and the demo's compose file and settings.
 
 **Wave 2**
@@ -50,7 +49,7 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 - **The `:edge` image** (`.github/workflows/ci.yml`): any time after wave 1.
 - **The weekly screenshots job** (a workflow of its own): after the screenshot command.
 
-**A demo can go live without `prepare`,** once never convert, the library, visitors, the total rate, the UI and `:edge` are merged. It plays files as they are. A quality pick is refused and says so, and the two HDR titles wait for `prepare`.
+**A demo can go live without `prepare`,** once the library, visitors, the total rate, the UI and `:edge` are merged. It plays files as they are. A quality pick is refused and says so, and the two HDR titles wait for `prepare`.
 
 **After each wave:** `dev/truckbed codegen` and the check on the merged tree, the *(planned)* marks removed from the decisions the wave built, and its lines deleted here.
 
@@ -257,6 +256,9 @@ Decisions: [slots](decisions.md#transcode-slots), [local and remote](decisions.m
 - A graphics-card encoder falling back to software in mid-session is covered by a unit test of the slots only, not on a real card.
 - The two API tests that start playbacks at once use a stand-in ffmpeg script and run on Unix only.
 - A file whose bitrate isn't known is not converted for the remote limit, as for the client's own limit.
+- With conversion off (a cap of 0), a file that has to be repackaged is refused with `conversion_off` until the scan has indexed its keyframes: without the index its video would be converted. The answer says the choice needs conversion, not that the file isn't ready yet.
+- A cap of 0 is tested with the software encoder and stand-in ffmpeg scripts, not on a real card.
+- Read in the code, not tried: the web player shows its general error when a pick is refused with `conversion_off`, and that error's "Try a lower quality" is refused again. Its notice is part of the [demo plan](#demo-server-and-scripted-screenshots-planned).
 
 ### Hardware codec switches
 
