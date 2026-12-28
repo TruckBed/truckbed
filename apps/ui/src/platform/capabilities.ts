@@ -1,4 +1,5 @@
 import type { ClientCapabilities } from "@truckbed/api-client";
+import { SCREEN_HEIGHTS } from "@/player/decisions";
 import { shell } from "./index";
 
 /**
@@ -83,5 +84,5 @@ export function screenHeight(): number {
   const px = Math.max(window.screen.width, window.screen.height) * (window.devicePixelRatio || 1);
   // Landscape video on the long side: 1920 px wide → 1080 lines, 3840 → 2160.
   const lines = Math.round((px * 9) / 16);
-  return [480, 720, 1080, 1440, 2160].find((h) => h >= lines * 0.9) ?? 2160;
+  return SCREEN_HEIGHTS.find((h) => h >= lines * 0.9) ?? Math.max(...SCREEN_HEIGHTS);
 }

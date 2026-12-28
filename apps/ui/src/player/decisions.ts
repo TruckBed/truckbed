@@ -14,6 +14,9 @@ export const QUALITIES = [
 ] as const;
 export type QualityId = (typeof QUALITIES)[number]["id"];
 
+/** Every height the player can report for its screen (`screenHeight`, `@/platform/capabilities`). */
+export const SCREEN_HEIGHTS: readonly number[] = [480, 720, 1080, 1440, 2160];
+
 /**
  * Whether to offer a resolution for a source this tall: only clearly below it (the server's
  * ABR ladder uses the same 90% rule), since Auto already plays the source's own size. Unknown
