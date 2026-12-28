@@ -12,7 +12,8 @@
 #
 #   --films            fetch the films, after printing their size. They take the stand-ins' places
 #   --all              with --films: also the films marked `prepared` in the list, which browsers
-#                      can't play as they are. Without it they are left out, stand-in included
+#                      can't show properly as they are. Without it they are left out, and a
+#                      stand-in of one is removed
 #   --only <prefix>    only the files whose path in the list starts with this
 #   --offline          fail instead of fetching anything
 #   --credits          write dev/demo/CREDITS.md from the list

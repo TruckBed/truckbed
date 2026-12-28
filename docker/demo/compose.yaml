@@ -6,8 +6,8 @@
 #   1. git clone https://github.com/ForeverFreed/truckbed.git && cd truckbed
 #   2. cp docker/demo/local.env.example docker/demo/local.env, and fill it in.
 #   3. dev/demo/build-library.sh docker/demo/state/media --films
-#      It prints the films' size before it fetches them. The two HDR films are left out: browsers
-#      can't play them as they are, and this server doesn't convert.
+#      It prints the films' size before it fetches them. The two HDR films are left out: they need
+#      converting, which this server doesn't do.
 #   4. docker compose -f docker/demo/compose.yaml up -d --wait
 #      It returns when the server is healthy.
 #   5. Point the reverse proxy's host name at 127.0.0.1:8420, over HTTPS. It has to pass the
