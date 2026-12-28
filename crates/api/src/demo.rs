@@ -152,6 +152,26 @@ pub async fn enter(state: &AppState, limits: &Limits) -> ApiResult<User> {
         .ok_or_else(|| ApiError::internal("visitor vanished"))
 }
 
+/// Deletes the visitors who have been idle for longer than they are kept, with everything they
+/// own. The server runs it every hour, whether it still is a demo or not.
+pub async fn clean_up(state: &AppState, limits: &Limits) -> truckbed_db::Result<()> {
+    let keep_for = ms(limits.keep_for);
+    // What they play ends first, its history written: a deleted account's id can go to the next
+    // one, which would get what is still running in its name.
+    for user_id in users::idle_visitors(&state.db, keep_for).await? {
+        end_playbacks(state, user_id).await;
+    }
+    state.playbacks.flush().await;
+    let deleted = users::delete_idle_visitors(&state.db, keep_for).await?;
+    if !deleted.is_empty() {
+        tracing::info!(visitors = deleted.len(), "idle demo visitors deleted");
+    }
+    for user_id in deleted {
+        state.bus.publish(Event::UserDeleted { user_id });
+    }
+    Ok(())
+}
+
 /// Ends what an account that goes is still playing.
 async fn end_playbacks(state: &AppState, user_id: i64) {
     for playback in state.playbacks.list() {

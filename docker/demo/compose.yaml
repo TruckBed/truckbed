@@ -1,6 +1,7 @@
 # A public demo server that shows the freely licensed films of dev/demo. It plays files as they are
-# or repackaged, never converts, and asks nothing of TMDB. Visitors need an account; entering
-# without one is planned.
+# or repackaged, never converts, and asks nothing of TMDB. Visitors enter without an account:
+# demo.env turns demo mode on ("Demo mode" in docs/settings.md). An app enters with
+# POST /api/v1/auth/demo; the button on the sign-in page is *(planned)*.
 #
 # First start, on the machine that will serve it:
 #   1. git clone https://github.com/ForeverFreed/truckbed.git && cd truckbed

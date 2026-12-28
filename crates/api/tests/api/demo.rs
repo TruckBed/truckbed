@@ -1,7 +1,7 @@
 //! Demo visitors (`server.demo`): entering without an account, how many there may be, what a
 //! visitor may read and change, and how they go.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -24,7 +24,7 @@ use crate::accounts::confirmed_address;
 use crate::caps::together;
 use crate::common::{
     ADMIN_PASSWORD, Harness, Resp, direct, movie, next_frame, open_events, read_until, series,
-    start, with_files, with_live_accounts,
+    start, user, with_files, with_live_accounts,
 };
 use crate::contract::{OPERATIONS, example, wrong};
 use crate::notifications::drain;
@@ -877,4 +877,95 @@ async fn a_full_demo_says_so_and_when_to_try_again() {
     ask(&h, "198.51.100.1").await.json_ok();
     let now = visitors(&h).await;
     assert_eq!((now.len(), now.contains(&first)), (500, false));
+}
+
+/// How many rows each table has that belong to this account.
+async fn rows_of(h: &Harness, user: i64) -> BTreeMap<String, i64> {
+    let db = h.state.db.pool();
+    let references: Vec<(String, String)> = sqlx::query_as(
+        "SELECT t.name, f.\"from\" FROM sqlite_master t, pragma_foreign_key_list(t.name) f
+         WHERE t.type = 'table' AND f.\"table\" = 'users' AND f.on_delete = 'CASCADE'",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let mut rows = BTreeMap::new();
+    for (table, column) in references {
+        let count = format!("SELECT COUNT(*) FROM {table} WHERE {column} = ?");
+        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count))
+            .bind(user)
+            .fetch_one(db)
+            .await
+            .unwrap();
+        if count > 0 {
+            rows.insert(table, count);
+        }
+    }
+    rows
+}
+
+/// One round of the hourly cleanup.
+#[tokio::test]
+async fn an_idle_visitor_goes_with_everything_they_own() {
+    let (h, admin) = a_demo().await;
+    let (_, film) = movie(&h, "Heat").await;
+    let limits = Limits::default();
+    let (idle, _, token, session) = busy_visitor(&h, film).await;
+    let at = json!({"positionMs": 600_000, "sessionId": session});
+    let uri = format!("/api/v1/items/{film}/progress");
+    h.post(&uri, Some(&token), at).await.json_ok();
+    let compact = json!({"density": "compact"});
+    let uri = "/api/v1/me/preferences";
+    h.patch(uri, Some(&token), compact).await.json_ok();
+    let (active, _) = visitor(&h).await;
+    let (member, _) = user(&h, &admin, "sam", json!({})).await;
+    let owned = rows_of(&h, idle).await;
+    for table in [
+        "sessions",
+        "user_item_data",
+        "watch_history",
+        "playlists",
+        "user_preferences",
+    ] {
+        assert!(owned.contains_key(table), "{table}: {owned:?}");
+    }
+    let kept = (rows_of(&h, active).await, rows_of(&h, member).await);
+
+    let day = Duration::from_secs(24 * 3600);
+    let minute = Duration::from_secs(60);
+    idle_for(&h, idle, day - minute).await;
+    idle_for(&h, active, day - minute).await;
+    idle_for(&h, member, day * 400).await;
+    idle_for(&h, 1, day * 400).await;
+    let mut feed = open_events(&h, &admin, "").await;
+    let mut bus = h.state.bus.subscribe();
+    demo::clean_up(&h.state, &limits).await.unwrap();
+    assert_eq!(visitors(&h).await, [idle, active], "a minute is left");
+    assert_eq!(drain(&mut bus), []);
+
+    idle_for(&h, idle, day + minute).await;
+    demo::clean_up(&h.state, &limits).await.unwrap();
+    assert_eq!(visitors(&h).await, [active]);
+    assert_eq!(rows_of(&h, idle).await, BTreeMap::new());
+    let now = (rows_of(&h, active).await, rows_of(&h, member).await);
+    assert_eq!(now, kept, "the others keep what is theirs");
+    for account in [1, member] {
+        let still = users::get(&h.state.db, account).await.unwrap();
+        assert!(still.is_some(), "{account}, away for longer, is no visitor");
+    }
+
+    // What they played has ended, and whoever shows the account hears that it is gone.
+    assert!(!h.state.playbacks.contains(&session));
+    let heard = drain(&mut bus);
+    let gone = Event::UserDeleted { user_id: idle };
+    let stopped =
+        |e: &Event| matches!(e, Event::PlaybackStopped { user_id, .. } if *user_id == idle);
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert!(stopped(&heard[0]) && heard[1] == gone, "{heard:?}");
+    let is_gone = |(_, data): &(String, Value)| data["type"] == "user_deleted";
+    read_until(&mut feed, |seen| seen.iter().any(is_gone)).await;
+    let r = h.get("/api/v1/auth/me", Some(&token)).await;
+    assert!(is_refused(&r), "{}", r.text());
+    demo::clean_up(&h.state, &limits).await.unwrap();
+    assert_eq!(drain(&mut bus), []);
 }
