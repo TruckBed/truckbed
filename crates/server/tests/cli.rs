@@ -3,7 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -852,4 +852,84 @@ fn a_read_only_conversion_folder_is_refused() {
     // Root writes anywhere, so there the folder is usable.
     let root = std::fs::write(folder.join("probe"), "").is_ok();
     assert_eq!(tried.is_ok(), root, "{tried:?}");
+}
+
+/// The sample media (`dev/truckbed gen-media`).
+fn samples() -> PathBuf {
+    let samples = std::env::var("TRUCKBED_SAMPLE_MEDIA")
+        .expect("TRUCKBED_SAMPLE_MEDIA points at the sample media (dev/truckbed gen-media)");
+    PathBuf::from(samples)
+}
+
+/// `truckbed-server prepare` reads the files, not the server's database. What it reads of a
+/// file has to be what a library that scanned and indexed the same folder holds of it: the
+/// decision and every ffmpeg argument follow from these values.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
+async fn prepare_reads_a_file_as_a_scanned_library_holds_it() {
+    use truckbed_core::model::LibraryKind;
+    use truckbed_db::{Db, libraries, media};
+    use truckbed_library::{LibraryManager, NoMetadata, ScanOptions, scan};
+    use truckbed_server::prepare::{Analyzed, Analyzer};
+
+    // Without the ids and the times of the analysis, which are each database's own.
+    let facts = |mut read: Analyzed| {
+        read.file.id = 0;
+        read.file.item_id = 0;
+        read.file.probed_at = read.file.probed_at.map(|_| 0);
+        read.file.keyframes_at = read.file.keyframes_at.map(|_| 0);
+        read
+    };
+    let mut compared = 0;
+    for (kind, folder) in [
+        (LibraryKind::Movies, "movies"),
+        (LibraryKind::Shows, "tv"),
+        (LibraryKind::Movies, "conversion"),
+    ] {
+        let root = samples().join(folder);
+        let db = Db::in_memory().await.unwrap();
+        let options = ScanOptions::default();
+        let bus = truckbed_events::EventBus::default();
+        let none = std::sync::Arc::new(NoMetadata);
+        let manager = LibraryManager::start(db.clone(), bus, options.clone(), none);
+        let paths = [root.to_str().unwrap().to_owned()];
+        let library = libraries::create(&db, folder, kind, &paths).await.unwrap();
+        manager.scan(library, false).await.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let index = media::index_progress(&db).await.unwrap();
+            if index.files > 0 && index.analyzed == index.files && index.keyframes == index.files {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{folder} wasn't indexed within two minutes: {index:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let walked = root.clone();
+        let walk = tokio::task::spawn_blocking(move || scan::walk(&walked));
+        let found = walk.await.unwrap().files;
+        let scanned = media::library_file_paths(&db, library).await.unwrap();
+        assert_eq!(found.len(), scanned.len(), "{folder}: {scanned:?}");
+        let analyzer = Analyzer::new(options).await.unwrap();
+        for file in &found {
+            let path = file.path.to_str().unwrap();
+            let (id, _) = scanned
+                .iter()
+                .find(|(_, scanned)| scanned == path)
+                .unwrap_or_else(|| panic!("{path} isn't in the scanned library"));
+            let held = Analyzed {
+                file: media::file(&db, *id).await.unwrap().unwrap(),
+                streams: media::streams(&db, *id).await.unwrap(),
+                keyframes: media::keyframes(&db, *id).await.unwrap(),
+            };
+            assert!(held.file.probe_error.is_none(), "{path}: {held:?}");
+            let read = analyzer.analyze(file).await.unwrap();
+            assert_eq!(facts(read), facts(held), "{path}");
+            compared += 1;
+        }
+    }
+    assert!(compared > 10, "{compared} files compared");
 }

@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod logs;
+pub mod prepare;
 pub mod startup;
 pub mod ui;
 

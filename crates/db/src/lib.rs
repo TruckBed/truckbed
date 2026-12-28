@@ -166,7 +166,8 @@ impl Db {
         Self::migrated(pool).await
     }
 
-    /// A private in-memory database, for tests.
+    /// A private in-memory database: for tests, and for reading files as the library index
+    /// stores them without the server's own (`truckbed-server prepare`).
     pub async fn in_memory() -> Result<Self> {
         let options = SqliteConnectOptions::from_str("sqlite::memory:")?;
         // One connection: every in-memory connection would otherwise be its own database.
