@@ -17,7 +17,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path, Query};
-use crate::state::{AppState, CurrentUser, ManageUsers};
+use crate::state::{AppState, CurrentUser, ManageUsers, SeesUsers};
 
 /// The most entries one page of a history holds.
 const MAX_PAGE: i64 = 100;
@@ -367,7 +367,8 @@ pub async fn my_statistics(
     ))
 }
 
-/// A user's watch history, newest first. Needs the `manage_users` permission.
+/// A user's watch history, newest first. Needs the `manage_users` permission; a demo visitor
+/// gets their own.
 #[utoipa::path(get, path = "/users/{id}/history", tag = "history",
     params(("id" = i64, Path, description = "User id"), HistoryParams),
     responses(
@@ -379,12 +380,13 @@ pub async fn my_statistics(
     ))]
 pub async fn user_history(
     State(state): State<AppState>,
-    ManageUsers(actor): ManageUsers,
+    sees: SeesUsers,
     Path(id): Path<i64>,
     Query(params): Query<HistoryParams>,
 ) -> ApiResult<Json<HistoryPage>> {
+    sees.check(id)?;
     target(&state, id).await?;
-    Ok(Json(page(&state, &actor.user, id, params).await?))
+    Ok(Json(page(&state, &sees.current.user, id, params).await?))
 }
 
 /// Clears a user's watch history, watched marks and resume positions. Needs the
@@ -430,7 +432,8 @@ pub async fn remove_user_entry(
     remove(&state, id, entry, actor.user.permissions).await
 }
 
-/// A user's totals for a period. Needs the `manage_users` permission.
+/// A user's totals for a period. Needs the `manage_users` permission; a demo visitor gets their
+/// own.
 #[utoipa::path(get, path = "/users/{id}/statistics", tag = "history",
     params(("id" = i64, Path, description = "User id"), PeriodParams),
     responses(
@@ -442,18 +445,20 @@ pub async fn remove_user_entry(
     ))]
 pub async fn user_statistics(
     State(state): State<AppState>,
-    ManageUsers(actor): ManageUsers,
+    sees: SeesUsers,
     Path(id): Path<i64>,
     Query(params): Query<PeriodParams>,
 ) -> ApiResult<Json<StatisticsDto>> {
+    sees.check(id)?;
     target(&state, id).await?;
     Ok(Json(
-        statistics(&state, &actor.user, id, params.days).await?,
+        statistics(&state, &sees.current.user, id, params.days).await?,
     ))
 }
 
 /// The ten movies and the ten series with the most watch history entries over a period,
-/// most first; a series counts its episodes' entries. Needs the `manage_users` permission.
+/// most first; a series counts its episodes' entries. Needs the `manage_users` permission, or a
+/// demo visitor: no account is named.
 #[utoipa::path(get, path = "/statistics/most-played", tag = "history", params(PeriodParams),
     responses(
         (status = 200, body = MostPlayed),
@@ -463,14 +468,14 @@ pub async fn user_statistics(
     ))]
 pub async fn most_played(
     State(state): State<AppState>,
-    ManageUsers(actor): ManageUsers,
+    sees: SeesUsers,
     Query(params): Query<PeriodParams>,
 ) -> ApiResult<Json<MostPlayed>> {
     let (movies, series) = history::most_played(&state.db, since(params.days)?).await?;
     let ranked = |list: Vec<history::Ranked>| {
         list.into_iter()
             .map(|r| RankedTitle {
-                item_id: visible_id(&actor.user, r.item_id, r.library_id),
+                item_id: visible_id(&sees.current.user, r.item_id, r.library_id),
                 title: r.title,
                 plays: r.plays,
             })
@@ -484,7 +489,8 @@ pub async fn most_played(
 }
 
 /// Every account's totals over a period (accounts that watched nothing included), by name.
-/// Needs the `manage_users` permission.
+/// Needs the `manage_users` permission; a demo visitor gets themselves and the accounts that
+/// aren't visitors.
 #[utoipa::path(get, path = "/statistics/users", tag = "history", params(PeriodParams),
     responses(
         (status = 200, body = UserTotalsList),
@@ -494,10 +500,14 @@ pub async fn most_played(
     ))]
 pub async fn user_totals(
     State(state): State<AppState>,
-    _manager: ManageUsers,
+    sees: SeesUsers,
     Query(params): Query<PeriodParams>,
 ) -> ApiResult<Json<UserTotalsList>> {
-    let users = history::user_totals(&state.db, since(params.days)?).await?;
+    let mut users = history::user_totals(&state.db, since(params.days)?).await?;
+    if let Some(own) = sees.only() {
+        let members = truckbed_db::users::member_ids(&state.db).await?;
+        users.retain(|u| u.user_id == own || members.contains(&u.user_id));
+    }
     Ok(Json(UserTotalsList {
         days: params.days,
         users: users

@@ -4,13 +4,89 @@
 
 use std::time::Duration;
 
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::extract::MatchedPath;
+use axum::http::request::Parts;
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use rand::RngExt;
 use truckbed_core::events::Event;
 use truckbed_db::users::{self, NewVisitor, User};
 
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
+
+/// What a visitor may change, as method and route below `/api/v1`: only what is their own.
+/// Anything else that isn't a read is refused, a route nobody put here included.
+pub const OWN_WRITES: &[(Method, &str)] = &[
+    (Method::POST, "/auth/logout"),
+    (Method::POST, "/items/bulk/played"),
+    (Method::POST, "/items/{id}/playback"),
+    (Method::POST, "/items/{id}/played"),
+    (Method::DELETE, "/items/{id}/played"),
+    (Method::POST, "/items/{id}/progress"),
+    (Method::PUT, "/items/{id}/track-preferences"),
+    (Method::DELETE, "/me/history"),
+    (Method::DELETE, "/me/history/{entry}"),
+    (Method::PATCH, "/me/preferences"),
+    (Method::POST, "/me/quick-connect"),
+    (Method::DELETE, "/me/sessions"),
+    (Method::DELETE, "/me/sessions/{id}"),
+    (Method::POST, "/me/views"),
+    (Method::PUT, "/me/views/{id}"),
+    (Method::DELETE, "/me/views/{id}"),
+    (Method::DELETE, "/playback/{session}"),
+    (Method::POST, "/playlists"),
+    (Method::PATCH, "/playlists/{id}"),
+    (Method::DELETE, "/playlists/{id}"),
+    (Method::POST, "/playlists/{id}/items"),
+    (Method::DELETE, "/playlists/{id}/items/{item}"),
+    (Method::POST, "/playlists/{id}/items/{item}/move"),
+];
+
+/// What no visitor may read, whatever their role holds, as routes below `/api/v1`: the server
+/// log, the folders of the machine, and what a plugin answers for itself. The log lines of the
+/// live feed (`GET /events?logs=true`) are refused by its handler, which reads the query.
+pub const HIDDEN_READS: &[&str] = &[
+    "/plugins/{id}/http/{path}",
+    "/system/directories",
+    "/system/logs",
+];
+
+/// The gate every signed-in request goes through: what a demo visitor may ask for at all. The
+/// routes' own checks come after it, by the visitor's role. Other accounts pass.
+pub(crate) fn admit(state: &AppState, user: &User, parts: &Parts) -> ApiResult<()> {
+    if !user.visitor {
+        return Ok(());
+    }
+    if !state.accounts.policy().demo {
+        return Err(ApiError::unauthorized());
+    }
+    // The contract has no wildcards: it calls a plugin's `{*path}` `{path}`.
+    let route = parts.extensions.get::<MatchedPath>();
+    let route = route.map_or("", MatchedPath::as_str).replace("{*", "{");
+    let route = route.strip_prefix(truckbed_core::API_PREFIX);
+    let route = route.ok_or_else(hidden)?;
+    if parts.method == Method::GET || parts.method == Method::HEAD {
+        if HIDDEN_READS.contains(&route) {
+            return Err(hidden());
+        }
+    } else if !OWN_WRITES.contains(&(parts.method.clone(), route)) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "demo_read_only",
+            "this is a demo: it doesn't save changes to the server",
+        ));
+    }
+    Ok(())
+}
+
+/// 403 `demo_hidden`: there is something here, and no visitor gets it.
+pub(crate) fn hidden() -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "demo_hidden",
+        "this is a demo: it doesn't show this",
+    )
+}
 
 /// How many visitors there may be, and how long they stay.
 #[derive(Debug, Clone, Copy)]

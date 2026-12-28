@@ -359,12 +359,15 @@ export interface paths {
          *     * `lagged`: some events were dropped (`{"missed": n}`); refetch;
          *     * `activity` (`manage_libraries`): the library worker's state, as
          *       `GET /libraries/activity`, when it changes;
-         *     * `sessions` (`manage_users`): active playbacks, as `GET /playback`, when they change;
-         *     * `log` (the `logs` settings area, with `?logs=true`): a new [`LogLine`].
+         *     * `sessions` (`manage_users`, or a demo visitor): active playbacks, as `GET /playback`, when
+         *       they change;
+         *     * `log` (the `logs` settings area, with `?logs=true`): a new [`LogLine`]. A demo visitor who
+         *       asks for it gets 403 `demo_hidden` and no stream.
          *
          *     The stream ends when its sign-in does (signed out, expired, account disabled or deleted)
          *     and when what the account may see changes: its role, the role's permissions or file
-         *     details, or its libraries. Reconnect to get the new view.
+         *     details, or its libraries. A demo visitor's ends when the demo is switched off. Reconnect to
+         *     get the new view.
          */
         get: operations["events"];
         put?: never;
@@ -382,7 +385,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every invite, newest first. */
+        /** Every invite, newest first. Needs the `manage_users` permission; a demo visitor gets none. */
         get: operations["list_invites"];
         put?: never;
         /** Creates an invite link, and emails it when an address is given. */
@@ -1484,7 +1487,7 @@ export interface paths {
         /**
          * Every playback in progress, direct play included, with who is watching what, on which
          *     device and from where. Stop one with `POST /playback/{session}/stop`. Needs the
-         *     `manage_users` permission.
+         *     `manage_users` permission; a demo visitor gets their own playbacks.
          */
         get: operations["list_sessions"];
         put?: never;
@@ -1956,7 +1959,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every role: the built-in Admin role, the default role, then the others by name. */
+        /**
+         * Every role: the built-in Admin role, the default role, then the others by name. Needs the
+         *     `manage_users` permission, or a demo visitor.
+         */
         get: operations["list_roles"];
         put?: never;
         /** Creates a role. */
@@ -2152,7 +2158,8 @@ export interface paths {
         };
         /**
          * The ten movies and the ten series with the most watch history entries over a period,
-         *     most first; a series counts its episodes' entries. Needs the `manage_users` permission.
+         *     most first; a series counts its episodes' entries. Needs the `manage_users` permission, or a
+         *     demo visitor: no account is named.
          */
         get: operations["most_played"];
         put?: never;
@@ -2172,7 +2179,8 @@ export interface paths {
         };
         /**
          * Every account's totals over a period (accounts that watched nothing included), by name.
-         *     Needs the `manage_users` permission.
+         *     Needs the `manage_users` permission; a demo visitor gets themselves and the accounts that
+         *     aren't visitors.
          */
         get: operations["user_totals"];
         put?: never;
@@ -2436,7 +2444,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every account on the server, or only the inactive ones. */
+        /**
+         * Every account on the server, or only the inactive ones. Needs the `manage_users` permission;
+         *     a demo visitor gets themselves and the accounts that aren't visitors, all without their email
+         *     addresses.
+         */
         get: operations["list_users"];
         put?: never;
         /** Creates an account. */
@@ -2496,7 +2508,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A user's watch history, newest first. Needs the `manage_users` permission. */
+        /**
+         * A user's watch history, newest first. Needs the `manage_users` permission; a demo visitor
+         *     gets their own.
+         */
         get: operations["user_history"];
         put?: never;
         post?: never;
@@ -2583,7 +2598,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A user's signed-in devices. Needs the `manage_users` permission. */
+        /**
+         * A user's signed-in devices. Needs the `manage_users` permission; a demo visitor gets their
+         *     own.
+         */
         get: operations["user_devices"];
         put?: never;
         post?: never;
@@ -2604,7 +2622,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A user's totals for a period. Needs the `manage_users` permission. */
+        /**
+         * A user's totals for a period. Needs the `manage_users` permission; a demo visitor gets their
+         *     own.
+         */
         get: operations["user_statistics"];
         put?: never;
         post?: never;

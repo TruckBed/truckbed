@@ -13,7 +13,7 @@ use utoipa::ToSchema;
 
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
-use crate::state::{AppState, ManageUsers};
+use crate::state::{AppState, ManageUsers, SeesUsers};
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -127,7 +127,7 @@ pub struct InviteCreated {
     pub email_error: Option<String>,
 }
 
-/// Every invite, newest first.
+/// Every invite, newest first. Needs the `manage_users` permission; a demo visitor gets none.
 #[utoipa::path(get, path = "/invites", tag = "users",
     responses(
         (status = 200, body = [InviteDto]),
@@ -136,8 +136,11 @@ pub struct InviteCreated {
     ))]
 pub async fn list_invites(
     State(state): State<AppState>,
-    _manager: ManageUsers,
+    sees: SeesUsers,
 ) -> ApiResult<Json<Vec<InviteDto>>> {
+    if sees.only().is_some() {
+        return Ok(Json(Vec::new()));
+    }
     let roles = roles::list(&state.db).await?;
     Ok(Json(
         accounts::list_invites(&state.db)

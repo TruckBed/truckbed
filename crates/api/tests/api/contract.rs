@@ -42,6 +42,11 @@ impl Operation {
         format!("{} {}", self.method, self.path)
     }
 
+    /// It takes no sign-in.
+    pub fn is_public(&self) -> bool {
+        self.spec["security"].as_array().is_some_and(Vec::is_empty)
+    }
+
     /// Its parameters in `place` (`path`, `query`), each with its schema.
     fn params(&self, place: &str) -> Vec<(&'static str, &'static Value)> {
         let params = self.spec["parameters"].as_array();
@@ -75,14 +80,14 @@ impl Operation {
     /// Its path with `value` for the parameter `name` and, for the others, one that names
     /// something in the walk's server or could.
     pub fn uri(&self, name: &str, value: &str) -> String {
-        let mut uri = self.path.to_owned();
+        self.fill(&self.path.replace(&format!("{{{name}}}"), value))
+    }
+
+    /// `path`, its own with some parameters given, with a value for each of the others.
+    pub fn fill(&self, path: &str) -> String {
+        let mut uri = path.to_owned();
         for (param, schema) in self.params("path") {
-            let value = if param == name {
-                value.to_owned()
-            } else {
-                text_of(&example(schema))
-            };
-            uri = uri.replace(&format!("{{{param}}}"), &value);
+            uri = uri.replace(&format!("{{{param}}}"), &text_of(&example(schema)));
         }
         uri
     }
@@ -258,9 +263,7 @@ fn every_operation_lists_the_errors_its_request_can_cause() {
     for operation in OPERATIONS.iter() {
         let name = operation.name();
         let responses = operation.spec["responses"].as_object().unwrap();
-        let open = operation.spec["security"]
-            .as_array()
-            .is_some_and(Vec::is_empty);
+        let open = operation.is_public();
         // A plugin reads its own body and query.
         let read = operation.path != PLUGIN_ROUTE
             && (operation.spec.get("requestBody").is_some()

@@ -66,7 +66,9 @@ use routes::{
             needs a sign-in can answer 403: \
             `mfa_setup_required` while the account still has to set up two-step sign-in, and \
             `forbidden` for a cookie sent from another origin or a stream token of another \
-            URL.",
+            URL. A demo visitor (`visitor` in `UserDto`) gets 403 `demo_read_only` for a change \
+            that isn't to their own data, and 403 `demo_hidden` for the few reads no visitor \
+            gets.",
         license(name = "GPL-3.0-or-later", identifier = "GPL-3.0-or-later"),
     ),
     tags(
