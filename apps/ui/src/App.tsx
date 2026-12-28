@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
-import { isApiError, setMfaSetupRequiredHandler, setUnauthorizedHandler } from "@/api/client";
+import { isApiError, setMfaSetupRequiredHandler, setReadOnlyHandler, setUnauthorizedHandler } from "@/api/client";
 import { useUiExtensions } from "@/api/extensions";
 import { keys } from "@/api/keys";
 import { useAppearance, useMe, useSetupStatus } from "@/api/queries";
@@ -13,6 +13,7 @@ import { Delayed } from "@/components/Skeleton";
 import { ErrorState, NotFound, PermissionDenied, TopProgress } from "@/components/States";
 import { useBrandSync } from "@/lib/branding";
 import { sayPartMissing } from "@/lib/chunkErrors";
+import { sayReadOnly } from "@/lib/demo";
 import { setReadsServerLog } from "@/lib/errors";
 import { recordEntry } from "@/lib/historyTrail";
 import { shouldRetry } from "@/lib/retry";
@@ -106,6 +107,7 @@ function Boot() {
     // The server now wants a second sign-in step from this user: `me` says so, and the app
     // switches to the setup screen.
     setMfaSetupRequiredHandler(askAgain);
+    setReadOnlyHandler(sayReadOnly);
   }, [qc]);
 
   const signedIn = Boolean(me.data && !me.data.mfaSetupRequired);

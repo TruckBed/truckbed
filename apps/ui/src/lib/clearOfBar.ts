@@ -9,8 +9,9 @@ import { isTv } from "./tv";
  * when the focus moves to it, when the bar appears, and when the bar or the form grows. A press
  * that moves the focus is over first.
  *
- * The form's controls have a scroll margin of the bar's height, `--save-bar-h`, which is measured
- * here. Alone it isn't enough: nothing scrolls when the bar grows, a press on a control doesn't
+ * The bar's height is measured here, as `--save-bar-h` on the root: the form's controls have a
+ * scroll margin of it, and a phone's toasts stand on it (`Toast.module.css`). For the controls it
+ * isn't enough alone: nothing scrolls when the bar grows, a press on a control doesn't
  * scroll to it, and for a text area the browser only brings the caret into view.
  */
 export function useClearOfBar(form: RefObject<HTMLElement | null>, bar: RefObject<HTMLElement | null>, shown: boolean) {
@@ -29,8 +30,9 @@ export function useClearOfBar(form: RefObject<HTMLElement | null>, bar: RefObjec
       end.scrollIntoView({ block: "nearest", inline: "nearest", behavior: isTv() && !reduced() ? "smooth" : "auto" });
     };
     const focused = () => afterPress(clear);
+    const root = document.documentElement.style;
     const resized = new ResizeObserver(() => {
-      around.style.setProperty("--save-bar-h", `${cover.offsetHeight}px`);
+      root.setProperty("--save-bar-h", `${cover.offsetHeight}px`);
       afterPress(clear);
     });
     resized.observe(cover);
@@ -39,7 +41,7 @@ export function useClearOfBar(form: RefObject<HTMLElement | null>, bar: RefObjec
     return () => {
       resized.disconnect();
       around.removeEventListener("focusin", focused);
-      around.style.removeProperty("--save-bar-h");
+      root.removeProperty("--save-bar-h");
     };
   }, [form, bar, shown]);
 }

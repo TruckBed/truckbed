@@ -14,6 +14,10 @@ export const api = createClient();
 const isAuthProbe = (path: string) => path.startsWith("/api/v1/auth/") || path === "/api/v1/setup";
 let onUnauthorized: () => void = () => {};
 let onMfaSetupRequired: () => void = () => {};
+let onReadOnly: () => void = () => {};
+
+/** What a demo server answers a visitor's change that isn't to their own data (403). */
+export const DEMO_READ_ONLY = "demo_read_only";
 
 /** Called whenever the server answers 401 outside of the auth probes: the session is gone. */
 export function setUnauthorizedHandler(handler: () => void) {
@@ -26,6 +30,14 @@ export function setUnauthorizedHandler(handler: () => void) {
  */
 export function setMfaSetupRequiredHandler(handler: () => void) {
   onMfaSetupRequired = handler;
+}
+
+/**
+ * Called when a demo server refuses a change (`DEMO_READ_ONLY`), whichever it was: here is the one
+ * place that says so. The request still fails, and `errorText` has nothing to add to it.
+ */
+export function setReadOnlyHandler(handler: () => void) {
+  onReadOnly = handler;
 }
 
 api.use({
@@ -47,7 +59,9 @@ api.use({
         .clone()
         .json()
         .catch(() => null);
-      if (isErrorBody(body) && body.code === "mfa_setup_required") onMfaSetupRequired();
+      if (!isErrorBody(body)) return undefined;
+      if (body.code === "mfa_setup_required") onMfaSetupRequired();
+      else if (body.code === DEMO_READ_ONLY) onReadOnly();
       return undefined;
     }
     if (response.status !== 401) return undefined;

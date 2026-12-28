@@ -1,11 +1,13 @@
 import { expect, type Page } from "@playwright/test";
-import { DEMO_SHOTS } from "./demo";
+import { DEMO_SHOTS, fakeVisitor, readOnly, readOnlyToast, saidOnce } from "./demo";
 import { fakeLog, installDirectShell, installFakeShell, leavePlayer, sessionOf } from "./fakePlayer";
-import { audit, openPlayer, setUp, showControls } from "./fixtures";
-import { refuse } from "./hold";
+import { audit, openPlayer, setUp, showControls, signIn } from "./fixtures";
+import { hold, refuse } from "./hold";
+import { row } from "./roles";
+import { saveBar } from "./settings";
 import { test } from "./test";
 import { unique } from "./unique";
-import { idle, settled } from "./wait";
+import { idle, opened, settled } from "./wait";
 
 /**
  * What the server refuses on a demo, and on any server set never to convert video or to a total
@@ -16,6 +18,144 @@ import { idle, settled } from "./wait";
 
 /** The shot of a screen for review, one per size. */
 const shot = (page: Page, name: string, tier: string) => page.screenshot({ path: `${DEMO_SHOTS}/${name}-${tier}.png` });
+
+// ---- a change a demo doesn't save -------------------------------------------------------
+
+/** The admin's page on a server that refuses every change but signing in. */
+async function refusingChanges(page: Page) {
+  await signIn(page);
+  await page.route("**/api/v1/**", (route) => (route.request().method() === "GET" ? route.fallback() : readOnly(route)));
+}
+
+test("a setting that isn't saved keeps what was typed, and one toast says why", async ({ page }, info) => {
+  await fakeVisitor(page);
+  await page.goto("/admin/libraries");
+  const field = page.getByLabel("Scan every");
+  await field.fill("361");
+  const save = saveBar(page).getByRole("button", { name: "Save changes" });
+  await save.click();
+  await saidOnce(page, "a setting");
+  await expect(field).toHaveValue("361");
+  await expect(save).toBeEnabled();
+  await settled(page);
+  // The toast stands clear of the bar, whose buttons are still what the page is about.
+  const [toast, button] = [(await readOnlyToast(page).boundingBox())!, (await save.boundingBox())!];
+  const apart = toast.y + toast.height <= button.y || toast.x + toast.width <= button.x;
+  expect(apart, `the toast ${JSON.stringify(toast)} over the button ${JSON.stringify(button)}`).toBe(true);
+  await shot(page, "refused-save", info.project.name);
+});
+
+test("three changes refused at once give one toast, and one refused later says it again", async ({ page }) => {
+  await signIn(page);
+  await page.clock.install();
+  await page.goto("/admin/libraries");
+  const scans = await hold(page, "**/api/v1/libraries/*/scan?*", "POST");
+  const scan = page.getByRole("main").getByRole("button", { name: "Scan", exact: true });
+  await expect(scan).toHaveCount(3);
+  for (const button of await scan.all()) await button.click();
+  await expect.poll(() => scans.asked.length).toBeGreaterThan(0);
+  scans.release(readOnly);
+  await expect.poll(() => scans.asked.length).toBe(3);
+  await saidOnce(page, "three scans");
+  await idle(page);
+  await saidOnce(page, "three scans, all answered");
+  // A change made afterwards is answered too, though the first toast is still there.
+  await readOnlyToast(page).evaluate((el) => el.setAttribute("data-first", ""));
+  await page.clock.fastForward(2_000);
+  await expect(readOnlyToast(page)).toHaveAttribute("data-first");
+  await scan.first().click();
+  await expect(readOnlyToast(page)).not.toHaveAttribute("data-first");
+  await saidOnce(page, "a scan later");
+});
+
+/** Changes whose pages word a refusal in a way of their own: in a dialog, at a field, on the page. */
+const CHANGES: { what: string; path: string; change: (page: Page) => Promise<void> }[] = [
+  {
+    what: "a role",
+    path: "/admin/roles",
+    change: async (page) => {
+      await page.getByRole("button", { name: "Add role" }).click();
+      const dialog = page.getByRole("dialog", { name: "Add role" });
+      await dialog.getByLabel("Name").fill("Guests");
+      await dialog.getByRole("button", { name: "Create role" }).click();
+      await saidOnce(page, "a role");
+      await expect(dialog.getByLabel("Name")).toHaveValue("Guests");
+    },
+  },
+  {
+    what: "an account",
+    path: "/admin/users",
+    change: async (page) => {
+      await page.getByRole("button", { name: "Add user" }).click();
+      const dialog = page.getByRole("dialog", { name: "Add user" });
+      await dialog.getByLabel("Username").fill("sam");
+      await dialog.getByLabel("Password").fill("a-long-password");
+      await dialog.getByRole("button", { name: "Create user" }).click();
+      await saidOnce(page, "an account");
+      await expect(dialog.getByLabel("Username")).toHaveValue("sam");
+    },
+  },
+  {
+    what: "a library to delete",
+    path: "/admin/libraries",
+    change: async (page) => {
+      await row(page, "Movies").getByRole("button", { name: "More actions for Movies" }).click();
+      await page.getByRole("menuitem", { name: "Delete library" }).or(page.getByRole("dialog").getByRole("button", { name: "Delete library" })).click();
+      const dialog = page.getByRole("dialog", { name: /Movies/ });
+      await opened(dialog);
+      await dialog.getByRole("button", { name: "Delete library" }).click();
+      await saidOnce(page, "a library to delete");
+      await expect(dialog).toBeVisible();
+    },
+  },
+  {
+    what: "a plugin to install",
+    path: "/admin/plugins",
+    change: async (page) => {
+      await page.getByLabel("Choose a plugin file (.wasm)").setInputFiles({ name: "notes.wasm", mimeType: "application/wasm", buffer: Buffer.from("\0asm") });
+      await saidOnce(page, "a plugin to install");
+      await expect(page.getByText(/Couldn't install/)).toHaveCount(0);
+    },
+  },
+  {
+    what: "the server's theme",
+    path: "/admin/appearance",
+    change: async (page) => {
+      const theme = page.getByRole("region", { name: "Server theme" });
+      await theme.getByRole("radio", { checked: false }).first().click();
+      await saidOnce(page, "the server's theme");
+      // This page says how a save went in a line of its own.
+      await expect(theme.getByRole("status")).toBeEmpty();
+    },
+  },
+  {
+    what: "a test notification",
+    path: "/admin/notifications",
+    change: async (page) => {
+      await page.getByRole("button", { name: "Send a test to Phone" }).click();
+      await saidOnce(page, "a test notification");
+      await expect(page.getByText(/^The test didn't arrive/)).toHaveCount(0);
+      await expect(page.locator("[data-test-result]")).toBeEmpty();
+    },
+  },
+];
+
+for (const { what, path, change } of CHANGES) {
+  test(`one toast and nothing else says that a demo doesn't save it: ${what}`, async ({ page }) => {
+    await refusingChanges(page);
+    await page.route("**/api/v1/notifications/destinations", (route) =>
+      route.fulfill({
+        json: [{ id: 1, name: "Phone", kind: "ntfy", enabled: true, events: ["scan_failed"], serverUrl: "https://ntfy.example.org", topic: "truckbed", chatId: null, email: null, secretSet: false, lastError: null, lastSentAt: null, createdAt: 0 }],
+      }),
+    );
+    await page.goto(path);
+    await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible();
+    await settled(page);
+    await change(page);
+    await idle(page);
+    await saidOnce(page, what);
+  });
+}
 
 // ---- the player on a server that doesn't convert video -------------------------------------
 

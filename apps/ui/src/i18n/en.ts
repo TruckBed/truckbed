@@ -63,6 +63,10 @@ export const en = {
     restartTimeout: "The server didn't come back after restarting. Check that it's running, then reload this page.",
     unexpectedAnswer: "The server's answer wasn't one this app understands. Reload the page and try again.",
   },
+  /** A demo server (`server.demo`): what a visitor is told. */
+  demo: {
+    readOnly: "The demo doesn't save changes",
+  },
   /** The name a browser gives itself in your list of signed-in devices. */
   device: {
     browser: "Browser",

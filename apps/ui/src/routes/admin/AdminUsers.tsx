@@ -5,7 +5,7 @@ import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 import { useResetUserMfa } from "@/api/account";
-import { ApiError, isApiError } from "@/api/client";
+import { ApiError, hasCode, isApiError } from "@/api/client";
 import { useAuthOptions, useLibraries, useSendPasswordReset, useSignOutEverywhere, useUserMutations, useUsers } from "@/api/queries";
 import { useRoles, type LibraryAccess } from "@/api/roles";
 import { Avatar } from "@/components/AccountButton";
@@ -320,7 +320,7 @@ function UserDialog({ onClose, user, isSelf }: { onClose: () => void; user?: Use
         takenError(err) ??
         (user && isApiError(err, 409)
           ? { form: t("admin.users.lastAdmin") }
-          : isApiError(err, 403)
+          : hasCode(err, "forbidden")
             ? { form: t("admin.users.beyondYouSave") }
             : field === "email"
               ? { email: t("me.emailInvalid") }

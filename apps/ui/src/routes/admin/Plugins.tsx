@@ -71,7 +71,7 @@ function PluginList() {
         setInstallError(
           isApiError(e, 400) || isApiError(e, 503) || isApiError(e, 413)
             ? t("admin.plugins.notAPlugin", { file: file.name, reason: e.message })
-            : `${t("admin.plugins.installFailed", { file: file.name })} ${errorText(e)}`,
+            : errorText(e) && `${t("admin.plugins.installFailed", { file: file.name })} ${errorText(e)}`,
         ),
     );
   };
