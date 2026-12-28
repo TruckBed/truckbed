@@ -63,10 +63,11 @@ pub struct TranscodeConfig {
     /// ([`Session::hold`]).
     pub idle_timeout: Duration,
     /// Videos the processor converts (re-encodes) at once, see [`crate::slots`]. A remux
-    /// counts while one of its lower qualities is the one played.
+    /// counts while one of its lower qualities is the one played. 0: the processor never
+    /// converts.
     pub max_cpu_transcodes: usize,
     /// Videos the graphics card converts at once. A video counts by the encoder it starts
-    /// with.
+    /// with. 0: the graphics card never converts.
     pub max_gpu_transcodes: usize,
     /// How many videos one user may have converting, of both kinds together; 0 for no
     /// limit of their own.
@@ -110,6 +111,8 @@ pub enum SessionError {
     Busy(usize, crate::command::EncoderKind),
     #[error("you're already converting {0} videos; stop one and try again")]
     UserBusy(usize),
+    #[error("This server doesn't convert video, and this choice needs it.")]
+    ConversionOff,
     #[error("timed out waiting for the encoder")]
     Timeout,
     #[error("cannot start ffmpeg ({path}): {source}")]

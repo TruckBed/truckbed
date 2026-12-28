@@ -14,7 +14,8 @@
 //! Slots are capped per [`EncoderKind`]: a video counts as a processor or a graphics-card
 //! conversion by the encoder it starts with, and keeps that slot if its encoder later falls
 //! back to the processor. A full kind refuses the next video even when the other kind has
-//! room. The per-user cap counts both kinds together.
+//! room. The per-user cap counts both kinds together. A kind with a cap of 0 is off: it is
+//! refused as such ([`SessionError::ConversionOff`]), not as a full one.
 //!
 //! Everything here is decided under one lock without awaiting, so two requests can't both
 //! take the last slot.
@@ -37,7 +38,7 @@ pub const MAX_ENCODERS_PER_SESSION: usize = 2;
 /// The server's slots.
 #[derive(Debug)]
 pub(crate) struct Slots {
-    /// Slots per [`EncoderKind`], by [`EncoderKind::index`].
+    /// Slots per [`EncoderKind`], by [`EncoderKind::index`]; 0 turns the kind off.
     max: [usize; 2],
     /// Slots one user may hold, of both kinds together; 0 for no limit of their own.
     per_user: usize,
@@ -60,7 +61,15 @@ impl Slots {
         })
     }
 
+    /// A kind with a cap of 0 converts nothing.
+    pub fn is_off(&self, kind: EncoderKind) -> bool {
+        self.max[kind.index()] == 0
+    }
+
     fn take(self: &Arc<Self>, user_id: i64, kind: EncoderKind) -> Result<Slot, SessionError> {
+        if self.is_off(kind) {
+            return Err(SessionError::ConversionOff);
+        }
         let mut used = self.used.lock().expect("not poisoned");
         let taken = used.by_kind[kind.index()];
         if taken >= self.max[kind.index()] {
@@ -384,6 +393,37 @@ mod tests {
             ),
             "the per-user cap counts both kinds"
         );
+    }
+
+    #[test]
+    fn a_kind_without_slots_is_off() {
+        for (off, on) in [(Cpu, Gpu), (Gpu, Cpu)] {
+            let cap = |kind| if kind == off { 0 } else { 2 };
+            let slots = Slots::new(cap(Cpu), cap(Gpu), 1);
+            let refused = SessionSlot::reserve(&slots, 1, off);
+            assert!(
+                matches!(refused, Err(SessionError::ConversionOff)),
+                "{refused:?}"
+            );
+            let remux = SessionSlot::on_demand(&slots, 1);
+            let refused = remux.encoder("480p", off, at(0)).map(|_| ());
+            assert!(
+                matches!(refused, Err(SessionError::ConversionOff)),
+                "{refused:?}"
+            );
+            assert_eq!(total(&slots), 0);
+
+            // The other kind has its own cap, and the per-user cap counts there as ever.
+            let _first = SessionSlot::reserve(&slots, 1, on).unwrap();
+            let own = SessionSlot::reserve(&slots, 1, on);
+            assert!(matches!(own, Err(SessionError::UserBusy(1))), "{own:?}");
+            let _second = SessionSlot::reserve(&slots, 2, on).unwrap();
+            let full = SessionSlot::reserve(&slots, 3, on);
+            assert!(
+                matches!(full, Err(SessionError::Busy(2, kind)) if kind == on),
+                "{full:?}"
+            );
+        }
     }
 
     #[test]
