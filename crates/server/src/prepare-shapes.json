@@ -1,0 +1,100 @@
+{
+  "qualities": [
+    { "id": "auto", "maxHeight": null, "maxBitrate": null },
+    { "id": "1080", "maxHeight": 1080, "maxBitrate": 8000000 },
+    { "id": "720", "maxHeight": 720, "maxBitrate": 4000000 },
+    { "id": "480", "maxHeight": 480, "maxBitrate": 2000000 },
+    { "id": "360", "maxHeight": 360, "maxBitrate": 1000000 }
+  ],
+  "preferredMaxHeight": [480, 720, 1080, 1440, 2160],
+  "adaptive": [false, true],
+  "forceTranscode": [false, true],
+  "subtitleOffsetMs": [0],
+  "capabilities": [
+    {
+      "name": "chromium",
+      "source": "captured",
+      "from": "The playback request of the web player in Chromium 161.0.8219.4, headless, in the dev image.",
+      "capabilities": {
+        "containers": ["mp4", "webm"],
+        "videoCodecs": ["h264", "av1", "vp9"],
+        "audioCodecs": ["aac", "mp3", "opus", "flac"],
+        "hls": true,
+        "hdr": false,
+        "maxHeight": null,
+        "maxBitrate": null,
+        "maxAudioChannels": 2,
+        "codecSwitch": true,
+        "subtitleFormats": []
+      }
+    },
+    {
+      "name": "chromium-85",
+      "source": "captured",
+      "from": "The playback request of the web player in Chromium 85.0.4183.0, headless, in the dev image: a build without H.264, HEVC and AAC, which a television with this engine has.",
+      "capabilities": {
+        "containers": ["mp4", "webm"],
+        "videoCodecs": ["av1", "vp9"],
+        "audioCodecs": ["mp3", "opus", "flac"],
+        "hls": true,
+        "hdr": false,
+        "maxHeight": null,
+        "maxBitrate": null,
+        "maxAudioChannels": 2,
+        "codecSwitch": true,
+        "subtitleFormats": []
+      }
+    },
+    {
+      "name": "firefox",
+      "source": "read",
+      "from": "apps/ui/src/platform/capabilities.ts, answered for Firefox on a desktop without HEVC: Media Source Extensions with SourceBuffer.changeType, no AC-3, a display without HDR. Not captured.",
+      "capabilities": {
+        "containers": ["mp4", "webm"],
+        "videoCodecs": ["h264", "av1", "vp9"],
+        "audioCodecs": ["aac", "mp3", "opus", "flac"],
+        "hls": true,
+        "hdr": false,
+        "maxHeight": null,
+        "maxBitrate": null,
+        "maxAudioChannels": 2,
+        "codecSwitch": true,
+        "subtitleFormats": []
+      }
+    },
+    {
+      "name": "safari",
+      "source": "read",
+      "from": "apps/ui/src/platform/capabilities.ts, answered for Safari 17 on a Mac without AV1 decoding: HEVC, AC-3 and E-AC-3, WebM with VP9, SourceBuffer.changeType, a display without HDR. Not captured.",
+      "capabilities": {
+        "containers": ["mp4", "webm"],
+        "videoCodecs": ["h264", "hevc", "vp9"],
+        "audioCodecs": ["aac", "mp3", "opus", "flac", "ac3", "eac3"],
+        "hls": true,
+        "hdr": false,
+        "maxHeight": null,
+        "maxBitrate": null,
+        "maxAudioChannels": 2,
+        "codecSwitch": true,
+        "subtitleFormats": []
+      }
+    },
+    {
+      "name": "safari-hdr",
+      "source": "read",
+      "from": "As safari, on a display that shows HDR. Not captured.",
+      "capabilities": {
+        "containers": ["mp4", "webm"],
+        "videoCodecs": ["h264", "hevc", "vp9"],
+        "audioCodecs": ["aac", "mp3", "opus", "flac", "ac3", "eac3"],
+        "hls": true,
+        "hdr": true,
+        "maxHeight": null,
+        "maxBitrate": null,
+        "maxAudioChannels": 2,
+        "codecSwitch": true,
+        "subtitleFormats": []
+      }
+    }
+  ]
+}
