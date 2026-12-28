@@ -44,7 +44,8 @@ stand_in() { # stand_in <name>, the script on stdin
 }
 
 # docker: $SET/tag is the image the name points to, $SET/running the one the server runs from (no
-# file: no server), $SET/commit-<id> an image's label (no file: no such image; empty: no label).
+# file: no server), $SET/commit-<id> an image's label (no file: no such image; empty: no label). With
+# $SET/other-ids a container names its image in another way than the image names itself.
 stand_in docker <<'EOF'
 log() { echo "docker $*" >>"$LOG"; }
 no() { echo "stand-in docker: $*" >&2; exit 1; }
@@ -67,7 +68,7 @@ case "$call" in
         [ ! -e "$SET/fail-ps" ] || no "can't reach the daemon"
         [ ! -e "$SET/running" ] || echo demo-container
         ;;
-    'inspect --format {{.Image}} demo-container') cat "$SET/running" ;;
+    'inspect --format {{.Image}} demo-container') echo "$([ ! -e "$SET/other-ids" ] || echo other-id-of-)$(cat "$SET/running")" ;;
     'compose --profile prepare config --format json')
         jq -n --arg image "$FAKE_IMAGE" --arg port "$FAKE_PORT" '{services: {
             truckbed: {image: $image, ports: [{host_ip: "127.0.0.1", target: 8420, published: $port}]},
@@ -78,7 +79,7 @@ case "$call" in
         cp "$SET/registry" "$SET/tag"
         ;;
     'image inspect '*)
-        id="$3"
+        id="${3#other-id-of-}"
         [ "$id" != "$FAKE_IMAGE" ] || id="$(cat "$SET/tag")"
         [ -e "$SET/commit-$id" ] || no "no such image"
         jq -n --arg id "$id" --arg commit "$(cat "$SET/commit-$id")" '[{Id: $id, Config: {Labels:
@@ -351,6 +352,7 @@ flock -n 9
 docker compose ps --quiet truckbed
 docker inspect --format {{.Image}} demo-container
 docker image inspect OLD-IMAGE
+docker image inspect OLD-IMAGE
 docker compose --profile prepare config --format json
 docker pull --quiet registry.example.org/demo:edge
 docker image inspect registry.example.org/demo:edge'
@@ -371,7 +373,8 @@ docker compose up -d --wait --wait-timeout 300
     the database: before the update"
 STARTED="$SWAPPED
 docker compose ps --quiet truckbed
-docker inspect --format {{.Image}} demo-container"
+docker inspect --format {{.Image}} demo-container
+docker image inspect NEW-IMAGE"
 SHOWN='curl POST /api/v1/auth/demo
 curl GET /api/v1/libraries
 curl GET /api/v1/libraries/1/items?limit=500&offset=0
@@ -395,7 +398,8 @@ curl GET /api/v1/items/13
 curl GET /api/v1/items/22
 curl GET /api/v1/items/22/files/220/subtitles/s2.vtt'
 PRUNED='docker compose --profile prepare run --rm -T prepare truckbed-server prepare /films /series --prune'
-# The calls that put the image before back, with what the database holds when it starts.
+# The calls that put the image before back, with what the database holds when it starts, and the image
+# that runs afterward where that isn't the one before.
 put_back_with() {
     echo "docker compose stop truckbed
 git checkout --quiet --detach OLD-COMMIT
@@ -404,7 +408,8 @@ docker tag OLD-IMAGE registry.example.org/demo:edge
 docker compose up -d --wait --wait-timeout 300
     the database: $1
 docker compose ps --quiet truckbed
-docker inspect --format {{.Image}} demo-container"
+docker inspect --format {{.Image}} demo-container
+docker image inspect ${2:-OLD-IMAGE}"
 }
 
 begin "updates are held: nothing is done"
@@ -450,6 +455,14 @@ end
 begin "the image is the running one: nothing to do"
 echo "$OLD" >"$SET/registry"
 run 0 <<<"$ASKED"
+says "nothing new"
+none "$STATE/hold" "$STATE/previous-image"
+end
+
+begin "the container names the running image in another way: still nothing to do"
+echo "$OLD" >"$SET/registry"
+touch "$SET/other-ids"
+run 0 <<<"${ASKED/OLD-IMAGE/other-id-of-OLD-IMAGE}"
 says "nothing new"
 none "$STATE/hold" "$STATE/previous-image"
 end
@@ -609,7 +622,7 @@ end
 
 begin "the server that runs isn't the new image: put back"
 touch "$SET/no-swap"
-run 1 <<<"$STARTED
+run 1 <<<"${STARTED%NEW-IMAGE}OLD-IMAGE
 $(put_back_with "before the update, and a -wal file")"
 held_with "isn't the new image"
 end
@@ -701,7 +714,7 @@ begin "every step of putting back fails: the next is still tried, and the hold s
 echo 500 >"$SET/status-segment"
 touch "$SET/fail-checkout-$COMMIT_OLD" "$SET/fail-tag" "$SET/fail-up-again" "$SET/fail-up"
 run 1 <<<"$SWAPPED
-$(put_back_with "before the update, and a -wal file")"
+$(put_back_with "before the update, and a -wal file" NEW-IMAGE)"
 held_with "healthy" "check" "the name" "isn't the image before"
 end
 

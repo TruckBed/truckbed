@@ -81,11 +81,15 @@ read_image() { # read_image <name or id>
     [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || COMMIT=''
 }
 
-# Prints the id of the image the server runs from, or nothing when no server runs.
+# Prints the id of the image the server runs from, or nothing when no server runs. It is the id the
+# image gives itself, as everywhere in this script: how a container names its image depends on Docker's
+# image store.
 running_image() {
-    local container
+    local container image
     container="$(compose ps --quiet "$SERVICE")" || return 1
-    [ -z "$container" ] || soon docker inspect --format '{{.Image}}' "$container"
+    [ -n "$container" ] || return 0
+    image="$(soon docker inspect --format '{{.Image}}' "$container")" && read_image "$image" || return 1
+    echo "$ID"
 }
 
 # Without the lock's descriptor: git can leave a cleanup running, which would hold the lock.
@@ -134,7 +138,7 @@ can_put_back() {
 
 look_for_update() {
     STARTED="$(date +%s)"
-    OLD_IMAGE="$(running_image)" || fail "Docker didn't say whether the demo runs. Its first-start steps are at the top of docker/demo/compose.yaml"
+    OLD_IMAGE="$(running_image)" || fail "Docker didn't say whether the demo runs, and from which image. Its first-start steps are at the top of docker/demo/compose.yaml"
     [ -n "$OLD_IMAGE" ] || not_started
     read_image "$OLD_IMAGE" || fail "the image the server runs from can't be inspected"
     OLD_COMMIT="$COMMIT"
