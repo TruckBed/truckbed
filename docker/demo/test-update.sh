@@ -77,6 +77,7 @@ case "$call" in
     "pull --quiet $FAKE_IMAGE")
         [ ! -e "$SET/fail-pull" ] || no "the registry doesn't answer"
         cp "$SET/registry" "$SET/tag"
+        [ ! -e "$SET/interrupt-pull" ] || kill -TERM "$(cat "$SET/pid")"
         ;;
     'image inspect '*)
         id="${3#other-id-of-}"
@@ -88,6 +89,7 @@ case "$call" in
     'compose --profile prepare run --rm -T prepare')
         echo "    held to ${DEMO_PREPARE_CPUS-nothing} processors, from $(cat "$SET/tag")" >>"$LOG"
         [ ! -e "$SET/fail-prepare" ] || exit 1
+        [ ! -e "$SET/interrupt-prepare" ] || kill -TERM "$(cat "$SET/pid")"
         ;;
     'compose --profile prepare run --rm -T prepare truckbed-server prepare /films /series --prune')
         [ ! -e "$SET/fail-prune" ] || exit 1
@@ -324,6 +326,12 @@ holds() { # holds <file> <content>
     [ "$content" = "$2" ] || wrong+=("${1#"$CLONE"/} holds \"$content\", not \"$2\"")
 }
 none() { local file; for file in "$@"; do [ ! -e "$file" ] || wrong+=("${file#"$CLONE"/} is there"); done; }
+# The old server runs, the image's name is its image's again, and the next night tries again.
+nothing_swapped() {
+    holds "$SET/running" "$OLD"
+    holds "$SET/tag" "$OLD"
+    none "$STATE/hold"
+}
 says() { # says <text>...: in the output
     local text
     for text in "$@"; do grep -qF -- "$text" "$T/output" || wrong+=("it doesn't say \"$text\""); done
@@ -399,6 +407,11 @@ curl GET /api/v1/items/13
 curl GET /api/v1/items/22
 curl GET /api/v1/items/22/files/220/subtitles/s2.vtt'
 PRUNED='docker compose --profile prepare run --rm -T prepare truckbed-server prepare /films /series --prune'
+# The calls after a pull that led to no swap: before the checkout, and after it.
+NAMED_BACK='docker tag OLD-IMAGE registry.example.org/demo:edge'
+WENT_BACK="git checkout --quiet --detach OLD-COMMIT
+docker compose --profile prepare config --format json
+$NAMED_BACK"
 # The calls that put the image before back, with what the database holds when it starts, and the image
 # that runs afterward where that isn't the one before.
 put_back_with() {
@@ -468,18 +481,20 @@ says "nothing new"
 none "$STATE/hold" "$STATE/previous-image"
 end
 
-begin "the new image doesn't say its commit: refused, nothing changed"
+begin "the new image doesn't say its commit: refused, its name goes back"
 : >"$SET/commit-$NEW"
-run 1 <<<"$ASKED"
+run 1 <<<"$ASKED
+$NAMED_BACK"
 says "which commit"
-none "$STATE/hold"
+nothing_swapped
 end
 
-begin "the database couldn't be put back: refused, nothing changed"
+begin "the database couldn't be put back: refused, the image's name goes back"
 chmod 555 "$STATE/config"
-run 1 <<<"$ASKED"
+run 1 <<<"$ASKED
+$NAMED_BACK"
 says "docker/demo/state/config"
-none "$STATE/hold"
+nothing_swapped
 chmod 755 "$STATE/config"
 end
 
@@ -490,22 +505,38 @@ flock -n 9'
 says "DEMO_PREPARE_CPUS"
 end
 
-begin "the clone can't check the commit out: nothing swapped"
+begin "stopped from outside during the pull: the image's name goes back"
+touch "$SET/interrupt-pull"
+run 1 <<<"${ASKED%$'\n'*}
+$NAMED_BACK"
+says "stopped from outside"
+nothing_swapped
+end
+
+begin "git fetch fails: the image's name goes back"
+touch "$SET/fail-fetch"
+run 1 <<<"$ASKED
+git fetch --quiet
+$NAMED_BACK"
+nothing_swapped
+end
+
+begin "the clone can't check the commit out: the image's name goes back"
 touch "$SET/fail-checkout-$COMMIT_NEW"
 run 1 <<<"$ASKED
 git fetch --quiet
-git checkout --quiet --detach NEW-COMMIT"
-holds "$SET/running" "$OLD"
-none "$STATE/hold"
+git checkout --quiet --detach NEW-COMMIT
+$NAMED_BACK"
+nothing_swapped
 end
 
-begin "the new commit has no update.sh: the clone goes back"
+begin "the new commit has no update.sh: the clone and the image's name go back"
 touch "$SET/no-script-$COMMIT_NEW"
 run 1 <<<"$ASKED
 git fetch --quiet
 git checkout --quiet --detach NEW-COMMIT
-git checkout --quiet --detach OLD-COMMIT"
-none "$STATE/hold"
+$WENT_BACK"
+nothing_swapped
 end
 
 begin "a new image that passes: every step in order"
@@ -557,18 +588,41 @@ holds "$STATE/previous-image" "$OLD"
 holds "$SET/commit-$OLD" "$COMMIT_OLD"
 end
 
-begin "the library fails: the clone goes back, nothing swapped"
+begin "the library fails: the clone and the image's name go back"
 touch "$SET/fail-library"
 run 1 <<<"$TAKEN
-git checkout --quiet --detach OLD-COMMIT"
-holds "$SET/running" "$OLD"
-none "$STATE/hold"
+$WENT_BACK"
+nothing_swapped
 end
 
-begin "prepare fails: the clone goes back, nothing swapped, not held"
+begin "prepare fails: the clone and the image's name go back, not held"
 touch "$SET/fail-prepare"
 run 1 <<<"$PREPARED
-git checkout --quiet --detach OLD-COMMIT"
+$WENT_BACK"
+nothing_swapped
+end
+
+begin "prepare fails and the old image doesn't say its commit: the clone stays, the name goes back"
+: >"$SET/commit-$OLD"
+touch "$SET/fail-prepare"
+run 1 <<<"${PREPARED/OLD-IMAGE OLD-COMMIT/OLD-IMAGE -}
+${WENT_BACK#*$'\n'}"
+nothing_swapped
+end
+
+begin "stopped from outside before the swap: the clone and the image's name go back"
+touch "$SET/interrupt-prepare"
+run 1 <<<"$PREPARED
+$WENT_BACK"
+says "stopped from outside"
+nothing_swapped
+end
+
+begin "prepare fails and the name can't go back: said, not held"
+touch "$SET/fail-prepare" "$SET/fail-tag"
+run 1 <<<"$PREPARED
+$WENT_BACK"
+says "couldn't be given the name $FAKE_IMAGE"
 holds "$SET/running" "$OLD"
 none "$STATE/hold"
 end

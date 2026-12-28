@@ -11,7 +11,8 @@
 #   2. Pull the image. When it is the one the server runs from, that was all.
 #   3. Check the image's commit out in this clone and go on with that commit's update.sh.
 #   4. Bring the library up to date, and make the qualities the new image asks for, with that image.
-#      The old server keeps serving. A failure up to here checks its commit out again and ends.
+#      The old server keeps serving. A failure up to here checks its commit out again, gives its image
+#      the name in compose.yaml again and ends.
 #   5. Start the new image and visit it: enter, play the first film, fetch every subtitle track.
 #   6. After a failure in step 5, put back the database, the commit and the image, and write
 #      docker/demo/state/hold.
@@ -38,7 +39,8 @@ MEDIA_LIMIT=180
 # How long the visit waits for a place on a busy server, in all.
 BUSY_LIMIT=300
 
-# What on_exit has to undo: nothing (idle), the checkout (checked-out) or the swap (swapped).
+# What on_exit has to undo: nothing (idle), the image's new name (pulled), that and the checkout
+# (checked-out) or the swap (swapped).
 PHASE=idle
 DOING='starting' REASON='' WORK=''
 IMAGE='' PORT='' PREPARE='' ID='' COMMIT=''
@@ -95,6 +97,12 @@ running_image() {
 # Without the lock's descriptor: git can leave a cleanup running, which would hold the lock.
 checkout() { git checkout --quiet --detach "$1" 9>&-; }
 
+# Gives the image before the name the compose file uses again: whatever starts the demo starts that one.
+name_back() {
+    say "giving $OLD_IMAGE the name $IMAGE again"
+    soon docker tag "$OLD_IMAGE" "$IMAGE"
+}
+
 # ---- before anything ----------------------------------------------------------------------------
 
 need_tools() {
@@ -145,9 +153,12 @@ look_for_update() {
     read_compose || fail "docker/demo/compose.yaml can't be read"
 
     step "pulling $IMAGE"
-    docker pull --quiet "$IMAGE" </dev/null || fail "the image couldn't be pulled"
+    # Set before the pull: a signal is only heard once it has ended, and the name has moved by then.
+    PHASE=pulled
+    docker pull --quiet "$IMAGE" </dev/null || { PHASE=idle; fail "the image couldn't be pulled"; }
     read_image "$IMAGE" || fail "the pulled image can't be inspected"
     if [ "$ID" = "$OLD_IMAGE" ]; then
+        PHASE=idle
         say "nothing new: the server runs from this image"
         exit 0
     fi
@@ -385,6 +396,23 @@ fetch_subtitles() {
 
 # ---- when it fails ------------------------------------------------------------------------------
 
+# Ends a run that pulled a new image and didn't swap. The old server never stopped: its commit and its
+# image's name go back, or a start by hand would take an image nobody visited. The next pull names the
+# new image again.
+undo_pull() {
+    say "nothing was swapped: the server goes on as it is"
+    if [ "$PHASE" = checked-out ]; then
+        if [ -n "$OLD_COMMIT" ]; then
+            say "checking out $OLD_COMMIT, the running server's commit"
+            checkout "$OLD_COMMIT" || say "failed: the clone couldn't check it out" >&2
+        else
+            say "the running server's image doesn't say its commit, so the clone stays where it is"
+        fi
+        read_compose || say "failed: docker/demo/compose.yaml can't be read" >&2
+    fi
+    name_back || say "failed: $OLD_IMAGE couldn't be given the name $IMAGE. Until the next pull, that name is an image's nobody visited" >&2
+}
+
 # Prints the copy of the database the old image needs, or nothing when the new server made none. The
 # server copies the database before it changes it, to a name with the number of its layout. When the
 # change stops halfway, the server starts again and copies what is then half changed, under a higher
@@ -442,8 +470,7 @@ put_back() {
 
     # That commit's compose file may name the image differently. Unread, the name is the new one's.
     read_compose || wrong+=("docker/demo/compose.yaml can't be read")
-    say "giving $OLD_IMAGE the name $IMAGE again"
-    soon docker tag "$OLD_IMAGE" "$IMAGE" || wrong+=("$OLD_IMAGE couldn't be given the name $IMAGE")
+    name_back || wrong+=("$OLD_IMAGE couldn't be given the name $IMAGE")
     say "starting it"
     compose up -d --wait --wait-timeout "$HEALTHY_LIMIT" || wrong+=("the server didn't get healthy")
     running="$(running_image)" || running=''
@@ -475,13 +502,8 @@ on_exit() {
     set +eu
     [ "$status" = 0 ] || [ -n "$REASON" ] || { REASON="the script ended unexpectedly while $DOING"; say "failed: $REASON" >&2; }
     case "$PHASE" in
-        checked-out)
-            if [ -n "$OLD_COMMIT" ]; then
-                say "nothing was swapped: checking out $OLD_COMMIT, the running server's commit"
-                checkout "$OLD_COMMIT" || say "failed: the clone couldn't check it out" >&2
-            else
-                say "nothing was swapped. The running server's image doesn't say its commit, so the clone stays where it is"
-            fi
+        pulled | checked-out)
+            undo_pull
             status=1
             ;;
         swapped)
