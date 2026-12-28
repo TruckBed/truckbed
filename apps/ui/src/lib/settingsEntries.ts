@@ -9,8 +9,14 @@ import { extraCategories, managedFields } from "./settingsSchema";
  */
 export type SearchEntry = { page: string; id: string; title: string; description?: string; terms?: string[] };
 
-/** My settings pages, in sub-nav order. */
-export const myPages = (t: TFunction) => [
+/** The pages of My settings that not everyone is shown, and what each asks for. */
+const MY_PAGE_NEEDS: ReadonlyMap<string, Need> = new Map([
+  ["profile", "own_profile"],
+  ["security", "own_profile"],
+]);
+
+/** Every My settings page, in sub-nav order, whether or not the user is shown it. */
+const everyMyPage = (t: TFunction) => [
   { id: "profile", label: t("me.profile") },
   { id: "security", label: t("me.security") },
   { id: "playback", label: t("me.playback") },
@@ -20,8 +26,22 @@ export const myPages = (t: TFunction) => [
   { id: "history", label: t("me.history") },
 ];
 
+const showsMyPage = (id: string, can: Access) => {
+  const need = MY_PAGE_NEEDS.get(id);
+  return need === undefined || can(need);
+};
+
+/** The My settings pages the user is shown, in sub-nav order. */
+export const myPages = (t: TFunction, can: Access) => everyMyPage(t).filter((p) => showsMyPage(p.id, can));
+
+/** Whether `id` is a page of My settings that not everyone is shown: at its address it says "no access", not "nothing here". */
+export const isLimitedPage = (id: string) => MY_PAGE_NEEDS.has(id);
+
 /** `fileDetails`: whether the user's role shows them (the badges option is about them). */
-export const myEntries = (t: TFunction, fileDetails: boolean): SearchEntry[] => [
+export const myEntries = (t: TFunction, fileDetails: boolean, can: Access): SearchEntry[] =>
+  everyMyEntry(t, fileDetails).filter((e) => showsMyPage(e.page, can));
+
+const everyMyEntry = (t: TFunction, fileDetails: boolean): SearchEntry[] => [
   { page: "profile", id: "picture", title: t("me.picture"), terms: [t("me.pictureTerms")] },
   { page: "profile", id: "display-name", title: t("me.displayName"), description: t("me.displayNameHelpShort") },
   { page: "profile", id: "email", title: t("me.email"), description: t("me.emailHelp"), terms: [t("me.emailTerms")] },

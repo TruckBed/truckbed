@@ -1,5 +1,6 @@
 import type { components } from "@truckbed/api-client";
 import { useQuery } from "@tanstack/react-query";
+import { useCan } from "@/lib/session";
 import { api, call } from "./client";
 import { keys } from "./keys";
 
@@ -13,12 +14,15 @@ type Schemas = components["schemas"];
 type UiExtensions = Schemas["UiExtensionsView"];
 export type PluginUiExtensions = Schemas["PluginUiExtensionsDto"];
 
-/** `signedIn`: only asked for with an account. A newly running plugin shows up when the app is next focused. */
-export function useUiExtensions(signedIn: boolean) {
+/**
+ * `wanted`: only asked for with an account that is shown what plugins add (`plugin_routes`, lib/session.ts).
+ * A newly running plugin shows up when the app is next focused.
+ */
+export function useUiExtensions(wanted: boolean) {
   return useQuery({
     queryKey: keys.uiExtensions,
     queryFn: ({ signal }) => call(api.GET("/api/v1/ui/extensions", { signal })),
-    enabled: signedIn,
+    enabled: wanted,
     staleTime: 60_000,
     refetchOnWindowFocus: true,
   });
@@ -40,7 +44,9 @@ function pluginPageEntries(extensions: UiExtensions | undefined): PluginPageEntr
   );
 }
 
-/** The plugin pages for the navigation: none until the list is in, none without plugins. */
+/** The plugin pages for the navigation: none until the list is in, none without plugins, none for an account that isn't shown them. */
 export function usePluginPages(): PluginPageEntry[] {
-  return pluginPageEntries(useUiExtensions(true).data);
+  const shown = useCan("plugin_routes");
+  const extensions = useUiExtensions(shown).data;
+  return shown ? pluginPageEntries(extensions) : [];
 }

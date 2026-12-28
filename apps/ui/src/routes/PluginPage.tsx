@@ -6,8 +6,9 @@ import { isApiError } from "@/api/client";
 import { usePluginDocument } from "@/api/pluginPages";
 import { Page } from "@/components/Page";
 import { Delayed, Skeleton } from "@/components/Skeleton";
-import { ErrorState, NotFound } from "@/components/States";
+import { ErrorState, NotFound, PermissionDenied } from "@/components/States";
 import { toast } from "@/components/Toast";
+import { useCan } from "@/lib/session";
 import { goBack } from "@/lib/spatialNav";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { createBridgeHost } from "@/plugins/bridgeHost";
@@ -23,7 +24,9 @@ import s from "./PluginPage.module.css";
 export default function PluginPage() {
   const { t } = useTranslation();
   const { pluginId = "", pageId = "" } = useParams();
-  const extensions = useUiExtensions(true);
+  const shown = useCan("plugin_routes");
+  const extensions = useUiExtensions(shown);
+  if (!shown) return <PermissionDenied />;
   if (extensions.error && !extensions.data) return <ErrorState error={extensions.error} onRetry={() => void extensions.refetch()} page />;
   if (!extensions.data)
     return (

@@ -134,7 +134,8 @@ function RememberedTechDetails({ item }: { item: ItemDetail }) {
   const prefs = usePreferences().data;
   const update = useUpdatePreferences();
   const refreshes = useCan("manage_libraries");
-  const fixes = useFixesMatch(item) && item.matchSource !== undefined;
+  const matched = refreshes && hasMatch(item) && item.matchSource !== undefined;
+  const fixes = useFixesMatch(item) && matched;
   const fileDetails = useFileDetails();
   if (!fileDetails) return null;
   return (
@@ -145,7 +146,7 @@ function RememberedTechDetails({ item }: { item: ItemDetail }) {
       actions={
         refreshes ? (
           <>
-            {fixes && <p className={s.matchSource}>{t(`item.matchSource.${item.matchSource ?? "none"}`)}</p>}
+            {matched && <p className={s.matchSource}>{t(`item.matchSource.${item.matchSource ?? "none"}`)}</p>}
             <RefreshAction item={item} />
             {fixes && <FixMatchAction item={item} />}
           </>
@@ -155,9 +156,12 @@ function RememberedTechDetails({ item }: { item: ItemDetail }) {
   );
 }
 
-/** Whether the user can say which entry at the metadata provider the title is. Seasons and episodes follow their series. */
+/** Whether a title has an entry of its own at the metadata provider. Seasons and episodes follow their series. */
+const hasMatch = (item: ItemDetail) => item.kind === "movie" || item.kind === "series";
+
+/** Whether the user can say which entry that is: it starts with a search at the provider. */
 function useFixesMatch(item: ItemDetail): boolean {
-  return useCan("manage_libraries") && (item.kind === "movie" || item.kind === "series");
+  return useCan("match_search") && hasMatch(item);
 }
 
 /** The Fix match dialog, mounted while it is open. */

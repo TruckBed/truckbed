@@ -28,6 +28,10 @@ export const VISITOR = {
   mfaSetupRequired: false,
 } satisfies Partial<User>;
 
+/** The Server pages a visitor is shown, and the pages of their own settings. */
+export const SERVER_PAGES = ["General", "Appearance", "Libraries", "Users", "Roles", "Transcoding", "Playback", "Networking", "Plugins", "Activity", "Statistics", "About"];
+export const OWN_PAGES = ["Playback", "Subtitles", "Display", "Devices", "History"];
+
 /** The server's answer to a change that isn't to the visitor's own data, and to a read it hides. */
 export const readOnly = refuse(403, "demo_read_only", "this is a demo: it doesn't save changes to the server");
 const hidden = refuse(403, "demo_hidden", "this is a demo: it doesn't show this");
@@ -93,4 +97,3 @@ export async function saidOnce(page: Page, what: string) {
   await expect(toasts(page), `${what}: no other toast`).toHaveCount(1);
   await expect(page.getByRole("alert").filter({ hasText: /\S/ }), `${what}: no error beside it`).toHaveCount(0);
 }
-

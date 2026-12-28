@@ -17,7 +17,7 @@ import { sayReadOnly } from "@/lib/demo";
 import { setReadsServerLog } from "@/lib/errors";
 import { recordEntry } from "@/lib/historyTrail";
 import { shouldRetry } from "@/lib/retry";
-import { gives, useCanAny, usePlaylistsOn, UserContext } from "@/lib/session";
+import { shows, useCanAny, usePlaylistsOn, UserContext } from "@/lib/session";
 import { setAppearance } from "@/lib/theme";
 import { Login } from "@/routes/Login";
 import s from "./App.module.css";
@@ -111,7 +111,7 @@ function Boot() {
   }, [qc]);
 
   const signedIn = Boolean(me.data && !me.data.mfaSetupRequired);
-  const scripts = <PluginScripts signedIn={signedIn} />;
+  const scripts = <PluginScripts shown={Boolean(signedIn && me.data && shows(me.data, "plugin_routes"))} />;
 
   // Data before errors, here and for `me`: a failed refetch keeps the data and sets `error` too,
   // and must not take the running app away (DESIGN.md §9).
@@ -166,15 +166,16 @@ let saidMissing = false;
 
 /**
  * Plugin scripts (`docs/plugins.md`, Scripts): the loader (`@/plugins/scripts`, its own chunk)
- * comes only when the server lists scripts for the signed-in account. Once it has run, it is
+ * comes only when the server lists scripts for the signed-in account, and that account is `shown`
+ * what plugins add (`plugin_routes`, `@/lib/session`). Once it has run, it is
  * told of every change, an empty list and signing out included, so it can reload the page.
  * Where its code can't be loaded any more, no script has run: the viewer is told, and the next
  * change of the list tries again.
  */
-function PluginScripts({ signedIn }: { signedIn: boolean }) {
-  const list = useUiExtensions(signedIn).data;
+function PluginScripts({ shown }: { shown: boolean }) {
+  const list = useUiExtensions(shown).data;
   // Nothing to say while the signed-in account's list is still on its way.
-  const scripts = !signedIn ? [] : list ? list.plugins.flatMap((p) => p.scripts.map((s) => ({ plugin: p.id, route: s.route }))) : null;
+  const scripts = !shown ? [] : list ? list.plugins.flatMap((p) => p.scripts.map((s) => ({ plugin: p.id, route: s.route }))) : null;
   const key = scripts && JSON.stringify(scripts);
   useEffect(() => {
     if (key === null) return;
@@ -216,7 +217,7 @@ function Centered({ children }: { children?: ReactNode }) {
 }
 
 function SignedIn({ user }: { user: NonNullable<ReturnType<typeof useMe>["data"]> }) {
-  const readsLog = gives(user, "logs");
+  const readsLog = shows(user, "logs");
   useEffect(() => {
     setReadsServerLog(readsLog);
     return () => setReadsServerLog(false);
