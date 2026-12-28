@@ -64,7 +64,7 @@ pub struct TranscodeConfig {
     pub idle_timeout: Duration,
     /// Videos the processor converts (re-encodes) at once, see [`crate::slots`]. A remux
     /// counts while one of its lower qualities is the one played. 0: the processor never
-    /// converts.
+    /// converts, not even what the graphics card fails on.
     pub max_cpu_transcodes: usize,
     /// Videos the graphics card converts at once. A video counts by the encoder it starts
     /// with. 0: the graphics card never converts.
@@ -1504,7 +1504,8 @@ impl TranscodeManager {
     }
 
     /// Like [`Self::start`]; sessions whose encoder fails before producing anything switch
-    /// to `fallback` (e.g. a GPU encoder falling back to software).
+    /// to `fallback` (e.g. a GPU encoder falling back to software). A fallback of a kind that
+    /// is off isn't kept: such a session fails instead.
     pub async fn start_with_fallback(
         config: TranscodeConfig,
         encoder: Arc<dyn VideoEncoder>,
@@ -1517,12 +1518,14 @@ impl TranscodeManager {
                 let _ = tokio::fs::remove_dir_all(entry.path()).await;
             }
         }
+        let slots = Slots::new(
+            config.max_cpu_transcodes,
+            config.max_gpu_transcodes,
+            config.max_transcodes_per_user,
+        );
+        let fallback = fallback.filter(|encoder| !slots.is_off(encoder.kind()));
         let manager = Self(Arc::new(Inner {
-            slots: Slots::new(
-                config.max_cpu_transcodes,
-                config.max_gpu_transcodes,
-                config.max_transcodes_per_user,
-            ),
+            slots,
             config,
             encoder,
             fallback,
