@@ -14,6 +14,8 @@
 #      The old server keeps serving. A failure up to here checks its commit out again, gives its image
 #      the name in compose.yaml again and ends.
 #   5. Start the new image and visit it: enter, play the first film, fetch every subtitle track.
+#      docker/demo/state/swapping is there until this step or the next is done. A run that finds it
+#      pulls nothing: it finishes the update that a power cut or kill -9 ended there.
 #   6. After a failure in step 5, keep the failed server's log in docker/demo/state/update-failed.log,
 #      put back the database, the commit and the image, and write docker/demo/state/hold.
 #   7. After a visit that passed, remove the qualities nothing asks for any more and the image before
@@ -45,6 +47,8 @@ PHASE=idle
 DOING='starting' REASON='' WORK=''
 IMAGE='' PORT='' PREPARE='' ID='' COMMIT=''
 OLD_IMAGE='' OLD_COMMIT='' NEW_IMAGE='' NEW_COMMIT='' STARTED=''
+# Why the image before was being put back when that was cut off. Empty: it wasn't.
+AGAIN=''
 
 # Without a reader (a closed pipe or terminal) the run goes on in silence: stopping there could leave
 # the swap half done.
@@ -191,16 +195,71 @@ update() {
     prepare || fail "not every quality could be made"
 
     step "starting the new image"
+    mark_swap || fail "docker/demo/state/swapping couldn't be written, so a cut-off swap would go unnoticed"
     PHASE=swapped
+    prove
+}
+
+# Starts the new image and visits it. From the swap on, a failure puts the image before back.
+prove() {
     compose up -d --wait --wait-timeout "$HEALTHY_LIMIT" || fail "the new server didn't get healthy"
     [ "$(running_image)" = "$NEW_IMAGE" ] || fail "the server that runs isn't the new image"
 
     step "visiting the new server"
     visit
     PHASE=idle
+    unmark_swap || say "failed: docker/demo/state/swapping couldn't be removed, so the next run visits again" >&2
     say "the visit passed: the demo runs from $NEW_IMAGE (commit ${NEW_COMMIT:-unknown})"
 
     clean_up
+}
+
+# ---- a swap that was cut off --------------------------------------------------------------------
+
+# Writes docker/demo/state/swapping, which is there from the swap until the visit has passed or the image
+# before is back. A power cut or kill -9 in between leaves it, and the next run finishes that update.
+# The first line is what --after-checkout carries, for the update.sh of any commit: keep it as it is. The
+# second is there once the image before is being put back, and says why. The file is on the disk, whole,
+# before what it stands for begins.
+mark_swap() { # mark_swap [<why the image before is put back>]
+    local new="$STATE/swapping.new"
+    printf '%s\n' "$OLD_IMAGE ${OLD_COMMIT:--} $STARTED" "$@" >"$new" \
+        && sync -- "$new" && mv -f -- "$new" "$STATE/swapping" && sync -- "$STATE"
+}
+unmark_swap() { rm -f -- "$STATE/swapping" "$STATE/swapping.new"; }
+
+# Finishes an update that was cut off. No live run owns the marker: this one has the lock.
+finish_swap() {
+    local lines=() words=()
+    step "an update was cut off after its swap: finishing it"
+    mapfile -t lines <"$STATE/swapping" && read -r -a words <<<"${lines[0]:-}" && carried "${words[@]}" \
+        || give_up_swap "${lines[*]}"
+    AGAIN="${lines[1]:-}"
+
+    # A failure before the phase changes puts nothing back and leaves the marker: with a full disk, or a
+    # Docker that isn't up, the next run tries again.
+    WORK="$(mktemp -d)" || fail "there is no room for temporary files"
+    compose ps --quiet "$SERVICE" >/dev/null || fail "Docker doesn't answer, so the next run finishes the update"
+    PHASE=swapped
+    read_compose || fail "docker/demo/compose.yaml can't be read"
+    read_image "$IMAGE" || fail "$IMAGE can't be inspected"
+    # The name can be the image before's again already, when putting back was cut off.
+    [ "$ID" = "$OLD_IMAGE" ] || NEW_IMAGE="$ID" NEW_COMMIT="$COMMIT"
+    # Putting back that was cut off starts over. The database may be half written, and the new server isn't
+    # started on it: it would copy that over the copy the image before needs.
+    [ -z "$AGAIN" ] || fail "$AGAIN"
+    prove
+}
+
+# The marker doesn't say what ran before the swap, so nothing can be put back.
+give_up_swap() { # give_up_swap <what the marker holds>
+    REASON="an update was cut off after its swap, and docker/demo/state/swapping doesn't say what ran before"
+    {
+        echo "What failed: $REASON."
+        echo "It held: ${1:-nothing that can be read}"
+        echo "Nothing was put back, and nobody visited the server that runs. The demo needs a look."
+    } | write_hold && unmark_swap
+    fail "$REASON"
 }
 
 # Runs after the update is done, so a failure here ends with status 1 and puts nothing back.
@@ -402,6 +461,8 @@ fetch_subtitles() {
 undo_pull() {
     say "nothing was swapped: the server goes on as it is"
     if [ "$PHASE" = checked-out ]; then
+        # First: a marker without a swap would have the next run swap.
+        unmark_swap
         if [ -n "$OLD_COMMIT" ]; then
             say "checking out $OLD_COMMIT, the running server's commit"
             checkout "$OLD_COMMIT" || say "failed: the clone couldn't check it out" >&2
@@ -436,8 +497,23 @@ copy_to_put_back() {
 # this user may read the file, since a server's log holds addresses.
 keep_log() {
     local file="$STATE/update-failed.log"
+    # Putting back that starts over: the container may be the image before's by now, and the log is kept.
+    if [ -n "$AGAIN" ]; then
+        [ -f "$file" ]
+        return
+    fi
     rm -f -- "$file"
     (umask 077 && compose logs --no-color --tail 5000 "$SERVICE" >"$file" 2>&1)
+}
+
+# Writes docker/demo/state/hold, which stops every later run, with the lines on stdin in it.
+write_hold() {
+    {
+        echo "Updates of the demo are held since $(date '+%Y-%m-%d %H:%M:%S %z')."
+        cat
+        echo "docker/demo/update.sh does nothing while this file is here. Delete it to let updates go on."
+    } >"$STATE/hold" || { say "failed: docker/demo/state/hold couldn't be written, so the next run tries again" >&2; return 1; }
+    say "updates are held until docker/demo/state/hold is deleted"
 }
 
 # Puts the image before back. Every step is tried whatever became of the one before, except the
@@ -452,6 +528,7 @@ put_back() {
     else
         wrong+=("the failed server's log couldn't be kept in docker/demo/state/update-failed.log")
     fi
+    mark_swap "$REASON" || say "failed: docker/demo/state/swapping couldn't be written" >&2
 
     say "stopping the server"
     if compose stop "$SERVICE"; then
@@ -491,10 +568,10 @@ put_back() {
     running="$(running_image)" || running=''
     [ "$running" = "$OLD_IMAGE" ] || wrong+=("the server that runs isn't the image before, but ${running:-none}")
 
+    [ "${#wrong[@]}" = 0 ] || printf 'update: failed: %s\n' "${wrong[@]}" >&2
     {
-        echo "Updates of the demo are held since $(date '+%Y-%m-%d %H:%M:%S %z')."
         echo "What failed: $REASON"
-        echo "The image that failed: $NEW_IMAGE (commit ${NEW_COMMIT:-unknown})"
+        echo "The image that failed: ${NEW_IMAGE:-unknown} (commit ${NEW_COMMIT:-unknown})"
         echo "The image before: $OLD_IMAGE (commit ${OLD_COMMIT:-unknown})"
         [ -z "$log" ] || echo "The failed server's log: docker/demo/state/update-failed.log"
         if [ "${#wrong[@]}" = 0 ]; then
@@ -503,10 +580,8 @@ put_back() {
             echo "Not all of putting the image before back worked. The demo needs a look:"
             printf -- '- %s\n' "${wrong[@]}"
         fi
-        echo "docker/demo/update.sh does nothing while this file is here. Delete it to let updates go on."
-    } >"$STATE/hold" || say "docker/demo/state/hold couldn't be written, so the next run tries again" >&2
-    [ "${#wrong[@]}" = 0 ] || printf 'update: failed: %s\n' "${wrong[@]}" >&2
-    say "updates are held until docker/demo/state/hold is deleted"
+    } | write_hold
+    unmark_swap || say "failed: docker/demo/state/swapping couldn't be removed" >&2
 }
 
 # Whatever ends the run comes through here: a failed step, a command nobody expected to fail, a signal.
@@ -536,6 +611,13 @@ set_traps() {
     trap '' PIPE
 }
 
+# Takes what one run hands to the next: the image before, its commit ("-" without one) and the time the
+# update began. Returns 1 when it is something else.
+carried() { # carried <image id> <commit> <seconds>
+    [ "$#" = 3 ] && [[ "$1" =~ ^sha256:[0-9a-f]{64}$ && "$2" =~ ^(-|[0-9a-f]{40})$ && "$3" =~ ^[0-9]+$ ]] || return 1
+    OLD_IMAGE="$1" OLD_COMMIT="${2#-}" STARTED="$3"
+}
+
 main() {
     cd "$ROOT"
     case "$#:${1:-}" in
@@ -549,11 +631,15 @@ main() {
             [ -d "$STATE" ] || not_started
             take_lock
             read_share
-            look_for_update
+            if [ -e "$STATE/swapping" ]; then
+                finish_swap
+            else
+                look_for_update
+            fi
             ;;
         4:--after-checkout)
-            [[ "$2" =~ ^sha256:[0-9a-f]{64}$ && "$3" =~ ^(-|[0-9a-f]{40})$ && "$4" =~ ^[0-9]+$ ]] || usage
-            OLD_IMAGE="$2" OLD_COMMIT="${3#-}" STARTED="$4"
+            shift
+            carried "$@" || usage
             PHASE=checked-out
             set_traps
             need_tools

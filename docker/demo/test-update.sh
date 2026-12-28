@@ -37,11 +37,20 @@ export DATABASE
 
 # ---- the stand-ins ----------------------------------------------------------------------------
 
-mkdir -p "$T/bin"
+mkdir -p "$T/bin" "$T/tmp"
 stand_in() { # stand_in <name>, the script on stdin
-    { echo '#!/usr/bin/env bash'; echo 'set -euo pipefail'; cat; } >"$T/bin/$1"
+    { echo '#!/usr/bin/env bash'; echo 'set -euo pipefail'; cat "$T/cut-off"; cat; } >"$T/bin/$1"
     chmod +x "$T/bin/$1"
 }
+# The power goes at the call $SET/cut-at names, once: update.sh is killed before the call does anything.
+cat >"$T/cut-off" <<'EOF'
+cut_off() { # cut_off <this call>
+    [ "$(cat "$SET/cut-at" 2>/dev/null)" = "$1" ] || return 0
+    rm "$SET/cut-at"
+    kill -KILL "$(cat "$SET/pid")"
+    exit 1
+}
+EOF
 
 # docker: $SET/tag is the image the name points to, $SET/running the one the server runs from (no
 # file: no server), $SET/commit-<id> an image's label (no file: no such image; empty: no label). With
@@ -61,6 +70,7 @@ else
 fi
 case "$1" in compose) [ "${2:-}" = version ] || call="compose $call" ;; esac
 log "$call"
+cut_off "$call"
 
 case "$call" in
     'compose version') ;;
@@ -98,11 +108,15 @@ case "$call" in
         # A lock that is free here was lost on the way.
         ! "$REAL_FLOCK" -n "$CLONE/docker/demo/state/update.lock" true || echo "    THE LOCK IS FREE" >>"$LOG"
         database
+        # Whether this start swaps: a server that runs from the image already is left as it is.
+        swaps=''
+        [ "$(cat "$SET/running" 2>/dev/null)" = "$(cat "$SET/tag")" ] || swaps=1
         cp "$SET/tag" "$SET/running"
         if [ "$(cat "$SET/tag")" = "$NEW" ]; then
+            [ -e "$CLONE/docker/demo/state/swapping" ] || echo "    WITHOUT A MARKER" >>"$LOG"
             # The new server: it copies the database once for each number in $SET/copies, and changes it.
             minutes=1
-            for number in $(cat "$SET/copies" 2>/dev/null); do
+            for number in $([ -z "$swaps" ] || cat "$SET/copies" 2>/dev/null); do
                 cp "$DATABASE" "$DATABASE.schema-$number"
                 touch -d "@$(($(date +%s) + 60 * minutes))" "$DATABASE.schema-$number"
                 echo "changed by the new server, past $number" >"$DATABASE"
@@ -150,9 +164,9 @@ case "$*" in
         [ ! -e "$SET/no-script-$4" ] || exit 0
         {
             echo '#!/usr/bin/env bash'
-            echo "echo \"update.sh of $4 \$*\" >>\"\$LOG\""
+            echo "echo \"update.sh of $4\${*:+ \$*}\" >>\"\$LOG\""
             # The lock has to come along: free for a moment, another run could take it.
-            echo '! "$REAL_FLOCK" -n "$CLONE/docker/demo/state/update.lock" true || echo "    THE LOCK IS FREE" >>"$LOG"'
+            echo '[ "$#" = 0 ] || ! "$REAL_FLOCK" -n "$CLONE/docker/demo/state/update.lock" true || echo "    THE LOCK IS FREE" >>"$LOG"'
             cat "$T/update.sh"
         } >"$script"
         chmod +x "$script"
@@ -194,6 +208,7 @@ while [ "$#" -gt 0 ]; do
 done
 echo "curl $method $address${range:+ bytes $range}" >>"$LOG"
 [ -n "$limit" ] || echo "    WITHOUT A TIME LIMIT" >>"$LOG"
+cut_off "$method $address"
 [ "$address" = /api/v1/auth/demo ] || [ "$token" = visitor-token ] || { echo "    WITHOUT THE TOKEN" >>"$LOG"; exit 98; }
 
 answer() { # answer <status> <body>
@@ -300,11 +315,15 @@ begin() { # begin <the case's name>
 run() { # run <expected status>, the expected calls on stdin
     local expected status=0 started ended
     expected="$(cat)"
+    : >"$LOG"
     started="$(date +%s)"
-    # The process keeps its number across exec, so the stand-ins can find it.
+    # The process keeps its number across exec, so the stand-ins can find it. Bash's own word on a killed
+    # one is left out, and the temporary files it leaves go with this test's.
     # shellcheck disable=SC2016
-    env -u DEMO_PREPARE_CPUS PATH="${CASE_PATH:-$T/bin:$PATH}" "$BASH" -c 'echo $$ >"$SET/pid"; exec "$1"' run "$DEMO/update.sh" \
-        2>&1 </dev/null | ${READER:-cat} >"$T/output" || status="${PIPESTATUS[0]}"
+    {
+        env -u DEMO_PREPARE_CPUS TMPDIR="$T/tmp" PATH="${CASE_PATH:-$T/bin:$PATH}" "$BASH" -c 'echo $$ >"$SET/pid"; exec "$1"' run "$DEMO/update.sh" \
+            2>&1 </dev/null | ${READER:-cat} >"$T/output" || status="${PIPESTATUS[0]}"
+    } 2>/dev/null
     ended="$(date +%s)"
     [ "$status" = "$1" ] || wrong+=("it ended with status $status, not $1")
     # The time the run began, as an argument, is one between the two taken here.
@@ -335,7 +354,17 @@ none() { local file; for file in "$@"; do [ ! -e "$file" ] || wrong+=("${file#"$
 nothing_swapped() {
     holds "$SET/running" "$OLD"
     holds "$SET/tag" "$OLD"
-    none "$STATE/hold"
+    none "$STATE/hold" "$STATE/swapping"
+}
+# The run that was cut off left its marker: the image before, its commit and when it began.
+marked() {
+    [[ "$(cat "$STATE/swapping" 2>/dev/null)" =~ ^"$OLD $COMMIT_OLD "[0-9]+$ ]] \
+        || wrong+=("docker/demo/state/swapping holds \"$(cat "$STATE/swapping" 2>&1 || true)\"")
+}
+# The run that was cut off began an hour ago, and the new server copied the database half an hour ago.
+an_hour_later() {
+    echo "$OLD $COMMIT_OLD $(($(date +%s) - 3600))" >"$STATE/swapping"
+    touch -d '30 minutes ago' "$DATABASE.schema-33"
 }
 says() { # says <text>...: in the output
     local text
@@ -347,6 +376,7 @@ held_with() { # held_with <text>...: in state/hold, beside the two images and th
     for text in "$OLD" "$NEW" "$(date +%Y-)" docker/demo/state/update-failed.log "$@"; do
         grep -qF -- "$text" "$STATE/hold" || wrong+=("docker/demo/state/hold doesn't say \"$text\"")
     done
+    none "$STATE/swapping"
 }
 
 end() {
@@ -431,11 +461,20 @@ docker compose ps --quiet truckbed
 docker inspect --format {{.Image}} demo-container
 docker image inspect ${2:-OLD-IMAGE}"
 }
+# The first calls of a run that finds the marker of one that was cut off.
+RESUMED='update.sh of NEW-COMMIT
+docker compose version
+flock -n 9
+docker compose ps --quiet truckbed
+docker compose --profile prepare config --format json
+docker image inspect registry.example.org/demo:edge'
 
 begin "updates are held: nothing is done"
 echo "the owner's words" >"$STATE/hold"
+echo "a marker" >"$STATE/swapping"
 run 0 <<<''
 holds "$STATE/hold" "the owner's words"
+holds "$STATE/swapping" "a marker"
 says "docker/demo/state/hold" "delete"
 end
 
@@ -558,7 +597,7 @@ docker image rm LAST-IMAGE"
 holds "$STATE/previous-image" "$OLD"
 holds "$SET/running" "$NEW"
 holds "$DATABASE" "changed by the new server, past 33"
-none "$STATE/hold"
+none "$STATE/hold" "$STATE/swapping"
 end
 
 begin "the first update, with no share set: no limit, and no image to remove"
@@ -632,6 +671,129 @@ says "couldn't be given the name $FAKE_IMAGE"
 holds "$SET/running" "$OLD"
 none "$STATE/hold"
 end
+
+begin "the swap can't be marked: nothing swapped"
+mkdir "$STATE/swapping.new"
+run 1 <<<"$PREPARED
+$WENT_BACK"
+says "docker/demo/state/swapping"
+nothing_swapped
+end
+
+begin "cut off during the visit, and the next run's visit passes: finished without a pull"
+echo "$LAST" >"$STATE/previous-image"
+echo 33 >"$SET/copies"
+echo 'POST /api/v1/auth/demo' >"$SET/cut-at"
+run 137 <<<"$STARTED
+curl POST /api/v1/auth/demo"
+marked
+run 0 <<<"$RESUMED
+docker compose up -d --wait --wait-timeout 300
+    the database: changed by the new server, past 33, and a -wal file
+${STARTED#"$SWAPPED"$'\n'}
+$SHOWN
+$PLAYED
+curl DELETE /api/v1/playback/session-1
+$SUBTITLES
+$PRUNED
+docker image inspect LAST-IMAGE
+docker image rm LAST-IMAGE"
+says "cut off"
+holds "$STATE/previous-image" "$OLD"
+holds "$SET/running" "$NEW"
+holds "$DATABASE" "changed by the new server, past 33"
+none "$STATE/hold" "$STATE/swapping"
+end
+
+begin "cut off during the visit, and the next run's visit fails: the marker's image and database put back"
+echo 33 >"$SET/copies"
+echo 'POST /api/v1/auth/demo' >"$SET/cut-at"
+run 137 <<<"$STARTED
+curl POST /api/v1/auth/demo"
+marked
+an_hour_later
+echo 500 >"$SET/status-segment"
+run 1 <<<"$RESUMED
+docker compose up -d --wait --wait-timeout 300
+    the database: changed by the new server, past 33, and a -wal file
+${STARTED#"$SWAPPED"$'\n'}
+$SHOWN
+$PLAYED
+$(put_back_with "before the update")"
+holds "$DATABASE" "before the update"
+none "$DATABASE-wal" "$DATABASE-shm" "$STATE/previous-image"
+holds "$SET/running" "$OLD"
+held_with "the film's first segment answered 500"
+end
+
+begin "cut off as the new image starts: the next run starts and visits it"
+echo 'compose up -d --wait --wait-timeout 300' >"$SET/cut-at"
+run 137 <<<"$PREPARED
+docker compose up -d --wait --wait-timeout 300"
+marked
+holds "$SET/running" "$OLD"
+run 0 <<<"$RESUMED
+docker compose up -d --wait --wait-timeout 300
+    the database: before the update
+${STARTED#"$SWAPPED"$'\n'}
+$SHOWN
+$PLAYED
+curl DELETE /api/v1/playback/session-1
+$SUBTITLES
+$PRUNED"
+holds "$SET/running" "$NEW"
+holds "$STATE/previous-image" "$OLD"
+none "$STATE/hold" "$STATE/swapping"
+end
+
+begin "cut off while putting back: put back from the start, and the new server isn't started on that database"
+echo 500 >"$SET/status-segment"
+echo 33 >"$SET/copies"
+echo "tag $OLD $FAKE_IMAGE" >"$SET/cut-at"
+calls="$(put_back_with "")"
+run 137 <<<"$ENTERED
+$PLAYED
+${calls%%docker compose up*}"
+# The power went while the copy was being written.
+echo "half of the copy" >"$DATABASE"
+run 1 <<<"${RESUMED/NEW-COMMIT/OLD-COMMIT}
+$(put_back_with "before the update" | tail -n +2)"
+holds "$DATABASE" "before the update"
+holds "$DATABASE.schema-33" "before the update"
+holds "$SET/running" "$OLD"
+holds "$STATE/update-failed.log" "the log of $NEW"$'\n'"and what it says on the other stream"
+held_with "the film's first segment answered 500"
+end
+
+begin "cut off, and Docker doesn't answer the next run: left to the one after it"
+echo 'POST /api/v1/auth/demo' >"$SET/cut-at"
+run 137 <<<"$STARTED
+curl POST /api/v1/auth/demo"
+touch "$SET/fail-ps"
+run 1 <<<"${RESUMED%%$'\n'docker compose --profile*}"
+marked
+holds "$SET/running" "$NEW"
+none "$STATE/hold"
+end
+
+for marker in "is empty" "names no image" "can't be read"; do
+    begin "cut off, and the marker $marker: held, nothing put back"
+    echo "$NEW" >"$SET/running"
+    case "$marker" in
+        *empty) : >"$STATE/swapping" ;;
+        names*) echo "sha256:12 $COMMIT_OLD 1" >"$STATE/swapping" ;;
+        *) echo "$OLD $COMMIT_OLD 1" >"$STATE/swapping"; chmod 000 "$STATE/swapping" ;;
+    esac
+    run 1 <<<'docker compose version
+flock -n 9'
+    holds "$SET/running" "$NEW"
+    holds "$DATABASE" "before the update"
+    for text in "The demo needs a look" docker/demo/state/swapping "$(date +%Y-)"; do
+        grep -qsF -- "$text" "$STATE/hold" || wrong+=("docker/demo/state/hold doesn't say \"$text\"")
+    done
+    none "$STATE/swapping"
+    end
+done
 
 begin "a segment fails after the database changed: image and database put back"
 echo 500 >"$SET/status-segment"
