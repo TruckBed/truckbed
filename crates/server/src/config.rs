@@ -1060,9 +1060,9 @@ pub struct TranscodingSettings {
     pub transcode_dir: Option<PathBuf>,
     /// Qualities made ahead of time
     ///
-    /// A folder of finished qualities. A playback serves the ones it finds there and converts
-    /// nothing for them. The server only reads the folder. Empty: every quality is made while
-    /// it plays.
+    /// A folder of finished qualities, which the server's prepare command fills. A playback
+    /// serves the ones it finds there and converts nothing for them. The server only reads
+    /// the folder. Empty: every quality is made while it plays.
     #[schemars(extend(
         "x-restart" = true,
         "x-advanced" = true,
