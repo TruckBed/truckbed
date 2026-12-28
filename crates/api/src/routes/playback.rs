@@ -24,6 +24,7 @@ use crate::dto::{
 };
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
+use crate::pacing::paced;
 use crate::playbacks::{NewPlayback, Playback, Playbacks, RemotePlace, finish};
 use crate::state::{AnyArea, AppState, CurrentUser, ManageUsers, SeesUsers};
 
@@ -637,9 +638,9 @@ pub async fn rendition_file(
         .rendition(&rendition)
         .ok_or_else(|| ApiError::not_found("rendition"))?
         .clone();
-    match file.as_str() {
-        "index.m3u8" => Ok(playlist(rendition.media_playlist(), request.uri())),
-        "init.mp4" => media_file(&rendition.init_segment().await?, request).await,
+    let response = match file.as_str() {
+        "index.m3u8" => return Ok(playlist(rendition.media_playlist(), request.uri())),
+        "init.mp4" => media_file(&rendition.init_segment().await?, request).await?,
         name => {
             let index: usize = name
                 .strip_suffix(".m4s")
@@ -651,12 +652,15 @@ pub async fn rendition_file(
             let ask = || Request::from_parts(parts.clone(), Body::empty());
             match media_file(&rendition.segment(index).await?, ask()).await {
                 Err(e) if e.code() == "not_found" => {
-                    media_file(&rendition.segment(index).await?, ask()).await
+                    media_file(&rendition.segment(index).await?, ask()).await?
                 }
-                answer => answer,
+                answer => answer?,
             }
         }
-    }
+    };
+    // Looked up only now: the file may have taken a while to be made.
+    let playback = state.playbacks.get(&session.id);
+    Ok(paced(response, state.playbacks.pace(playback.as_ref())))
 }
 
 /// A session's state: each rendition's encoder, speed and whether it keeps up. Players use

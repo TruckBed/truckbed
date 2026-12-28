@@ -80,7 +80,7 @@ impl Total {
     }
 
     /// In bits per second; `None` for no limit.
-    fn rate(&self) -> Option<u64> {
+    pub fn rate(&self) -> Option<u64> {
         Some(u64::from(self.mbps()) * 1_000_000).filter(|rate| *rate > 0)
     }
 

@@ -33,6 +33,7 @@ use tokio::sync::{mpsc, oneshot};
 use truckbed_core::events::Event;
 
 use crate::dto::{PlayerMessage, StopReason};
+use crate::pacing::{Own, Pace, Total};
 use truckbed_core::model::{PlayMode, PlaybackState};
 use truckbed_db::history::{self, Progress};
 
@@ -81,6 +82,8 @@ pub struct PlaybackPolicy {
     pub continue_watching_weeks: u32,
     /// The most a remote playback is sent, in Mbit/s; 0: no limit.
     pub remote_max_bitrate_mbps: u32,
+    /// The most video all remote playbacks together are sent, in Mbit/s; 0: no limit.
+    pub remote_total_bitrate_mbps: u32,
 }
 
 impl Default for PlaybackPolicy {
@@ -92,6 +95,7 @@ impl Default for PlaybackPolicy {
             continue_watching_count: 20,
             continue_watching_weeks: 0,
             remote_max_bitrate_mbps: 0,
+            remote_total_bitrate_mbps: 0,
         }
     }
 }
@@ -133,6 +137,10 @@ pub struct Playback {
     paused_since: Option<Instant>,
     /// Messages for the viewer that the player hasn't taken yet, oldest first.
     messages: Vec<PlayerMessage>,
+    /// Its own meter under the total rate for remote streams. Carried over a change of stream,
+    /// with what it has saved up: a client can't get ten seconds at once again and again by
+    /// replacing its stream.
+    meter: Arc<Own>,
     record: Record,
 }
 
@@ -362,6 +370,8 @@ pub struct Playbacks {
     continue_watching_count: AtomicU32,
     continue_watching_weeks: AtomicU32,
     remote_max_bitrate_mbps: AtomicU32,
+    /// The meter of the total rate for remote streams, which holds that setting.
+    remote_total: Arc<Total>,
     /// Remote playbacks being started, see [`Self::reserve_remote`]. Locked after `live`,
     /// never before.
     starting: Arc<Mutex<Starting>>,
@@ -388,6 +398,7 @@ impl Default for Playbacks {
             ),
             continue_watching_weeks: AtomicU32::new(0),
             remote_max_bitrate_mbps: AtomicU32::new(0),
+            remote_total: Arc::default(),
             starting: Arc::default(),
             next_key: AtomicU64::new(1),
             next_message: AtomicU64::new(1),
@@ -427,6 +438,7 @@ impl Playbacks {
             continue_watching_count: self.continue_watching_count.load(Ordering::Relaxed),
             continue_watching_weeks: self.continue_watching_weeks.load(Ordering::Relaxed),
             remote_max_bitrate_mbps: self.remote_max_bitrate_mbps.load(Ordering::Relaxed),
+            remote_total_bitrate_mbps: self.remote_total.mbps(),
         }
     }
 
@@ -442,6 +454,7 @@ impl Playbacks {
             .store(policy.continue_watching_weeks, Ordering::Relaxed);
         self.remote_max_bitrate_mbps
             .store(policy.remote_max_bitrate_mbps, Ordering::Relaxed);
+        self.remote_total.set(policy.remote_total_bitrate_mbps);
         *self.shutdown_message.lock().expect("shutdown message lock") = policy.shutdown_message;
     }
 
@@ -572,6 +585,13 @@ impl Playbacks {
             Some(old) => (old.paused_since, std::mem::take(&mut old.messages)),
             None => (None, Vec::new()),
         };
+        let meter = match &carried {
+            Some(old) => {
+                old.meter.set(new.bitrate);
+                old.meter.clone()
+            }
+            None => Arc::new(Own::new(new.bitrate)),
+        };
         let record = match &carried {
             Some(old) => {
                 let mut record = old.record.clone();
@@ -618,6 +638,7 @@ impl Playbacks {
             handover_until: None,
             paused_since,
             messages,
+            meter,
             record,
         };
         let started = fresh.then(|| playback.started());
@@ -716,6 +737,20 @@ impl Playbacks {
 
     pub fn contains(&self, id: &str) -> bool {
         self.live().contains_key(id)
+    }
+
+    /// The meters a response with the video of `playback` passes, when it starts now: `None`
+    /// for a local playback, and for every one without a total rate for remote streams. A
+    /// stream that no live playback stands for any more (`None`) may be a remote one: it passes
+    /// the total's.
+    pub fn pace(&self, playback: Option<&Playback>) -> Option<Pace> {
+        self.remote_total.rate()?;
+        let own = match playback {
+            Some(p) if p.remote => p.meter.clone(),
+            Some(_) => return None,
+            None => Arc::default(),
+        };
+        Some(Pace::new(own, self.remote_total.clone()))
     }
 
     /// Every live playback, oldest first.
@@ -1048,6 +1083,7 @@ pub fn spawn_history_writer(state: &crate::AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http_body_util::BodyExt;
 
     fn new(id: &str, item_id: i64, mode: PlayMode) -> NewPlayback {
         NewPlayback {
@@ -1114,6 +1150,67 @@ mod tests {
             places.iter().filter(|p| p.is_some()).count()
         });
         assert_eq!(won, 3);
+    }
+
+    #[test]
+    fn only_remote_video_is_paced_and_only_under_a_total() {
+        let all = Playbacks::default();
+        all.start(new("away", 7, PlayMode::Direct), None);
+        let mut local = new("home", 8, PlayMode::Direct);
+        local.remote = false;
+        all.start(local, None);
+        let paced = |id| all.pace(all.get(id).as_ref()).is_some();
+        assert_eq!(["away", "home", "ended"].map(paced), [false; 3]);
+        all.set_policy(PlaybackPolicy {
+            remote_total_bitrate_mbps: 5,
+            ..PlaybackPolicy::default()
+        });
+        assert_eq!(["away", "home", "ended"].map(paced), [true, false, true]);
+    }
+
+    /// How much of `playback`'s video goes out before any of it has to wait.
+    async fn at_once(all: &Playbacks, playback: &str) -> usize {
+        let pace = all.pace(all.get(playback).as_ref()).expect("it is paced");
+        let mut body = pace.body(vec![0u8; 20_000_000].into());
+        let start = tokio::time::Instant::now();
+        let mut bytes = 0;
+        while let Some(frame) = body.frame().await
+            && start.elapsed().is_zero()
+        {
+            bytes += frame.unwrap().into_data().unwrap().len();
+        }
+        bytes
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_playbacks_meter_follows_its_stream_and_keeps_what_it_saved_up() {
+        let all = Playbacks::default();
+        // So high that only the playback's own meter holds.
+        all.set_policy(PlaybackPolicy {
+            remote_total_bitrate_mbps: u32::MAX,
+            ..PlaybackPolicy::default()
+        });
+        let near = |bytes: usize, expected: usize| bytes.abs_diff(expected) <= 64 * 1024;
+        // Ten seconds at twice 4 Mbit/s, then nothing more.
+        all.start(new("a", 7, PlayMode::Direct), None);
+        let bytes = at_once(&all, "a").await;
+        assert!(near(bytes, 10_000_000), "{bytes}");
+
+        // A change of quality to 8 Mbit/s doesn't fill it again; two seconds do, at the new
+        // stream's rate.
+        let mut better = new("b", 7, PlayMode::Transcode);
+        better.bitrate = Some(8_000_000);
+        all.start(better, Some("a"));
+        let bytes = at_once(&all, "b").await;
+        assert!(near(bytes, 0), "{bytes}");
+        tokio::time::advance(Duration::from_secs(2)).await;
+        let bytes = at_once(&all, "b").await;
+        assert!(near(bytes, 4_000_000), "{bytes}");
+
+        // Another title is a playback of its own.
+        all.start(new("c", 8, PlayMode::Direct), Some("b"));
+        let bytes = at_once(&all, "c").await;
+        assert!(near(bytes, 10_000_000), "{bytes}");
     }
 
     fn kinds(started: &Started) -> Vec<&'static str> {

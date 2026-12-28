@@ -329,6 +329,27 @@ above it is converted to fit, at a size that bitrate can carry (a 4K film at 4 M
 720p), and a stream with several qualities offers none above it. The player's Playback info
 gives the server's limit as the reason. Local playbacks aren't affected. Set it a little below your upload speed, divided by how many remote streams you
 expect at once. Changes apply when saved, to playbacks started after that.
+[Total rate for remote streams](#total-rate-for-remote-streams) holds what all of them are sent
+together.
+
+## Total rate for remote streams
+
+`playback.remote_total_bitrate_mbps`: Mbit/s, default 0 (no limit).
+
+The most video the server sends to all [remote](#local-networks) playbacks together. While all of
+it is in use every remote stream slows down alike, as on a slower connection: Auto goes to a lower
+quality, and a quality picked by hand stops to load.
+
+- **What counts:** video segments, and files played as they are, sent to remote playbacks. Not
+  playlists, subtitles, artwork and the rest of the API, and never a local playback.
+- **Each playback** is also held to about twice its own bitrate, so one device can't take the whole
+  total by loading a film as fast as its connection allows. What a player loads at a start or after
+  a seek goes through at once: ten seconds' worth at that rate.
+- **When a change applies:** when saved, also to video already on its way. Only from 0 to a total,
+  what is on its way goes on unheld, and the next request is the first to count.
+- **Which value:** below your connection's upload speed, with room left for whatever else uses it.
+  The [limit for one stream](#bitrate-limit-for-remote-streams) works beside it: that one says how
+  good one stream may be, this one what all of them may take.
 
 ## Sites that may embed TruckBed
 
