@@ -27,7 +27,6 @@ What is left of a plan. An audit in December 2026 left medium findings open, of 
 A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-visitors), [qualities made ahead of time](decisions.md#qualities-made-ahead-of-time), [a total rate for remote streams](decisions.md#a-total-rate-for-remote-streams) and [conversion turned off](decisions.md#transcode-slots). It [follows `main`](decisions.md#the-demo-follows-main), and the README's images are [made from its library](decisions.md#readme-screenshots-are-made-by-a-script). Those decisions are the spec. Each wave runs in parallel worktrees that share no hand-written file, is merged and checked on `main`, and deletes its lines here. Work that changes the API contract merges before the UI work that reads it.
 
 **Wave 2**
-- **Prepared qualities in a session** (`crates/transcode`): the folder layout, the fingerprint, the lookup when a session is created, and making one rendition to its end. A prepared session serves every segment with an ffmpeg that can't start.
 - **The screenshot command** (`dev/truckbed`, `docs/screenshots/`, `README.md`): `dev/truckbed screenshots` builds the library with stand-ins, fills a throwaway server and captures the README's images. Two runs in a row stay inside the threshold. It waits until [the library's content](#the-demo-library) is settled.
 
 **Wave 3**
@@ -35,7 +34,7 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 
 **Wave 4**
 - **The demo in the web UI** (`apps/ui`, `DESIGN.md`): "Try the demo", the badge and the notice, one toast for a refused change, and the player's notices for `conversion_off` and `remote_rate_limit`. A spec of its own switches demo mode on and restores it.
-- **`truckbed-server prepare`** (`crates/server`, `start_playback`, `transcoding.prepared_dir`): the command, the list of request shapes, and the wiring. After `prepare`, every listed request plays with both caps at 0.
+- **`truckbed-server prepare`** (`crates/server`, `start_playback`, `transcoding.prepared_dir`): the command, the list of request shapes, and the wiring to [the store in `crates/transcode`](#qualities-made-ahead-of-time). After `prepare`, every listed request plays with both caps at 0.
 
 **Wave 5**
 - **Activity names a prepared quality** (`apps/ui`): the label, and a logic spec that holds the player's quality table equal to the list of request shapes.
@@ -378,6 +377,19 @@ Decisions: [visitors](decisions.md#demo-visitors), [what a visitor may read and 
 - Read in the code, not run: a visitor whose place is taken while a playback of theirs is still registered has it ended after the account is gone, so its history entry fails to save and is logged.
 - A visitor's open live feed ends up to 5 s after the demo is switched off; every other request is refused at once.
 - Not run: a browser as a visitor, and the demo's compose file with visitors entering.
+
+### Qualities made ahead of time
+
+Decision: [qualities made ahead of time](decisions.md#qualities-made-ahead-of-time). Built in `crates/transcode`: the store, the lookup when a session is made with a file's key, and the making of one rendition. The rest is in the [demo plan](#demo-server-and-scripted-screenshots-planned).
+
+- No server uses it: there is no `transcoding.prepared_dir`, no `truckbed-server prepare`, and `start_playback` passes no key. A request for qualities to switch between is still decided without looking at the store.
+- A making whose process is killed leaves its folder behind under a temporary name (`.<name>.<random>.making`). Nothing serves it, and nothing removes it.
+- Two files with the same name and size share a folder in the store.
+- A store emptied under a running playback: that playback's requests fail until it is started again. A segment deleted by hand answers 404, since the lookup reads the manifest and the init segment only.
+- The two ffmpeg builds tried (7.1 and 9.1) read different keyframe times from the same sample, so its copy was planned at 10448 and 10427 ms. A store made with one build may not match a server on the other. The cause wasn't looked into.
+- Sound tracks of an MPEG-TS source: two encoder runs wrote init segments that differ in 8 bytes of the sound track's description. Not decoded; the tests compare tracks, not bytes.
+- Only libx264 and stand-in scripts have made a rendition. No graphics card has.
+- Not measured: how long a prepared playback takes to start, and sizes on real films (the decision's 16 GB an hour is an estimate).
 
 ## Open questions
 

@@ -363,16 +363,18 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 
 - **Decision** *(planned)*: a server can be given a folder of finished qualities, `transcoding.prepared_dir`. A playback serves a quality it finds there from the folder: no encoder runs for it, it takes no conversion slot, and nothing in it is deleted.
 - **Off by default** *(planned)*: without the folder the server converts while it plays, as [requirement R3](architecture.md#requirements) asks. The folder is for a machine that can't convert in time.
-- **A folder is named for how it is made** *(planned)*: the rendition's id plus a fingerprint of the ffmpeg arguments and of where the segments are cut. A server that would make it differently looks for another name, so an out-of-date folder is never served.
+- **A folder is named for how it is made** *(planned)*: the rendition's id plus a fingerprint of the ffmpeg arguments and of where the segments are cut. A server that would make it differently looks for another name, so an out-of-date folder is never served. A making whose encoder fails fails with it: what another encoder made never goes under that name.
 - **`truckbed-server prepare <library folder>…`** *(planned)* makes the folders with the server's own session and ffmpeg code, for the requests the web player can send: each quality pick and screen size, each audio track, each embedded image subtitle.
 - **It reads the files, not the database** *(planned)*, with the analysis the library index uses. It runs beside a running server or on another machine, and its output can be copied over.
 - **Three ways to ask** *(planned)*: `--check` says what is missing, `--dry-run` what would be made and how big, `--prune` deletes folders no request leads to. A folder gets its name only when it is complete.
 - **A file's facts travel with it** *(planned)*: its folder holds the duration and the time of the last video frame, so starting a prepared playback runs neither ffmpeg nor ffprobe.
-- **What can't be prepared** *(planned)*: a timing change on a burned-in subtitle, a text subtitle burned in for its styling, and a request no listed shape covers. They are converted live, or refused where [conversion is off](#transcode-slots).
+- **What can't be prepared** *(planned)*: a timing change on a burned-in subtitle, a text subtitle that is burned in (what it says isn't in the folder's name), and a request no listed shape covers. They are converted live, or refused where [conversion is off](#transcode-slots).
 - **Activity** *(planned)* names such a quality's encoder "prepared", beside the processor and the graphics card.
 - **Why:** playlists, the ladder, seeking and quality switching are one code path whether a segment was made a second or a month ago. A machine with no graphics card then streams like one that has one.
 - **Rejected:** pre-encoded files as versions of a title (a version change is another playback, not adaptive); static HLS beside the server (Activity can't see it); a version number per folder (someone has to bump it); keeping what live playback encoded (the first viewer pays).
-- **Consequences** *(planned)*: an hour of 1080p video takes up to about 16 GB with every quality. A change to the ladder, the encoder's arguments or the segment length means running `prepare` again; until then that server converts live or refuses.
+- **Consequences** *(planned)*: an hour of 1080p video takes up to about 16 GB with every quality. A change to the ladder, the encoder's arguments or the segment length means running `prepare` again; until then that server converts live or refuses. So does a change to a file's analysis: a copied video is cut at the keyframes the library index holds, and another ffprobe version can read other keyframe times.
+- **What the name doesn't see** *(planned)*: the ffmpeg build and the file's content. An upgrade that encodes differently from the same arguments, or a file replaced by one of the same name and size, isn't noticed.
+- **Equal to a playback from the start** *(planned)*: a prepared rendition holds what a live one makes when it is played in order from its first segment. Against a live rendition whose encoder started elsewhere, segment times differ by up to a frame, as they do between two encoder runs of one live playback.
 
 ### NVENC through ffmpeg's CUDA support
 

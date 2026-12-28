@@ -81,6 +81,7 @@ Comments are documentation, and the repo is public.
 
 - **Atomic limits.** Enforce limits and invariants in one step: one SQL statement, an `IMMEDIATE` transaction, or a permit taken before the first `.await`. Never count, await, then insert (transcode slots, the last-admin guard, first-run setup).
 - **ffmpeg runs.** Every ffmpeg/ffprobe run goes through a shared concurrency limit, and identical runs already in flight are merged. Temp files get unique names, never a fixed `<name>.tmp`.
+- **Prepared renditions.** A folder in the store is named by a fingerprint of the rendition's ffmpeg arguments and segment cuts (`crates/transcode/src/prepared.rs`). Whatever changes what a job writes must show in its arguments, or the rendition is never prepared (a text subtitle's file).
 - **Blocking I/O.** No `std::fs` or blocking `Path::exists`/`is_dir` calls inside async functions. Use `tokio::fs` or `spawn_blocking`.
 - **Secret files.** A file that can hold secrets (`truckbed.toml`, tokens) is written with mode 0600 on Unix, and a rewrite keeps the existing file's mode.
 - **Timeouts.** Every await on something the server doesn't control (a provider, a mail server, a plugin call, a child process) has a wall-clock limit.
