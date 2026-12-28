@@ -257,7 +257,7 @@ pub async fn start_playback(
     if d.mode != PlayMode::Direct {
         // Before anything is reserved, probed or ended: a viewer whose pick is refused goes on
         // with the stream they have.
-        state.transcoder.check_conversion(&d)?;
+        state.transcoder.check_conversion(&d, false)?;
     }
     d.subtitle_offset_ms = req.subtitle_offset_ms;
 

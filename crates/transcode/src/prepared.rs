@@ -18,6 +18,12 @@ use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 use crate::hls::SegmentPlan;
+use crate::mp4::{self, Track};
+
+/// In a rendition's folder: what it holds, written last.
+pub const MANIFEST_FILE: &str = "prepared.json";
+/// A rendition's init segment, as in a session's folder.
+const INIT_FILE: &str = "init.mp4";
 
 /// The name of a source file's folder in the store: one path component.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -174,9 +180,101 @@ pub fn recipe(args: &[String], input: &Path, dir: &Path, plan: &SegmentPlan) -> 
         .collect()
 }
 
+/// Whether `text` goes into a folder name and into JSON as it is.
+fn is_plain(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// The value of `name` in a JSON object as this module writes them: one level, with plain
+/// strings, whole numbers and `null`.
+fn json_value<'a>(json: &'a str, name: &str) -> Option<&'a str> {
+    let inner = json.trim().strip_prefix('{')?.strip_suffix('}')?;
+    inner.split(',').find_map(|pair| {
+        let (key, value) = pair.split_once(':')?;
+        let key = key.trim().strip_prefix('"')?.strip_suffix('"')?;
+        (key == name).then_some(value.trim())
+    })
+}
+
+fn json_text<'a>(json: &'a str, name: &str) -> Option<&'a str> {
+    let text = json_value(json, name)?
+        .strip_prefix('"')?
+        .strip_suffix('"')?;
+    is_plain(text).then_some(text)
+}
+
+/// `prepared.json`: what a finished rendition's folder holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Manifest {
+    /// The rendition's id ([`crate::session::rendition_id`]).
+    pub rendition: String,
+    /// How it was made ([`recipe`]).
+    pub recipe: String,
+    /// How many segments it holds: `0.m4s` to the one before this.
+    pub segments: usize,
+}
+
+impl Manifest {
+    fn from_json(json: &str) -> Option<Self> {
+        Some(Self {
+            rendition: json_text(json, "rendition")?.to_owned(),
+            recipe: json_text(json, "recipe")?.to_owned(),
+            segments: json_value(json, "segments")?.parse().ok()?,
+        })
+    }
+}
+
+/// What the store holds under a rendition's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Stored {
+    /// The whole rendition, with the tracks of its init segment.
+    Complete(Vec<Track>),
+    /// Nothing.
+    Absent,
+    /// A folder that can't be served, and why.
+    Unusable(String),
+}
+
+/// Looks at `dir`, the folder a rendition with this id and recipe has in the store. It is
+/// served only as a whole: with a manifest that says so, of as many segments as the playback
+/// has, and an init segment.
+pub(crate) async fn stored(dir: &Path, rendition: &str, recipe: &str, segments: usize) -> Stored {
+    let json = match tokio::fs::read_to_string(dir.join(MANIFEST_FILE)).await {
+        Ok(json) => json,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Stored::Absent,
+        Err(e) => return Stored::Unusable(format!("cannot read {MANIFEST_FILE}: {e}")),
+    };
+    let Some(manifest) = Manifest::from_json(&json) else {
+        return Stored::Unusable(format!("cannot read {MANIFEST_FILE}"));
+    };
+    if manifest.segments != segments {
+        return Stored::Unusable(format!(
+            "it holds {} segments, and the playback has {segments}",
+            manifest.segments
+        ));
+    }
+    if manifest.rendition != rendition || manifest.recipe != recipe {
+        return Stored::Unusable(format!(
+            "it was made as {}",
+            folder_name(&manifest.rendition, &manifest.recipe)
+        ));
+    }
+    match tokio::fs::read(dir.join(INIT_FILE)).await {
+        Ok(init) => match mp4::parse_init(&init) {
+            tracks if tracks.is_empty() => Stored::Unusable(format!("{INIT_FILE} has no tracks")),
+            tracks => Stored::Complete(tracks),
+        },
+        Err(e) => Stored::Unusable(format!("cannot read {INIT_FILE}: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store_fixture::{put, write_segments};
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -295,5 +393,74 @@ mod tests {
             key_dir(Path::new("/store"), &key),
             Path::new("/store/Film (2001).mkv.1234")
         );
+    }
+
+    const MANIFEST: &str = "{\"rendition\":\"h264-480p-2000k-a1-aac2\",\"recipe\":\"0123456789abcdef\",\"segments\":1200}\n";
+
+    fn manifest() -> Manifest {
+        Manifest {
+            rendition: "h264-480p-2000k-a1-aac2".into(),
+            recipe: "0123456789abcdef".into(),
+            segments: 1200,
+        }
+    }
+
+    #[test]
+    fn a_manifest_is_read_only_as_it_is_written() {
+        assert_eq!(Manifest::from_json(MANIFEST), Some(manifest()));
+        // As another tool would write it.
+        let spaced = "{ \"segments\": 3,\n  \"recipe\": \"ab\", \"rendition\": \"copy-a1\" }";
+        assert_eq!(Manifest::from_json(spaced).map(|m| m.segments), Some(3));
+        for junk in [
+            "",
+            "{}",
+            "[]",
+            "{\"rendition\":\"a\",\"recipe\":\"b\"}",
+            "{\"rendition\":\"a\",\"recipe\":\"b\",\"segments\":-1}",
+            "{\"rendition\":\"../a\",\"recipe\":\"b\",\"segments\":1}",
+            "{\"rendition\":a,\"recipe\":\"b\",\"segments\":1}",
+        ] {
+            assert_eq!(Manifest::from_json(junk), None, "{junk}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_is_not_whole_is_not_served() {
+        let store = tempfile::tempdir().unwrap();
+        let dir = store.path().join("copy-a1.0000000000000000");
+        let look = async |segments| stored(&dir, "copy-a1", "0000000000000000", segments).await;
+        assert_eq!(look(2).await, Stored::Absent);
+        // Segments without a manifest: a making that was interrupted, under whatever name.
+        write_segments(&dir, 2);
+        assert_eq!(look(2).await, Stored::Absent);
+        std::fs::write(dir.join(MANIFEST_FILE), "{").unwrap();
+        assert!(matches!(look(2).await, Stored::Unusable(_)));
+
+        put(&dir, "copy-a1", "0000000000000000", 2, 2);
+        let Stored::Complete(tracks) = look(2).await else {
+            panic!("{:?}", look(2).await);
+        };
+        assert_eq!((tracks.len(), tracks[0].timescale), (1, 24_000));
+
+        // A playback with another number of segments, or one made another way, doesn't get it.
+        for segments in [1, 3] {
+            let other = look(segments).await;
+            assert!(
+                matches!(&other, Stored::Unusable(why) if why.contains("2 segments")),
+                "{other:?}"
+            );
+        }
+        for (rendition, recipe) in [
+            ("h264-360p-1000k-a1", "0000000000000000"),
+            ("copy-a1", "ffffffffffffffff"),
+        ] {
+            let other = stored(&dir, rendition, recipe, 2).await;
+            assert!(matches!(other, Stored::Unusable(_)), "{other:?}");
+        }
+
+        std::fs::write(dir.join(INIT_FILE), b"not an init segment").unwrap();
+        assert!(matches!(look(2).await, Stored::Unusable(_)));
+        std::fs::remove_file(dir.join(INIT_FILE)).unwrap();
+        assert!(matches!(look(2).await, Stored::Unusable(_)));
     }
 }

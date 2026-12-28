@@ -35,7 +35,12 @@ pub use hardware::{CodecSwitch, CodecUnavailable, GpuCaps, HardwareInfo, VideoCo
 pub use in_flight::InFlight;
 pub use nvenc::Nvenc;
 pub use session::{
-    FailureHook, RenditionInfo, SessionError, SessionInfo, SessionSpec, TranscodeConfig,
-    TranscodeFailure, TranscodeManager,
+    FailureHook, PlannedRendition, RenditionInfo, SessionError, SessionInfo, SessionSpec,
+    TranscodeConfig, TranscodeFailure, TranscodeManager,
 };
 pub use vaapi::Vaapi;
+
+/// A prepared rendition's folder written by hand, which `tests/prepared.rs` uses too.
+#[cfg(test)]
+#[path = "../tests/fixtures/store.rs"]
+mod store_fixture;
