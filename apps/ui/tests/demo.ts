@@ -97,3 +97,8 @@ export async function saidOnce(page: Page, what: string) {
   await expect(toasts(page), `${what}: no other toast`).toHaveCount(1);
   await expect(page.getByRole("alert").filter({ hasText: /\S/ }), `${what}: no error beside it`).toHaveCount(0);
 }
+
+/** The badge that says the server is a demo. */
+export const demoBadge = (page: Page) => page.getByText("Demo", { exact: true });
+/** The notice on Home that says what a demo is. */
+export const demoNotice = (page: Page) => page.getByRole("region", { name: "Welcome to the demo" });

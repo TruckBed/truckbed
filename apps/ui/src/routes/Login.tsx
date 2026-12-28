@@ -3,8 +3,8 @@ import { KeyRound } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { hasCode, isApiError } from "@/api/client";
-import { signedIn, useAuthOptions, useLogin, useMfaLogin, type MfaChallenge } from "@/api/queries";
+import { hasCode, isApiError, retryAfter } from "@/api/client";
+import { signedIn, useAuthOptions, useEnterDemo, useLogin, useMfaLogin, type MfaChallenge } from "@/api/queries";
 import { Button } from "@/components/Button";
 import { Field, Form, FormError, TextInput } from "@/components/Field";
 import { Notice } from "@/components/Notice";
@@ -18,7 +18,8 @@ import { AuthPage } from "./auth/AuthPage";
 
 /**
  * Sign in (DESIGN.md §11.1): username or email and password, then a second
- * step when the account has one (authenticator code, recovery code or passkey). Also the way to
+ * step when the account has one (authenticator code, recovery code or passkey). On a demo server the
+ * way in without an account comes first. Also the way to
  * the other signed-out pages: forgot password, create account, sign in with a passkey, and
  * "Sign in with a code" (quick connect), which comes first on TVs. Kept small: every signed-out
  * device loads it, TVs included; the passkey code loads only when a passkey button is pressed.
@@ -39,6 +40,7 @@ export function Login() {
 
   return (
     <AuthPage title={challenge ? t("auth.secondStepTitle") : t("auth.signInTitle")}>
+      {options?.demo && !challenge && <DemoEntry />}
       {tv && !challenge && quickConnect && (
         // 10-foot: typing a password with a remote is slow, so the code comes first (§12.4).
         <div className={s.alternatives}>
@@ -74,6 +76,35 @@ export function Login() {
         </div>
       )}
     </AuthPage>
+  );
+}
+
+/**
+ * A demo server's way in (`server.demo`): a press makes a visitor's account and signs in to it.
+ * Why it didn't is said under the button. Once the demo is closed there is nothing to press.
+ */
+function DemoEntry() {
+  const { t } = useTranslation();
+  const enter = useEnterDemo();
+  const closed = hasCode(enter.error, "demo_off");
+  const why = (e: unknown) => {
+    if (closed) return t("demo.closed");
+    if (hasCode(e, "demo_full")) return t("demo.full");
+    const wait = isApiError(e, 429) ? retryAfter(e) : null;
+    return wait ? t("demo.tooManyWait", { count: Math.max(1, Math.ceil(wait / 60)) }) : errorText(e);
+  };
+  return (
+    <div className={s.alternatives} data-demo-entry="">
+      {!closed && (
+        <Button variant="secondary" size="lg" loading={enter.isPending} onClick={() => enter.mutate()}>
+          {t("demo.enter")}
+        </Button>
+      )}
+      <p className={cx(s.lead, shared.live)} role="status">
+        {enter.error ? why(enter.error) : ""}
+      </p>
+      {!closed && <p className={s.divider}>{t("auth.or")}</p>}
+    </div>
   );
 }
 

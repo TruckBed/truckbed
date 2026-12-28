@@ -63,8 +63,15 @@ export const en = {
     restartTimeout: "The server didn't come back after restarting. Check that it's running, then reload this page.",
     unexpectedAnswer: "The server's answer wasn't one this app understands. Reload the page and try again.",
   },
-  /** A demo server (`server.demo`): what a visitor is told. */
+  /** A demo server (`server.demo`): the way in, and what a visitor is told. */
   demo: {
+    enter: "Try the demo",
+    full: "The demo is full right now. Try again in a few minutes.",
+    tooManyWait_one: "The demo was opened too often from here. Try again in {{count}} minute.",
+    tooManyWait_other: "The demo was opened too often from here. Try again in {{count}} minutes.",
+    closed: "The demo is closed. Sign in with an account instead.",
+    /** The badge by the server's name. */
+    badge: "Demo",
     readOnly: "The demo doesn't save changes",
   },
   /** The name a browser gives itself in your list of signed-in devices. */

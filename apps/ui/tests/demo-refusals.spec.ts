@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 import { DEMO_SHOTS, fakeVisitor, readOnly, readOnlyToast, saidOnce } from "./demo";
 import { fakeLog, installDirectShell, installFakeShell, leavePlayer, sessionOf } from "./fakePlayer";
 import { audit, openPlayer, setUp, showControls, signIn } from "./fixtures";
@@ -156,6 +156,62 @@ for (const { what, path, change } of CHANGES) {
     await saidOnce(page, what);
   });
 }
+
+// ---- the way in ---------------------------------------------------------------------------
+
+const enter = (page: Page) => page.getByRole("button", { name: "Try the demo" });
+
+/** The sign-in page of a demo server that answers `POST /auth/demo` with `answer`. */
+async function signInPage(page: Page, answer: (route: Route) => Promise<void>) {
+  await page.route("**/api/v1/auth/options", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...((await response.json()) as object), demo: true } });
+  });
+  const entries: unknown[] = [];
+  await page.route("**/api/v1/auth/demo", (route) => {
+    entries.push(route.request().postDataJSON());
+    return answer(route);
+  });
+  await page.goto("/");
+  await expect(enter(page)).toBeVisible();
+  return entries;
+}
+
+test("a full demo says so under its button, in a region that was there before", async ({ page }, info) => {
+  const entries = await signInPage(page, refuse(503, "demo_full", "the demo is full right now; try again in a few minutes"));
+  const said = page.locator("[data-demo-entry]").getByRole("status");
+  await expect(said).toHaveCount(1);
+  await expect(said).toBeEmpty();
+  await said.evaluate((el) => el.setAttribute("data-marked", ""));
+  await audit(page, "sign-in with the demo", { path: `${DEMO_SHOTS}/sign-in-${info.project.name}.png`, fullPage: false });
+  await enter(page).click();
+  await expect(said).toHaveText("The demo is full right now. Try again in a few minutes.");
+  await expect(said).toHaveAttribute("data-marked");
+  expect(entries).toEqual([{}]);
+  await expect(enter(page)).toBeEnabled();
+  await audit(page, "a full demo", { path: `${DEMO_SHOTS}/sign-in-full-${info.project.name}.png`, fullPage: false });
+});
+
+test("too many entries from one address say how long to wait", async ({ page }) => {
+  await signInPage(page, (route) => route.fulfill({ status: 429, headers: { "Retry-After": "540" }, json: { code: "too_many_requests", message: "too many attempts; try again in 540s" } }));
+  await enter(page).click();
+  await expect(page.locator("[data-demo-entry]").getByRole("status")).toHaveText("The demo was opened too often from here. Try again in 9 minutes.");
+  await expect(enter(page)).toBeEnabled();
+});
+
+test("a demo that was switched off says so, and its button goes", async ({ page }) => {
+  await signInPage(page, refuse(403, "demo_off", "this server can't be entered without an account"));
+  await enter(page).click();
+  await expect(page.locator("[data-demo-entry]").getByRole("status")).toHaveText("The demo is closed. Sign in with an account instead.");
+  await expect(enter(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+});
+
+test("a server that is no demo offers no way in without an account", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "Sign in with a code" })).toBeVisible();
+  await expect(enter(page)).toHaveCount(0);
+});
 
 // ---- the player on a server that doesn't convert video -------------------------------------
 

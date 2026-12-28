@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { latestQuery, useLibraries, useResume } from "@/api/queries";
 import { Button } from "@/components/Button";
+import { DemoNotice } from "@/components/DemoNotice";
 import { MediaCard, ResumeCard } from "@/components/MediaCard";
 import { NoLibraries } from "@/components/NoLibraries";
 import { Page } from "@/components/Page";
@@ -14,7 +15,17 @@ import { EmptyState, ErrorState } from "@/components/States";
 import { useCan } from "@/lib/session";
 import s from "./Home.module.css";
 
+/** Home, under a demo's notice for a visitor who hasn't closed it: in the same place whatever Home shows. */
 export function Home() {
+  return (
+    <>
+      <DemoNotice />
+      <Rows />
+    </>
+  );
+}
+
+function Rows() {
   const { t } = useTranslation();
   const libraries = useLibraries();
   const resume = useResume();

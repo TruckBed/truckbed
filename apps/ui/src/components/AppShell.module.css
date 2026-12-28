@@ -136,6 +136,28 @@ html[data-tv] .column {
   --logo-max-w: 7rem;
 }
 
+/* The sidebar's head for a demo's visitor: beside the server's mark and name (under them while the
+   sidebar is collapsed) the badge that says it is a demo. */
+.brandRow {
+  display: flex;
+  align-items: center;
+  margin-block-end: var(--space-4);
+}
+
+.brandRow .brand {
+  min-inline-size: 0;
+  margin-block-end: 0;
+}
+
+.collapsed .brandRow {
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.demo {
+  flex: none;
+}
+
 .brandName {
   min-inline-size: 0;
   overflow: hidden;

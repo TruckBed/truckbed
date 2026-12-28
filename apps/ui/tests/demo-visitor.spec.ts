@@ -1,14 +1,75 @@
-import { expect } from "@playwright/test";
-import { DEMO_SHOTS, fakeVisitor, OWN_PAGES, SERVER_PAGES } from "./demo";
+import { expect, type Page } from "@playwright/test";
+import { DEMO_SHOTS, demoBadge, demoNotice, fakeVisitor, OWN_PAGES, SERVER_PAGES } from "./demo";
+import { audit, signIn, trackErrors } from "./fixtures";
 import { isPhone, noAccess, row, serverNav } from "./roles";
 import { test } from "./test";
 import { idle, opened, settled } from "./wait";
 
 /**
- * What a demo's visitor sees, at every size (DESIGN.md §2.4): the pages the server answers them and
- * none it doesn't, with every control on them. The visitor is a fake (demo.ts), held against the
- * server's own answers by demo.alone.spec.ts.
+ * What a demo's visitor sees, at every size (DESIGN.md §2.4, §5.1): that it is a demo, the pages
+ * the server answers them and none it doesn't, with every control on them. The visitor is a fake
+ * (demo.ts), held against the server's own answers by demo.alone.spec.ts.
  */
+
+const home = (page: Page) => page.getByRole("heading", { name: /Recently added/ }).first();
+
+test("the shell says Demo beside the server's name, wide, collapsed, on a page below another and in text", async ({ page }, info) => {
+  await fakeVisitor(page);
+  await page.goto("/");
+  await expect(home(page)).toBeVisible();
+  await expect(demoBadge(page)).toBeVisible();
+  await expect(demoBadge(page)).toBeInViewport({ ratio: 1 });
+  await settled(page);
+  await page.screenshot({ path: `${DEMO_SHOTS}/shell-${info.project.name}.png` });
+  if (isPhone(page)) {
+    // The name gives way to the way back on a page below another; the badge stays.
+    await page.goto("/settings/display");
+    await expect(page.getByRole("link", { name: "Back to My settings" })).toBeVisible();
+    await expect(demoBadge(page)).toBeInViewport({ ratio: 1 });
+    return;
+  }
+  const sidebar = page.getByRole("complementary", { name: "Navigation" });
+  await expect(sidebar.getByText("Demo", { exact: true })).toBeVisible();
+  // The other of the two widths.
+  await sidebar.getByRole("button", { name: /^(Collapse|Expand) sidebar$/ }).click();
+  await expect(demoBadge(page)).toBeVisible();
+  const [badge, bar] = [(await demoBadge(page).boundingBox())!, (await sidebar.boundingBox())!];
+  expect(badge.x).toBeGreaterThanOrEqual(bar.x);
+  expect(badge.x + badge.width, "inside the sidebar").toBeLessThanOrEqual(bar.x + bar.width);
+  await settled(page);
+  await page.screenshot({ path: `${DEMO_SHOTS}/shell-other-width-${info.project.name}.png` });
+});
+
+test("an account that is no visitor sees no badge and no notice", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/");
+  await expect(home(page)).toBeVisible();
+  await settled(page);
+  await expect(demoBadge(page)).toHaveCount(0);
+  await expect(demoNotice(page)).toHaveCount(0);
+});
+
+test("the notice on Home says what a demo is and what is kept, and goes for good", async ({ page }, info) => {
+  const errors = trackErrors(page);
+  await fakeVisitor(page);
+  await page.goto("/");
+  await expect(home(page)).toBeVisible();
+  const notice = demoNotice(page);
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("Changes to the server aren't saved.");
+  await expect(notice).toContainText("Your watch history, playlists and preferences are your own. They're deleted about 24 hours after your last visit, or sooner when the demo is full.");
+  await expect(notice).toContainText("Until then the server also keeps your browser's name and the address you played from.");
+  await audit(page, "Home with the notice", { path: `${DEMO_SHOTS}/home-notice-${info.project.name}.png`, fullPage: false });
+  const saved = page.waitForRequest((r) => r.method() === "PATCH" && r.url().endsWith("/api/v1/me/preferences"));
+  // Reached and pressed with the keys a remote has.
+  await notice.getByRole("button", { name: "Got it" }).focus();
+  await page.keyboard.press("Enter");
+  expect((await saved).postDataJSON()).toEqual({ disclosure: { demoNotice: false } });
+  await expect(notice).toHaveCount(0);
+  // Focus is somewhere a remote can go on from, not lost with the button.
+  await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+  expect(errors).toEqual([]);
+});
 
 test("a visitor's settings: no profile and no security page, and a way to sign out at every size", async ({ page }, info) => {
   await fakeVisitor(page);
@@ -176,4 +237,22 @@ test("what only a plugin, the server's folders or a metadata search would answer
   await expect(page.getByText(/^Fix match/)).toHaveCount(0);
   await idle(page);
   expect(asked, "hidden reads that went out").toEqual([]);
+});
+
+test("the sign-in page of a demo server offers the way in, first and reachable without a pointer", async ({ page }, info) => {
+  await page.route("**/api/v1/auth/options", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...((await response.json()) as object), demo: true } });
+  });
+  await page.goto("/");
+  const enter = page.getByRole("button", { name: "Try the demo" });
+  await expect(enter).toBeInViewport({ ratio: 1 });
+  await audit(page, "sign-in with the demo");
+  const [demo, form] = [(await enter.boundingBox())!, (await page.getByLabel("Username or email").boundingBox())!];
+  expect(demo.y, "above the form").toBeLessThan(form.y);
+  // From the form: a remote's arrow on a TV, where the code's button is on the way; Tab elsewhere.
+  await page.getByLabel("Username or email").focus();
+  const back = info.project.name === "tv" ? "ArrowUp" : "Shift+Tab";
+  for (let press = 0; press < 3 && !(await enter.evaluate((el) => el === document.activeElement)); press++) await page.keyboard.press(back);
+  await expect(enter).toBeFocused();
 });

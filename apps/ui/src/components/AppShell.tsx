@@ -26,11 +26,12 @@ import { openOverlay, useGlobalOverlay, useGlobalShortcuts } from "@/lib/globalS
 import { useBrand } from "@/lib/branding";
 import { hasPreviousEntry, isPreviousEntry } from "@/lib/historyTrail";
 import { useCurrentPage, usePageParent, type PageParent } from "@/lib/pageTitle";
-import { useCan, useHolds, usePlaylistsOn } from "@/lib/session";
+import { useCan, useHolds, usePlaylistsOn, useUser } from "@/lib/session";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { platform } from "@/platform";
 import type { ShellTab, ShellTabBar } from "@/platform/bridge";
 import { AccountButton } from "./AccountButton";
+import { Badge } from "./Badge";
 import { Optional } from "./Boundary";
 import { IconButton } from "./Button";
 import { Icon } from "./Icon";
@@ -132,6 +133,24 @@ function Brand({ collapsed, wide }: { collapsed?: boolean; wide?: boolean }) {
   );
 }
 
+/** By the server's name, for a demo's visitor: where they are, on every page and at every size (DESIGN.md §5.1). */
+function DemoBadge() {
+  const { t } = useTranslation();
+  return useUser().visitor ? <Badge className={s.demo}>{t("demo.badge")}</Badge> : null;
+}
+
+/** The sidebar's head: the brand, with the badge for a demo's visitor. */
+function SidebarBrand({ collapsed }: { collapsed: boolean }) {
+  const { visitor } = useUser();
+  if (!visitor) return <Brand collapsed={collapsed} />;
+  return (
+    <div className={s.brandRow}>
+      <Brand collapsed={collapsed} />
+      <DemoBadge />
+    </div>
+  );
+}
+
 function SideLink({
   to,
   icon,
@@ -177,7 +196,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   const pluginPages = usePluginPages();
   return (
     <aside className={s.sidebar} aria-label={t("nav.sidebar")}>
-      <Brand collapsed={collapsed} />
+      <SidebarBrand collapsed={collapsed} />
       <nav aria-label={t("nav.main")} className={s.sideNav}>
         <ul className={s.sideList}>
           <SideLink to="/" end icon={House} label={t("nav.home")} collapsed={collapsed} />
@@ -282,6 +301,7 @@ function TopBar({ phone }: { phone: boolean }) {
   return (
     <header className={s.topbar}>
       {back ? <BackLink parent={back} /> : phone && <Brand collapsed wide />}
+      {phone && <DemoBadge />}
       <nav className={s.crumbs} aria-label={t("nav.breadcrumb")}>
         {crumbs.length > 0 && !back && (
           <ol className={s.crumbList}>
