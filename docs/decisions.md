@@ -144,9 +144,9 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **Decision:** `server.local_networks`, a list of address ranges, decides which streams are remote. Default: the private IPv4 ranges, loopback, link-local and IPv6 unique-local. It applies when saved.
 - **Not in the default:** `100.64.0.0/10`. Carriers use it as well as overlay VPNs, so an owner whose VPN uses it adds it.
 - **A playback is local or remote for its whole life**, by the address it started from. A playback whose address isn't known is remote. A change of quality, audio or subtitles keeps what the playback was.
-- **Remote stream count:** a role says how many remote playbacks one of its accounts may run at once (0 for no limit; the Admin role has none). One more is refused with 429 `remote_stream_limit`. A stream that replaces the caller's own (`replacesSession`) doesn't count twice.
+- **Remote stream count:** a role says how many remote playbacks one of its accounts may run at once (0 for no limit; the Admin role has none). One more is refused with 429 `remote_stream_limit`. A start that replaces the caller's own remote stream (`replacesSession`) adds none and is never refused.
 - **Remote bitrate limit:** `playback.remote_max_bitrate_mbps`, 0 for none. It caps what a remote client may be sent, like the client's own limit: a file above it is converted, and an adaptive stream offers no rendition above it.
-- **Total rate:** `playback.remote_total_bitrate_mbps` holds what all remote playbacks are sent together *(planned, [decision](#a-total-rate-for-remote-streams))*.
+- **Total rate:** `playback.remote_total_bitrate_mbps` holds what all remote playbacks are sent together ([decision](#a-total-rate-for-remote-streams)).
 - **Rejected:** fixed private ranges (a VPN or a routed network couldn't be counted as local), limits on every stream alike, and a bitrate limit per role.
 - **Consequences:** the client's address comes from the same trusted-proxy handling as the sign-in throttle. The count is checked and taken in one step, like the transcode slots.
 
@@ -154,15 +154,15 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 
 *2026-12-25*
 
-- **Decision** *(planned)*: `playback.remote_total_bitrate_mbps` is the most video the server sends to all [remote](#local-and-remote-networks) playbacks together, a rate the owner sets. 0 is no limit. It applies when saved.
-- **A meter holds it** *(planned)*: the bytes of video segments, and of files played as they are, pass one meter at that rate on their way to remote playbacks. Playlists, subtitles, artwork, the API and local playbacks don't.
-- **Each playback has a meter of its own** *(planned)* at twice its bitrate, with ten seconds' worth let through at once. A start or a seek isn't slowed, and one client can't take the whole total by fetching a file as fast as the line allows.
-- **Viewers meet a slower connection, not a message** *(planned)*: every remote stream slows alike. Auto steps down, a fixed quality buffers, and a file played as it is moves to a stream with lower qualities, [as on any slow link](#quality-switching-works-like-youtubes).
-- **A start is refused when one more stream wouldn't get a watchable share** *(planned)*: the total gives one place per 2.5 Mbit/s (enough for 480p). With none left the answer is 503 `remote_rate_limit` with `Retry-After`, and the player says so and offers Try again.
-- **Counted and taken in one step** *(planned)*, together with the account's own remote place. A stream that replaces the caller's own doesn't count twice, and a paused playback keeps its place.
+- **Decision:** `playback.remote_total_bitrate_mbps` is the most video the server sends to all [remote](#local-and-remote-networks) playbacks together, a rate the owner sets. 0 is no limit. It applies when saved.
+- **A meter holds it:** the bytes of video segments, and of files played as they are, pass one meter at that rate on their way to remote playbacks. Playlists, subtitles, artwork, the API and local playbacks don't.
+- **Each playback has a meter of its own** at twice its bitrate (at least 4 Mbit/s), with ten seconds' worth let through at once. A start or a seek isn't slowed, and one client can't take the whole total by fetching a file as fast as the line allows. A change of stream keeps the meter and what it has saved up. A playback whose bitrate isn't known has none.
+- **Viewers meet a slower connection, not a message:** every remote stream slows alike. Auto steps down, a fixed quality buffers, and a file played as it is moves to a stream with lower qualities, [as on any slow link](#quality-switching-works-like-youtubes).
+- **A start is refused when one more stream wouldn't get a watchable share:** the total gives one place per 2.5 Mbit/s (enough for 480p), and at least one. With none left the answer is 503 `remote_rate_limit` with `Retry-After`, before the stream it would replace ends. The player says so and offers Try again *(planned)*.
+- **Counted and taken in one step,** together with the account's own remote place. A paused playback keeps its place. A start that replaces the caller's own remote stream adds none: neither limit refuses it, also after one was lowered below what is running.
 - **Why:** the limit per stream and the count per account don't bound what a server sends in all. An owner with a small uplink, or a line shared with other services, needs the sum held.
 - **Rejected:** adding up declared bitrates without a meter (a client that fetches files directly isn't held); a lower ceiling for each later stream (latecomers keep it after the server empties); a queue; shaping outside the server (the API slows too, and nobody is told).
-- **Consequences** *(planned)*: the 2.5 Mbit/s per place is a constant, not a setting. With the setting at 0 nothing is metered and no place is counted.
+- **Consequences:** the 2.5 Mbit/s per place is a constant, not a setting. With the setting at 0 nothing is metered and no place is counted. A smaller total ends no stream: new ones are refused until enough have ended. A share is a response's, so a client with several requests at once gets several until its own meter holds it.
 
 ### Branding
 

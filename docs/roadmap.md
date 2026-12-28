@@ -29,9 +29,6 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 **Wave 2**
 - **The screenshot command** (`dev/truckbed`, `docs/screenshots/`, `README.md`): `dev/truckbed screenshots` builds the library with stand-ins, fills a throwaway server and captures the README's images. Two runs in a row stay inside the threshold. It waits until [the library's content](#the-demo-library) is settled.
 
-**Wave 3**
-- **A total rate for remote streams** (a meter module in `crates/api`, `crates/api/src/playbacks.rs`, the two places video leaves, `playback.remote_total_bitrate_mbps`): the meter, the places and 503 `remote_rate_limit`. Its tests run on a paused clock.
-
 **Wave 4**
 - **The demo in the web UI** (`apps/ui`, `DESIGN.md`): "Try the demo", the badge and the notice, one toast for a refused change, and the player's notices for `conversion_off` and `remote_rate_limit`. A spec of its own switches demo mode on and restores it.
 - **`truckbed-server prepare`** (`crates/server`, `start_playback`, `transcoding.prepared_dir`): the command, the list of request shapes, and the wiring to [the store in `crates/transcode`](#qualities-made-ahead-of-time). After `prepare`, every listed request plays with both caps at 0.
@@ -44,7 +41,7 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 - **The `:edge` image** (`.github/workflows/ci.yml`): any time.
 - **The weekly screenshots job** (a workflow of its own): after the screenshot command.
 
-**A demo can go live without `prepare`,** once visitors, the total rate, the UI and `:edge` are merged. It plays files as they are. A quality pick is refused and says so, and Netflix's two titles stay out ([why](#the-demo-library)).
+**A demo can go live without `prepare`,** once the UI and `:edge` are merged. It plays files as they are. A quality pick is refused and says so, and Netflix's two titles stay out ([why](#the-demo-library)).
 
 **After each wave:** `dev/truckbed codegen` and the check on the merged tree, the *(planned)* marks removed from the decisions the wave built, and its lines deleted here.
 
@@ -246,7 +243,7 @@ What is still open in features that are built: paths nobody has tried, known lim
 
 ### Stream limits and transcode caps
 
-Decisions: [slots](decisions.md#transcode-slots), [local and remote](decisions.md#local-and-remote-networks). Settings: [local networks](settings.md#local-networks), [remote bitrate](settings.md#bitrate-limit-for-remote-streams), [conversions at once](settings.md#conversions-at-once).
+Decisions: [slots](decisions.md#transcode-slots), [local and remote](decisions.md#local-and-remote-networks), [total rate](decisions.md#a-total-rate-for-remote-streams). Settings: [local networks](settings.md#local-networks), [remote bitrate](settings.md#bitrate-limit-for-remote-streams), [total rate](settings.md#total-rate-for-remote-streams), [conversions at once](settings.md#conversions-at-once).
 
 - A graphics-card encoder falling back to software in mid-session is covered by a unit test of the slots only, not on a real card.
 - The two API tests that start playbacks at once use a stand-in ffmpeg script and run on Unix only.
@@ -254,6 +251,12 @@ Decisions: [slots](decisions.md#transcode-slots), [local and remote](decisions.m
 - With conversion off (a cap of 0), a file that has to be repackaged is refused with `conversion_off` until the scan has indexed its keyframes: without the index its video would be converted. The answer says the choice needs conversion, not that the file isn't ready yet.
 - A cap of 0 is tested with the software encoder and stand-in ffmpeg scripts, not on a real card.
 - Read in the code, not tried: the web player shows its general error when a pick is refused with `conversion_off`, and that error's "Try a lower quality" is refused again. Its notice is part of the [demo plan](#demo-server-and-scripted-screenshots-planned).
+- The total rate hasn't been tried with real players. Expected, not measured: players with full buffers pause, the others see more than their lasting share, and Auto steps up and down for a while.
+- Under the total rate a share is a response's, not a playback's: a client with several requests at once gets several until its own meter holds it.
+- One stream alone gets less than a total above about 500 Mbit/s (618 of 1000 measured): the timer ticks in milliseconds. Several together reach it.
+- A stream whose playback has ended (a request that was waiting for its segment) passes the total's meter alone, a local one too.
+- A start refused for the total rate is logged as an error, as every 503 is.
+- Read in the code, not tried: the web player shows `remote_rate_limit` as its general failure, with the server's sentence under Details, also for a refused change whose stream is still running. Its notice is part of the [demo plan](#demo-server-and-scripted-screenshots-planned).
 
 ### Hardware codec switches
 
