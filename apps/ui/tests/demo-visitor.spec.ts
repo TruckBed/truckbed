@@ -90,6 +90,7 @@ test("a visitor's settings: no profile and no security page, and a way to sign o
     return;
   }
   await page.goto("/");
+  await expect(home(page)).toBeVisible();
   await page.getByRole("button", { name: /^Account: / }).click();
   const menu = page.getByRole("menu");
   await opened(menu);
