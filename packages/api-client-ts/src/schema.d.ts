@@ -4416,7 +4416,10 @@ export interface components {
             chapters: components["schemas"]["ChapterDto"][];
             /** Format: int64 */
             durationMs?: number | null;
-            /** @description Encoder used for re-encoded video (`software`, `vaapi`, `nvenc`). */
+            /**
+             * @description Encoder used for re-encoded video (`software`, `vaapi`, `nvenc`), or `prepared` for
+             *     one that was made ahead of time.
+             */
             encoder?: string | null;
             /** Format: int64 */
             fileId: number;
@@ -4449,7 +4452,8 @@ export interface components {
              * @description Stream with qualities to switch between (ABR) rather than the file as it is: never
              *     direct play, and re-encoded when the copied video's lower renditions would change the
              *     codec for a client without `codecSwitch`. For a player that keeps running out of
-             *     buffer. Ignored when the server offers one rendition per playback.
+             *     buffer. Ignored when the server offers one rendition per playback; a file with
+             *     qualities made ahead of time gets it when at least two renditions would be offered.
              */
             adaptive?: boolean;
             /**

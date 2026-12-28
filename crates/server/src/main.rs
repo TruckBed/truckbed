@@ -36,6 +36,34 @@ enum Command {
     Settings,
     /// Exit 0 if a server is answering on the configured bind address (container HEALTHCHECK).
     Healthcheck,
+    /// Make the qualities of the videos under the given folders ahead of time.
+    ///
+    /// They go into the folder `transcoding.prepared_dir` names, where a server with the
+    /// same settings finds them and plays them without converting anything. Every quality,
+    /// audio track and image subtitle the web player can ask for is made, one at a time,
+    /// and what is there already is left as it is. Exits with 1 if a making failed.
+    ///
+    /// Run it with the settings and the environment the server runs with, and one at a
+    /// time. It never touches the server's database, so the server may be running.
+    Prepare {
+        /// List what isn't there yet and make nothing. Exits with 1 if anything is missing.
+        #[arg(long, conflicts_with_all = ["dry_run", "prune"])]
+        check: bool,
+        /// List every quality the folders need, each with the room it takes at most.
+        /// Makes and writes nothing.
+        #[arg(long, conflicts_with = "prune")]
+        dry_run: bool,
+        /// Remove what the store holds beyond what the folders need: what a stopped run
+        /// left half made, qualities nothing asks for any more, and the qualities of files
+        /// that are gone. Give every library folder: a file under none of them counts as
+        /// gone. A folder that isn't there or holds no video is refused, and nothing is
+        /// removed.
+        #[arg(long)]
+        prune: bool,
+        /// The library folders.
+        #[arg(required = true)]
+        folders: Vec<PathBuf>,
+    },
 }
 
 /// The stack every command runs on. Building the API's router needs more than the 1 MiB that
@@ -93,6 +121,36 @@ fn run() -> anyhow::Result<()> {
             tokio::runtime::Runtime::new()?.block_on(truckbed_server::healthcheck(
                 truckbed_server::probe_addr(bind),
             ))
+        }
+        Command::Prepare {
+            check,
+            dry_run,
+            prune,
+            folders,
+        } => {
+            use truckbed_server::prepare::{self, Mode};
+            let (dirs, loaded) = load()?;
+            // The listing goes to stdout, so the log goes to stderr.
+            tracing_subscriber::fmt()
+                .with_writer(std::io::stderr)
+                .with_env_filter(prepare::log_filter(&loaded.settings.get()))
+                .init();
+            for warning in &loaded.warnings {
+                tracing::warn!("{warning}");
+            }
+            let mode = match (check, dry_run, prune) {
+                (true, _, _) => Mode::Check,
+                (_, true, _) => Mode::DryRun,
+                (_, _, true) => Mode::Prune,
+                _ => Mode::Make,
+            };
+            let runtime = tokio::runtime::Runtime::new()?;
+            let well = runtime.block_on(prepare::run(&dirs, &loaded.settings, mode, &folders))?;
+            runtime.shutdown_timeout(Duration::from_secs(5));
+            if !well {
+                std::process::exit(1);
+            }
+            Ok(())
         }
         Command::Serve => {
             let (dirs, loaded) = load()?;

@@ -1,5 +1,7 @@
-# A public demo server that shows the freely licensed films of dev/demo. It plays files as they are
-# or repackaged, never converts, and asks nothing of TMDB. Visitors enter without an account:
+# A public demo server that shows the freely licensed films of dev/demo. It never converts while
+# it plays: a file is played as it is or repackaged, and its other qualities, audio tracks and
+# image subtitles come from ./state/prepared, where the `prepare` service below makes them once.
+# It asks nothing of TMDB. Visitors enter without an account:
 # demo.env turns demo mode on ("Demo mode" in docs/settings.md). An app enters with
 # POST /api/v1/auth/demo; the button on the sign-in page is *(planned)*.
 #
@@ -9,15 +11,25 @@
 #   3. dev/demo/build-library.sh docker/demo/state/media --films
 #      It prints the films' size before it fetches them. The two HDR films are left out: they need
 #      converting, which this server doesn't do.
-#   4. docker compose -f docker/demo/compose.yaml up -d --wait
+#   4. mkdir -p docker/demo/state/prepared docker/demo/state/config docker/demo/state/cache
+#      docker compose -f docker/demo/compose.yaml run --rm prepare
+#      It makes the films' qualities ("Qualities made ahead of time" in docs/settings.md) and
+#      prints a line for each. This takes processor time and disk space; `prepare --dry-run`
+#      in place of `prepare` lists them with their sizes first. The server starts without them
+#      too: a quality that isn't there is refused, and the film plays as it is.
+#   5. docker compose -f docker/demo/compose.yaml up -d --wait
 #      It returns when the server is healthy.
-#   5. Point the reverse proxy's host name at 127.0.0.1:8420, over HTTPS. It has to pass the
+#   6. Point the reverse proxy's host name at 127.0.0.1:8420, over HTTPS. It has to pass the
 #      visitor's address in X-Forwarded-For and must not buffer responses. docs/settings.md says
 #      what the server expects under "Trusted proxies", "HTTPS-only sign-in cookie", "Public
 #      address" and "Local networks".
-#   6. Open the address in a browser and set the server up, with the setup token that
+#   7. Open the address in a browser and set the server up, with the setup token that
 #      docker compose -f docker/demo/compose.yaml logs
 #      shows. Add two libraries: Movies with /media/movies, and Shows with /media/shows.
+#
+# After the library, the image or a transcoding setting changes, run step 4 again: it makes what
+# is missing and leaves the rest. The server may be running. `prepare --prune` with the same
+# folders then removes what nothing asks for any more.
 name: truckbed-demo
 services:
   truckbed:
@@ -44,3 +56,26 @@ services:
       # On disk, not on a RAM disk as in docker/compose.yaml: converted subtitles and resized
       # images are kept here too, and survive a restart this way.
       - ./state/cache:/cache
+      # The qualities made ahead of time. The server only reads them.
+      - ./state/prepared:/prepared:ro
+
+  # Makes the qualities the server reads from /prepared. It runs only when asked for (step 4),
+  # ends when it is done, and needs what the server has: the same image, so that both make a
+  # quality the same way, the same two env files and the same settings file.
+  prepare:
+    profiles: ["prepare"]
+    image: ghcr.io/foreverfreed/truckbed:edge
+    env_file:
+      - demo.env
+      - local.env
+    environment:
+      # As for the server: the user ./state belongs to.
+      PUID: "1000"
+      PGID: "1000"
+    volumes:
+      - ./state/config:/config:ro  # the settings the dashboard saved; nothing is written
+      - ./state/media:/media:ro
+      - ./state/cache:/cache       # its work folder, beside the server's, removed at the end
+      - ./state/prepared:/prepared # written here
+    # Every library folder: `--prune` removes the qualities of files under none of them.
+    command: ["truckbed-server", "prepare", "/media/movies", "/media/shows"]

@@ -34,6 +34,7 @@ pub mod pacing;
 pub mod playbacks;
 pub mod routes;
 pub mod state;
+pub mod stream_plan;
 pub mod stream_tokens;
 
 pub use error::{ApiError, ApiResult};

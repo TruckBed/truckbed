@@ -37,6 +37,7 @@ mod paused;
 mod playlists;
 mod plugins;
 mod preferences;
+mod prepared;
 mod reach;
 mod revocation;
 mod roles;

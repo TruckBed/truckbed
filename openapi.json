@@ -15884,7 +15884,7 @@
               "string",
               "null"
             ],
-            "description": "Encoder used for re-encoded video (`software`, `vaapi`, `nvenc`)."
+            "description": "Encoder used for re-encoded video (`software`, `vaapi`, `nvenc`), or `prepared` for\none that was made ahead of time."
           },
           "fileId": {
             "type": "integer",
@@ -15935,7 +15935,7 @@
         "properties": {
           "adaptive": {
             "type": "boolean",
-            "description": "Stream with qualities to switch between (ABR) rather than the file as it is: never\ndirect play, and re-encoded when the copied video's lower renditions would change the\ncodec for a client without `codecSwitch`. For a player that keeps running out of\nbuffer. Ignored when the server offers one rendition per playback."
+            "description": "Stream with qualities to switch between (ABR) rather than the file as it is: never\ndirect play, and re-encoded when the copied video's lower renditions would change the\ncodec for a client without `codecSwitch`. For a player that keeps running out of\nbuffer. Ignored when the server offers one rendition per playback; a file with\nqualities made ahead of time gets it when at least two renditions would be offered."
           },
           "audioStreamIndex": {
             "type": [

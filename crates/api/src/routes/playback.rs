@@ -12,10 +12,12 @@ use truckbed_core::events::Event;
 use truckbed_core::model::{Permission, StreamKind};
 use truckbed_db::{items, media};
 use truckbed_transcode::decision::{
-    self, AudioPlan, BurnSource, ClientCapabilities, PlayMode, Reason, VideoPlan,
+    AudioPlan, BurnSource, ClientCapabilities, Decision, PlayMode, Reason, VideoPlan,
 };
+use truckbed_transcode::prepared;
+use truckbed_transcode::session::{PREPARED_ENCODER, rendition_id};
 use truckbed_transcode::subtitles::{self, SubtitleKey, SubtitleTrack};
-use truckbed_transcode::{SessionInfo, SessionSpec};
+use truckbed_transcode::{PlannedRendition, SessionInfo};
 use utoipa::ToSchema;
 
 use super::items::{serve_file, visible_item};
@@ -27,15 +29,11 @@ use crate::extract::{Json, Path};
 use crate::pacing::paced;
 use crate::playbacks::{NewPlayback, NoPlace, Playback, Playbacks, RemotePlace, finish};
 use crate::state::{AnyArea, AppState, CurrentUser, ManageUsers, SeesUsers};
+use crate::stream_plan;
 
 /// Seconds after which a start the total rate for remote streams had no place for is worth
 /// another try, as `Retry-After`: as long as for one that found every conversion slot taken.
 const REMOTE_RATE_RETRY: HeaderValue = HeaderValue::from_static("30");
-
-/// HDR that is converted without GPU tone-mapping is tone-mapped on the CPU: re-encode at most
-/// this high, or the encoder can't keep up with playback (1080p x264 on one core
-/// still runs ahead of realtime).
-const CPU_TONEMAP_MAX_HEIGHT: u32 = 1080;
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -63,7 +61,8 @@ pub struct PlaybackRequest {
     /// Stream with qualities to switch between (ABR) rather than the file as it is: never
     /// direct play, and re-encoded when the copied video's lower renditions would change the
     /// codec for a client without `codecSwitch`. For a player that keeps running out of
-    /// buffer. Ignored when the server offers one rendition per playback.
+    /// buffer. Ignored when the server offers one rendition per playback; a file with
+    /// qualities made ahead of time gets it when at least two renditions would be offered.
     #[serde(default)]
     pub adaptive: bool,
     /// What the client can play.
@@ -104,7 +103,8 @@ pub struct PlaybackInfo {
     pub subtitles: Vec<SubtitleTrack>,
     /// The file's chapters, in playback order.
     pub chapters: Vec<ChapterDto>,
-    /// Encoder used for re-encoded video (`software`, `vaapi`, `nvenc`).
+    /// Encoder used for re-encoded video (`software`, `vaapi`, `nvenc`), or `prepared` for
+    /// one that was made ahead of time.
     pub encoder: Option<String>,
     /// When asked for (`streamToken: true`): add `?st=<token>` (or `&st=`) to `url` and the
     /// subtitle URLs. Valid for this playback's URLs only (its HLS session, or the file for
@@ -229,43 +229,65 @@ pub async fn start_playback(
     } else {
         0
     };
-    let mut height_cap = match (state.max_transcode_height, req.preferred_max_height) {
-        (Some(a), Some(b)) => Some(a.min(b.max(144))),
-        (a, b) => a.or(b.map(|h| h.max(144))),
+    let source = stream_plan::Source {
+        file: &file,
+        streams: &streams,
+        keyframes: keyframes.as_deref(),
     };
-    // Tone-mapping HDR on the CPU (AMD GPUs, and NVIDIA ones where OpenCL doesn't work) costs
-    // several times a plain encode, so a 4K one can't keep up with playback. Cap it.
-    let source_hdr = streams
-        .iter()
-        .find(|s| s.kind == Some(StreamKind::Video))
-        .is_some_and(|s| s.hdr.is_some());
-    let gpu_tonemap = state.hardware.gpu.as_ref().is_some_and(|c| c.tonemap);
-    if source_hdr && !gpu_tonemap {
-        height_cap = Some(height_cap.unwrap_or(u32::MAX).min(CPU_TONEMAP_MAX_HEIGHT));
-    }
-    let mut d = decision::decide(
-        &file,
-        &streams,
-        &req.capabilities,
-        &decision::Request {
-            audio_index: req.audio_stream_index,
-            burn_subtitle: burn,
-            force_transcode: req.force_transcode,
-            adaptive: req.adaptive && state.transcoder.renditions_per_playback() > 1,
-            has_keyframes: keyframes.as_ref().is_some_and(|k| !k.is_empty()),
-            max_transcode_height: height_cap,
-            remote_max_bitrate: remote
-                .then(|| state.playbacks.policy().remote_max_bitrate())
-                .flatten(),
-        },
-    )?;
+    let asked = stream_plan::Asked {
+        capabilities: &req.capabilities,
+        audio_stream_index: req.audio_stream_index,
+        burn_subtitle: burn,
+        subtitle_offset_ms: req.subtitle_offset_ms,
+        preferred_max_height: req.preferred_max_height,
+        force_transcode: req.force_transcode,
+    };
+    let server = stream_plan::Server::of(
+        state.max_transcode_height,
+        &state.hardware,
+        remote
+            .then(|| state.playbacks.policy().remote_max_bitrate())
+            .flatten(),
+    );
+    let start = stream_plan::Start {
+        user_id: current.user.id,
+        item_id: id,
+        start_ms: req.start_ms,
+    };
+    // Where the store of prepared qualities has a folder for the file, the playback is planned
+    // with what that folder holds. Without a store nothing is looked up.
+    let folder = stream_plan::Folder::of(&state.transcoder, &file).await;
+    let (plan, stored) = match &folder {
+        Some(folder) => {
+            let offered = stream_plan::Counted::Offered;
+            let stored = folder
+                .plan(source, &asked, req.adaptive, &server, &start, offered)
+                .await
+                .map_err(|e| match e {
+                    stream_plan::PlanError::Decision(e) => ApiError::from(e),
+                    stream_plan::PlanError::Session(e) => ApiError::from(e),
+                })?;
+            (stored.plan, stored.session)
+        }
+        None => {
+            let adaptive = req.adaptive && state.transcoder.renditions_per_playback() > 1;
+            let plan = stream_plan::plan(source, &asked, adaptive, &server)?;
+            (plan, None)
+        }
+    };
+    let d = &plan.decision;
+    let top = stored
+        .as_ref()
+        .and_then(|session| session.renditions.first());
     if d.mode != PlayMode::Direct {
         // Before anything is reserved, probed or ended: a viewer whose pick is refused goes on
         // with the stream they have.
-        state.transcoder.check_conversion(&d, false)?;
+        let top_prepared = top.is_some_and(|rendition| rendition.prepared);
+        if let Err(refused) = state.transcoder.check_conversion(d, top_prepared) {
+            note_unprepared(&state, id, &file, d, top);
+            return Err(refused.into());
+        }
     }
-    d.subtitle_offset_ms = req.subtitle_offset_ms;
-
     let mut info = PlaybackInfo {
         mode: d.mode,
         reasons: d.reasons.clone(),
@@ -293,7 +315,7 @@ pub async fn start_playback(
         stream_token: None,
     };
     let (device, client) = device_of(&state, &current).await;
-    let bitrate = sent_bitrate(&d, file.bitrate);
+    let bitrate = stream_plan::sent_bitrate(d, file.bitrate);
     let new_playback = |session: String, mode: PlayMode| NewPlayback {
         id: session,
         user_id: current.user.id,
@@ -361,65 +383,43 @@ pub async fn start_playback(
         return Ok(Json(info));
     }
 
-    let duration_ms = file
-        .duration_ms
-        .or(item.runtime_ms)
-        .filter(|d| *d > 0)
-        .ok_or_else(|| {
-            ApiError::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "cannot_play",
-                "the file's duration is unknown",
-            )
-        })?;
-    let video = streams
-        .iter()
-        .find(|s| s.index == d.video_index && s.kind == Some(StreamKind::Video));
-    let source_audio_codec = streams
-        .iter()
-        .find(|s| Some(s.index) == d.audio_index)
-        .and_then(|s| s.codec.clone());
-    let mut last_frame_ms = None;
-    if matches!(d.video, VideoPlan::Encode { .. }) {
-        info.encoder = Some(state.transcoder.encoder_name().to_owned());
-        last_frame_ms = truckbed_transcode::tail::last_frame_ms(
-            state.library.prober(),
-            std::path::Path::new(&file.path),
-            duration_ms,
-        )
-        .await;
-    }
-    let codec_switch = req.capabilities.codec_switch;
     let mode = d.mode;
+    let converted = plan.converts_video();
+    // The store's own facts of the file start a session without ffmpeg or ffprobe; without
+    // them, the file's analysis says how long it is and its end is read now.
+    let (spec, key) = match (stored, &folder) {
+        (Some(session), Some(folder)) => (session.spec, Some(&folder.key)),
+        _ => {
+            let duration_ms =
+                stream_plan::duration_ms(&file, item.runtime_ms).ok_or_else(|| {
+                    ApiError::new(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "cannot_play",
+                        "the file's duration is unknown",
+                    )
+                })?;
+            let mut last_frame_ms = None;
+            if converted {
+                last_frame_ms = truckbed_transcode::tail::last_frame_ms(
+                    state.library.prober(),
+                    std::path::Path::new(&file.path),
+                    duration_ms,
+                )
+                .await;
+            }
+            let ends = truckbed_transcode::prepared::Source {
+                duration_ms,
+                last_frame_ms,
+            };
+            (plan.spec(&start, ends), None)
+        }
+    };
     if let Some(old) = replaces {
         // The old stream ends before the new one exists: its playback isn't over.
         state.playbacks.begin_handover(old, current.user.id);
         state.transcoder.end(old, current.user.id);
     }
-    let created = state
-        .transcoder
-        .create(SessionSpec {
-            user_id: current.user.id,
-            item_id: id,
-            file_id: file.id,
-            input: file.path.clone().into(),
-            decision: d,
-            start_ms: req.start_ms.clamp(0, duration_ms),
-            duration_ms,
-            last_frame_ms,
-            keyframes_ms: keyframes,
-            seeks_by_position: decision::seeks_by_position(file.container.as_deref()),
-            source_width: video.and_then(|v| v.width).unwrap_or(0).max(0) as u32,
-            source_height: video.and_then(|v| v.height).unwrap_or(0).max(0) as u32,
-            source_codec: video.and_then(|v| v.codec.clone()).unwrap_or_default(),
-            source_bit_depth: video.and_then(|v| v.bit_depth).unwrap_or(8).max(8) as u32,
-            source_audio_codec,
-            frame_rate: video.and_then(|v| v.frame_rate),
-            source_bitrate: file.bitrate.map(|b| b.max(0) as u64),
-            source_hdr: video.is_some_and(|v| v.hdr.is_some()),
-            codec_switch,
-        })
-        .await;
+    let created = state.transcoder.create_keyed(spec, key).await;
     let session = match created {
         Ok(session) => session,
         Err(e) => {
@@ -436,6 +436,14 @@ pub async fn start_playback(
             return Err(e.into());
         }
     };
+    if converted {
+        // No encoder runs for a video that comes from the store of prepared qualities.
+        let encoder = match session.top().is_prepared() {
+            true => PREPARED_ENCODER,
+            false => state.transcoder.encoder_name(),
+        };
+        info.encoder = Some(encoder.to_owned());
+    }
     register(
         &state,
         new_playback(session.id.clone(), mode),
@@ -460,6 +468,42 @@ pub async fn start_playback(
     Ok(Json(info))
 }
 
+/// Says what a server with a store of prepared qualities looked for when it refuses a
+/// playback because conversion is off: the title, the file's key in the store, and the folder
+/// its own rendition would have been served from. An owner reads from it what the store is
+/// missing. Where the store has no folder for the file at all, the rendition has no name
+/// there yet (how its segments are cut isn't known), so its id stands in. Without a store
+/// nothing is said.
+fn note_unprepared(
+    state: &AppState,
+    item: i64,
+    file: &media::MediaFile,
+    decision: &Decision,
+    top: Option<&PlannedRendition>,
+) {
+    if state.transcoder.config().prepared_dir.is_none() {
+        return;
+    }
+    let key = stream_plan::key(file).map(|key| key.to_string());
+    let key = key
+        .as_deref()
+        .unwrap_or("(none: the file's name can't be one)");
+    match top {
+        Some(top) => tracing::info!(
+            item,
+            key,
+            folder = %prepared::folder_name(&top.id, &top.recipe),
+            "playback refused: conversion is off, and the prepared qualities don't hold this one"
+        ),
+        None => tracing::info!(
+            item,
+            key,
+            rendition = %rendition_id(decision),
+            "playback refused: conversion is off, and no qualities are prepared for this file"
+        ),
+    }
+}
+
 /// Registers a playback: a replaced playback of another item ends, a new one is announced.
 /// The remote place reserved for it, if any, becomes the playback.
 fn register(
@@ -474,22 +518,6 @@ fn register(
     }
     if let Some(event) = started.started {
         state.bus.publish(event);
-    }
-}
-
-/// Bits per second of what a playback sends, as far as cheaply known: the file's bitrate
-/// when the video is copied (direct play and remux), the encoder's targets when it is
-/// converted (the best rendition's; audio counts only when it is converted too).
-fn sent_bitrate(d: &decision::Decision, file_bitrate: Option<i64>) -> Option<u64> {
-    match &d.video {
-        VideoPlan::Copy => file_bitrate.filter(|b| *b > 0).map(|b| b as u64),
-        VideoPlan::Encode { bitrate, .. } => Some(
-            bitrate
-                + match &d.audio {
-                    Some(AudioPlan::Encode { bitrate, .. }) => *bitrate,
-                    _ => 0,
-                },
-        ),
     }
 }
 

@@ -3,7 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -26,7 +26,8 @@ fn server_with(config: &Path, data: &Path, cache: &Path, env: &[(&str, &str)]) -
         .arg(cache)
         .env_remove("RUST_LOG")
         .env_remove("TRUCKBED__LOGGING__LEVEL")
-        .env_remove("TRUCKBED__TRANSCODING__TRANSCODE_DIR");
+        .env_remove("TRUCKBED__TRANSCODING__TRANSCODE_DIR")
+        .env_remove("TRUCKBED__TRANSCODING__PREPARED_DIR");
     for (key, value) in env {
         command.env(key, value);
     }
@@ -224,6 +225,51 @@ impl Running {
         let body = serde_json::from_str(body)
             .unwrap_or_else(|e| panic!("the answer isn't JSON ({e}): {response}"));
         (status, body)
+    }
+
+    /// Fetches a path of the server as the admin: the status, and the body as it was sent.
+    fn fetch(&self, path: &str) -> (u16, Vec<u8>) {
+        let mut stream = TcpStream::connect(self.addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let token = &self.token;
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\
+             Connection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        let end = response.windows(4).position(|bytes| bytes == b"\r\n\r\n");
+        let end = end.expect("a response head");
+        let head = String::from_utf8_lossy(&response[..end]).into_owned();
+        let status = head.split(' ').nth(1).and_then(|s| s.parse().ok());
+        let status = status.unwrap_or_else(|| panic!("no status in {head}"));
+        (status, response.split_off(end + 4))
+    }
+
+    /// Waits until every library is scanned and the index has read each of its `files`.
+    fn wait_until_indexed(&self, files: usize) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let (status, activity) = self.request("GET", "/libraries/activity", None);
+            assert_eq!(status, 200, "{activity}");
+            let index = &activity["index"];
+            if activity["running"].is_null()
+                && activity["queued"] == json!([])
+                && index["state"] == "done"
+                && index["files"] == files
+            {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the library wasn't indexed within two minutes: {activity}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// The `setting_fallback` problems the dashboard lists.
@@ -530,6 +576,46 @@ fn an_unusable_conversion_folder_from_the_environment_falls_back_too() {
     assert_eq!(server.fallbacks().len(), 1);
 }
 
+/// The folder of prepared qualities is one the server reads and never makes. One that isn't
+/// there (a disk that is away, a mount that is missing) doesn't stop the server: it says so
+/// once and goes on without the folder.
+#[test]
+fn a_missing_prepared_folder_is_reported_once_and_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("prepared");
+    let settings = format!("transcoding.prepared_dir = {}\n", json!(folder));
+    let server = Running::start(dir.path(), &settings, &[]);
+    let problems = server.fallbacks();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0]["severity"], "warning");
+    assert_eq!(
+        problems[0]["params"],
+        json!({"setting": "transcoding.prepared_dir"})
+    );
+    let detail = problems[0]["detail"].as_str().unwrap();
+    assert!(detail.starts_with(folder.to_str().unwrap()), "{detail}");
+    let warnings = server.log.iter().filter(|line| {
+        let message = line["message"].as_str().unwrap_or_default();
+        line["level"] == "WARN" && message.contains("transcoding.prepared_dir can't be used")
+    });
+    assert_eq!(warnings.count(), 1, "{:#?}", server.log);
+    assert!(!folder.exists(), "the server doesn't create the folder");
+
+    // Saving it again is refused, with the folder and why; once it is there, it is accepted,
+    // and nothing is written into it.
+    let name_it = json!({"prepared_dir": folder});
+    let put = |fields: &Value| server.request("PUT", "/settings/transcoding", Some(fields.clone()));
+    let (status, error) = put(&name_it);
+    assert_eq!(status, 400, "{error}");
+    let message = error["message"].as_str().unwrap();
+    let named = format!("prepared_dir: `{}` can't be listed (", folder.display());
+    assert!(message.contains(&named), "{message}");
+    std::fs::create_dir(&folder).unwrap();
+    let (status, view) = put(&name_it);
+    assert_eq!(status, 200, "{view}");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+}
+
 #[test]
 fn a_bad_log_filter_falls_back_to_info() {
     let dir = tempfile::tempdir().unwrap();
@@ -811,4 +897,471 @@ fn a_read_only_conversion_folder_is_refused() {
     // Root writes anywhere, so there the folder is usable.
     let root = std::fs::write(folder.join("probe"), "").is_ok();
     assert_eq!(tried.is_ok(), root, "{tried:?}");
+}
+
+/// The sample media (`dev/truckbed gen-media`).
+fn samples() -> PathBuf {
+    let samples = std::env::var("TRUCKBED_SAMPLE_MEDIA")
+        .expect("TRUCKBED_SAMPLE_MEDIA points at the sample media (dev/truckbed gen-media)");
+    PathBuf::from(samples)
+}
+
+/// `truckbed-server prepare` reads the files, not the server's database. What it reads of a
+/// file has to be what a library that scanned and indexed the same folder holds of it: the
+/// decision and every ffmpeg argument follow from these values.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
+async fn prepare_reads_a_file_as_a_scanned_library_holds_it() {
+    use truckbed_core::model::LibraryKind;
+    use truckbed_db::{Db, libraries, media};
+    use truckbed_library::{LibraryManager, NoMetadata, ScanOptions, scan};
+    use truckbed_server::prepare::{Analyzed, Analyzer};
+
+    // Without the ids and the times of the analysis, which are each database's own.
+    let facts = |mut read: Analyzed| {
+        read.file.id = 0;
+        read.file.item_id = 0;
+        read.file.probed_at = read.file.probed_at.map(|_| 0);
+        read.file.keyframes_at = read.file.keyframes_at.map(|_| 0);
+        read
+    };
+    let mut compared = 0;
+    for (kind, folder) in [
+        (LibraryKind::Movies, "movies"),
+        (LibraryKind::Shows, "tv"),
+        (LibraryKind::Movies, "conversion"),
+    ] {
+        let root = samples().join(folder);
+        let db = Db::in_memory().await.unwrap();
+        let options = ScanOptions::default();
+        let bus = truckbed_events::EventBus::default();
+        let none = std::sync::Arc::new(NoMetadata);
+        let manager = LibraryManager::start(db.clone(), bus, options.clone(), none);
+        let paths = [root.to_str().unwrap().to_owned()];
+        let library = libraries::create(&db, folder, kind, &paths).await.unwrap();
+        manager.scan(library, false).await.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let index = media::index_progress(&db).await.unwrap();
+            if index.files > 0 && index.analyzed == index.files && index.keyframes == index.files {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{folder} wasn't indexed within two minutes: {index:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let walked = root.clone();
+        let walk = tokio::task::spawn_blocking(move || scan::walk(&walked));
+        let found = walk.await.unwrap().files;
+        let scanned = media::library_file_paths(&db, library).await.unwrap();
+        assert_eq!(found.len(), scanned.len(), "{folder}: {scanned:?}");
+        let analyzer = Analyzer::new(options).await.unwrap();
+        for file in &found {
+            let path = file.path.to_str().unwrap();
+            let (id, _) = scanned
+                .iter()
+                .find(|(_, scanned)| scanned == path)
+                .unwrap_or_else(|| panic!("{path} isn't in the scanned library"));
+            let held = Analyzed {
+                file: media::file(&db, *id).await.unwrap().unwrap(),
+                streams: media::streams(&db, *id).await.unwrap(),
+                keyframes: media::keyframes(&db, *id).await.unwrap(),
+            };
+            assert!(held.file.probe_error.is_none(), "{path}: {held:?}");
+            let read = analyzer.analyze(file).await.unwrap();
+            assert_eq!(facts(read), facts(held), "{path}");
+            compared += 1;
+        }
+    }
+    assert!(compared > 10, "{compared} files compared");
+}
+
+/// 1080p H.264 with two audio tracks: 20 s.
+const PATTERN: &str = "movies/Test Pattern One (2024)/Test Pattern One (2024).mkv";
+/// 720p H.264 with a text subtitle and an image subtitle: 20 s.
+const SUBTITLED: &str = "movies/Subtitle Test (2022)/Subtitle Test (2022).mkv";
+/// 480p H.264 with one audio track: 14 s.
+const SHORT: &str = "conversion/long-sound.mkv";
+
+/// A library folder in `dir` that holds these samples, each in a folder of its name.
+fn library(dir: &Path, samples_in: &[&str]) -> PathBuf {
+    let library = dir.join("library");
+    for sample in samples_in {
+        let from = samples().join(sample);
+        let folder = library.join(from.file_stem().unwrap());
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::copy(&from, folder.join(from.file_name().unwrap())).unwrap();
+    }
+    library
+}
+
+/// The settings of a server that converts nothing and reads its qualities from `store`, and
+/// of the `prepare` that fills that folder.
+fn converts_nothing(store: &Path) -> String {
+    format!(
+        "transcoding.prepared_dir = {}\ntranscoding.software_preset = \"ultrafast\"\n\
+         transcoding.max_cpu_transcodes = 0\ntranscoding.max_gpu_transcodes = 0\n",
+        json!(store)
+    )
+}
+
+/// Runs `truckbed-server prepare` with `flags` over `folders`, on the settings in `dir`.
+fn prepare(dir: &Path, flags: &[&str], folders: &[&Path]) -> std::process::Output {
+    server(
+        dir,
+        &[("TRUCKBED__TRANSCODING__HARDWARE_ACCELERATION", "none")],
+    )
+    .arg("prepare")
+    .args(flags)
+    .args(folders)
+    .output()
+    .expect("the server binary runs")
+}
+
+/// What `prepare` printed: a line per rendition, split at its tabs.
+fn printed(out: &std::process::Output) -> Vec<Vec<String>> {
+    let lines = String::from_utf8(out.stdout.clone()).unwrap();
+    let fields = |line: &str| line.split('\t').map(str::to_owned).collect();
+    lines.lines().map(fields).collect()
+}
+
+/// What `prepare` said beside its lines.
+fn said(out: &std::process::Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// Every folder and file under `dir`, each file with its size and when it last changed.
+fn listing(
+    dir: &Path,
+) -> std::collections::BTreeMap<PathBuf, Option<(u64, std::time::SystemTime)>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let entry = entry.unwrap();
+            let file = entry.metadata().unwrap();
+            if file.is_dir() {
+                folders.push(entry.path());
+                found.insert(entry.path(), None);
+            } else {
+                let changed = file.modified().unwrap();
+                found.insert(entry.path(), Some((file.len(), changed)));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn prepare_says_which_setting_is_empty_and_takes_one_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = prepare(dir.path(), &[], &[dir.path()]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("transcoding.prepared_dir is empty"),
+        "{}",
+        said(&out)
+    );
+    assert!(out.stdout.is_empty(), "{:?}", printed(&out));
+    // It refused before it made a folder anywhere.
+    assert!(!dir.path().join("cache").exists());
+    assert!(!dir.path().join("data").exists());
+
+    let two = prepare(dir.path(), &["--check", "--prune"], &[dir.path()]);
+    assert_eq!(two.status.code(), Some(2), "{}", said(&two));
+    let none = prepare(dir.path(), &["--check"], &[]);
+    assert_eq!(none.status.code(), Some(2), "{}", said(&none));
+}
+
+#[test]
+#[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
+fn prepare_lists_what_is_missing_makes_it_and_finds_it_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path(), &[SHORT]);
+    let store = dir.path().join("store");
+    std::fs::write(dir.path().join("truckbed.toml"), converts_nothing(&store)).unwrap();
+    let names = |lines: &[Vec<String>]| -> Vec<String> {
+        lines.iter().map(|line| line[1].clone()).collect()
+    };
+    let all = |lines: &[Vec<String>], what: &str| lines.iter().all(|line| line[0] == what);
+
+    // Nothing is there: every rendition is listed, and nothing is written.
+    let check = prepare(dir.path(), &["--check"], &[&library]);
+    assert_eq!(check.status.code(), Some(1), "{}", said(&check));
+    let missing = printed(&check);
+    assert!(missing.len() > 1, "{missing:?}");
+    assert!(all(&missing, "missing"), "{missing:?}");
+    assert!(!store.exists());
+
+    let dry = prepare(dir.path(), &["--dry-run"], &[&library]);
+    assert_eq!(dry.status.code(), Some(0), "{}", said(&dry));
+    let needed = printed(&dry);
+    assert_eq!(names(&needed), names(&missing));
+    assert!(all(&needed, "missing"), "{needed:?}");
+    for line in &needed {
+        assert!(line[2].starts_with("about "), "{line:?}");
+    }
+    assert!(!store.exists());
+
+    // Made: the same folders, each whole.
+    let make = prepare(dir.path(), &[], &[&library]);
+    assert_eq!(make.status.code(), Some(0), "{}", said(&make));
+    let made = printed(&make);
+    assert_eq!(names(&made), names(&missing));
+    assert!(all(&made, "made"), "{made:?}");
+    for line in &made {
+        let folder = store.join(&line[1]);
+        assert!(folder.join("prepared.json").is_file(), "{line:?}");
+        assert!(folder.join("init.mp4").is_file(), "{line:?}");
+        assert!(line[3].ends_with(" s"), "{line:?}");
+    }
+    let held = listing(&store);
+
+    let check = prepare(dir.path(), &["--check"], &[&library]);
+    assert_eq!(check.status.code(), Some(0), "{}", said(&check));
+    assert_eq!(printed(&check), Vec::<Vec<String>>::new());
+    let dry = prepare(dir.path(), &["--dry-run"], &[&library]);
+    assert!(all(&printed(&dry), "there"), "{:?}", printed(&dry));
+
+    // Again: no encoder runs, and nothing in the store changes.
+    let again = prepare(dir.path(), &[], &[&library]);
+    assert_eq!(again.status.code(), Some(0), "{}", said(&again));
+    let there = printed(&again);
+    assert_eq!(names(&there), names(&missing));
+    assert!(all(&there, "was there"), "{there:?}");
+    assert_eq!(listing(&store), held);
+    // Its work folder is gone, and the server's folders were never made.
+    let cache = listing(&dir.path().join("cache"));
+    assert!(cache.is_empty(), "{cache:?}");
+    assert!(!dir.path().join("data").exists());
+}
+
+#[test]
+#[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
+fn prune_removes_what_nothing_leads_to_and_refuses_a_library_that_is_not_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path(), &[SHORT]);
+    let store = dir.path().join("store");
+    std::fs::write(dir.path().join("truckbed.toml"), converts_nothing(&store)).unwrap();
+    let make = prepare(dir.path(), &[], &[&library]);
+    assert_eq!(make.status.code(), Some(0), "{}", said(&make));
+    let made = listing(&store);
+    let file = std::fs::read_dir(&store).unwrap().next().unwrap().unwrap();
+    let file = file.path();
+
+    // A rendition no request leads to, one a killed run left half made, the qualities of a
+    // file that is gone, and a folder that was never a file's.
+    let plant = |folder: PathBuf, name: &str| {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(name), "{}").unwrap();
+        folder
+    };
+    let stray = plant(
+        file.join("h264-360p-1000k-a1.0000000000000000"),
+        "prepared.json",
+    );
+    let half = plant(
+        file.join(".h264-360p-1000k-a1.0123456789abcdef.x1.making"),
+        "job0-0.m4s",
+    );
+    let gone = store.join("Gone (2001).mkv.42");
+    plant(gone.clone(), "source.json");
+    plant(gone.join("copy-a1.0000000000000000"), "prepared.json");
+    plant(store.join("notes"), "keep.txt");
+    let planted = listing(&store);
+
+    // A library folder that is empty, or not there, removes nothing: alone, or beside one
+    // that is.
+    let empty = dir.path().join("unmounted");
+    std::fs::create_dir(&empty).unwrap();
+    let nowhere = dir.path().join("nowhere");
+    for folders in [vec![&*empty], vec![&*nowhere], vec![&*library, &*empty]] {
+        let refused = prepare(dir.path(), &["--prune"], &folders);
+        assert_eq!(refused.status.code(), Some(1), "{folders:?}");
+        assert!(printed(&refused).is_empty(), "{:?}", printed(&refused));
+        assert_eq!(listing(&store), planted, "{folders:?}");
+    }
+    let refused = prepare(dir.path(), &["--prune"], &[&empty]);
+    assert!(
+        said(&refused).contains("nothing is removed: it holds no video file"),
+        "{}",
+        said(&refused)
+    );
+
+    // With the library: exactly what was planted in a file's folder goes, and each path is
+    // printed.
+    let pruned = prepare(dir.path(), &["--prune"], &[&library]);
+    assert_eq!(pruned.status.code(), Some(0), "{}", said(&pruned));
+    let mut removed = printed(&pruned);
+    removed.sort();
+    let path = |folder: &Path| folder.to_str().unwrap().to_owned();
+    let mut wanted = [&gone, &half, &stray].map(|folder| vec!["removed".to_owned(), path(folder)]);
+    wanted.sort();
+    assert_eq!(removed, wanted);
+    let mut left = made;
+    left.extend(
+        listing(&store)
+            .into_iter()
+            .filter(|(path, _)| path.starts_with(store.join("notes"))),
+    );
+    assert_eq!(listing(&store), left);
+    assert!(store.join("notes/keep.txt").is_file());
+    // What is left is what the library needs.
+    let check = prepare(dir.path(), &["--check"], &[&library]);
+    assert_eq!(check.status.code(), Some(0), "{}", said(&check));
+}
+
+/// Fetches everything a started playback offers: its master playlist, and each rendition's
+/// playlist, init segment and segments. Every one has to answer 200 with something in it.
+/// Returns how many renditions it has and how many requests that took.
+fn fetch_all(server: &Running, info: &Value, what: &str) -> (usize, usize) {
+    let get = |path: &str| {
+        let (status, body) = server.fetch(path);
+        let text = || String::from_utf8_lossy(&body).into_owned();
+        assert_eq!(status, 200, "{path} of {what}: {}", text());
+        assert!(!body.is_empty(), "{path} of {what} is empty");
+        body
+    };
+    let text = |path: &str| String::from_utf8_lossy(&get(path)).into_owned();
+    let session = info["sessionId"].as_str().unwrap();
+    let master = text(info["url"].as_str().unwrap());
+    let renditions = master.lines().map(str::trim);
+    let renditions: Vec<&str> = renditions
+        .filter_map(|line| line.strip_suffix("/index.m3u8"))
+        .collect();
+    assert!(!renditions.is_empty(), "{what}: {master}");
+    let mut requests = 1;
+    for rendition in &renditions {
+        let folder = format!("/api/v1/playback/{session}/{rendition}");
+        let playlist = text(&format!("{folder}/index.m3u8"));
+        let segments = playlist.lines().map(str::trim);
+        let segments: Vec<&str> = segments.filter(|line| line.ends_with(".m4s")).collect();
+        assert!(!segments.is_empty(), "{what}: {playlist}");
+        get(&format!("{folder}/init.mp4"));
+        for segment in &segments {
+            get(&format!("{folder}/{segment}"));
+        }
+        requests += 2 + segments.len();
+    }
+    (renditions.len(), requests)
+}
+
+/// `prepare` and a playback have to describe a rendition alike, down to each ffmpeg argument
+/// and segment cut: a folder is found only under the name both give it. So a store is filled
+/// by the command, and a server that scanned the same folder, converts nothing and has no
+/// ffmpeg is asked for every request shape the command made it for. One value that differs
+/// between the two sides leaves a rendition unfound, and its playback refused.
+#[test]
+#[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
+fn every_request_shape_plays_from_what_prepare_made() {
+    use truckbed_library::{ScanOptions, scan};
+    use truckbed_server::prepare::{Analyzer, Shape, Shapes};
+
+    let started = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path(), &[PATTERN, SUBTITLED]);
+    let store = dir.path().join("store");
+    let settings = converts_nothing(&store);
+    std::fs::write(dir.path().join("truckbed.toml"), &settings).unwrap();
+    let make = prepare(dir.path(), &[], &[&library]);
+    assert_eq!(make.status.code(), Some(0), "{}", said(&make));
+    let made = printed(&make);
+    assert!(made.iter().all(|line| line[0] == "made"), "{made:?}");
+    let prepared = started.elapsed();
+
+    // The server: the same settings, and an ffmpeg that isn't there.
+    let no_ffmpeg = [("TRUCKBED__TRANSCODING__FFMPEG_PATH", "/nonexistent/ffmpeg")];
+    let server = Running::start(dir.path(), &settings, &no_ffmpeg);
+    assert_eq!(server.problems("ffmpeg_missing").len(), 1);
+    let films = json!({"name": "Films", "kind": "movies", "paths": [library]});
+    let (status, films) = server.request("POST", "/libraries", Some(films));
+    assert_eq!(status, 201, "{films}");
+    let found = scan::walk(&library).files;
+    assert_eq!(found.len(), 2);
+    server.wait_until_indexed(found.len());
+    let (status, page) = server.request("GET", &format!("/libraries/{}/items", films["id"]), None);
+    assert_eq!(status, 200, "{page}");
+    let titles = page["items"].as_array().unwrap().iter();
+    let titles: Vec<(i64, String)> = titles
+        .map(|title| {
+            let id = title["id"].as_i64().unwrap();
+            let (status, title) = server.request("GET", &format!("/items/{id}"), None);
+            assert_eq!(status, 200, "{title}");
+            (id, title["files"][0]["path"].as_str().unwrap().to_owned())
+        })
+        .collect();
+
+    // Every shape of each file, as `prepare` lists them: from the file, not from the server.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let shapes: Vec<Vec<Shape>> = runtime.block_on(async {
+        let list = Shapes::built_in().unwrap();
+        let analyzer = Analyzer::new(ScanOptions::default()).await.unwrap();
+        let mut shapes = Vec::new();
+        for file in &found {
+            shapes.push(list.of(&analyzer.analyze(file).await.unwrap().streams));
+        }
+        shapes
+    });
+
+    let (mut asked, mut requests, mut session) = (0, 0, None::<String>);
+    let mut modes = std::collections::BTreeMap::<String, usize>::new();
+    let (mut switching, mut drawn, mut tracks) = (0, 0, 0);
+    for (file, shapes) in found.iter().zip(&shapes) {
+        let path = file.path.to_str().unwrap();
+        let (title, _) = titles
+            .iter()
+            .find(|(_, scanned)| scanned == path)
+            .unwrap_or_else(|| panic!("{path} isn't in the library: {titles:?}"));
+        let mut sent = std::collections::BTreeSet::new();
+        for shape in shapes {
+            let mut body = serde_json::to_value(shape).unwrap();
+            // Two browsers that say the same send the same request.
+            if !sent.insert(body.to_string()) {
+                continue;
+            }
+            // As the player does when a pick changes: the playback before ends.
+            if let Some(session) = &session {
+                body["replacesSession"] = json!(session);
+            }
+            let what = format!("{path} asked {body}");
+            let asks = format!("/items/{title}/playback");
+            let (status, info) = server.request("POST", &asks, Some(body));
+            assert_eq!(status, 200, "{what}: {info}");
+            session = info["sessionId"].as_str().map(str::to_owned);
+            asked += 1;
+            let mode = info["mode"].as_str().unwrap();
+            *modes.entry(mode.to_owned()).or_default() += 1;
+            // What the shape asks for is what plays.
+            assert_eq!(info["burnSubtitle"], json!(shape.burn_subtitle), "{what}");
+            drawn += usize::from(shape.burn_subtitle.is_some());
+            if let Some(audio) = shape.audio_stream_index {
+                assert_eq!(info["audioStreamIndex"], audio, "{what}: {info}");
+                tracks += 1;
+            }
+            if mode == "direct" {
+                continue;
+            }
+            let (renditions, fetched) = fetch_all(&server, &info, &what);
+            requests += fetched;
+            switching += usize::from(renditions > 1);
+        }
+    }
+    if let Some(session) = &session {
+        let (status, _) = server.request("DELETE", &format!("/playback/{session}"), None);
+        assert_eq!(status, 204);
+    }
+    // The proof covered each kind of playback, not only the file as it is.
+    assert!(modes.get("transcode").is_some_and(|n| *n > 0), "{modes:?}");
+    assert!(modes.get("remux").is_some_and(|n| *n > 0), "{modes:?}");
+    assert!(switching > 0 && drawn > 0 && tracks > 0);
+    eprintln!(
+        "{} folders made in {prepared:.1?}; {asked} playbacks ({modes:?}; {switching} with \
+         qualities to switch between, {drawn} with a subtitle drawn in), {requests} playlists \
+         and segments, {:.1?} in all",
+        made.len(),
+        started.elapsed()
+    );
 }
