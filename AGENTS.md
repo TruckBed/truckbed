@@ -53,6 +53,7 @@ These are the only env vars TruckBed reads. Anything else is a setting.
   - `TRUCKBED_DEV_MEDIA_SECONDS` (`gen-media.sh`).
   - `TRUCKBED_API_PROXY` (Vite).
   - `TRUCKBED_ENFORCE_BUDGETS` (`check-budget.mjs`).
+- **The demo's update:** `DEMO_PREPARE_CPUS` (`docker/demo/update.sh` and `docker/demo/compose.yaml`; the server doesn't read it).
 - **Tests:**
   - `TRUCKBED_SAMPLE_MEDIA`, `TRUCKBED_TEST_PLUGINS`, `TRUCKBED_VAAPI_DEVICE` and `TRUCKBED_NVENC`.
   - The `E2E_*` variables in `dev/scripts/ui-e2e.sh` and `apps/ui/tests`.

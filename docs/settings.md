@@ -446,8 +446,8 @@ don't send TruckBed's sign-in cookie to a frame on an unrelated site.
 
 For a server that shows TruckBed to strangers. Anyone who can reach the server may enter without
 an account, as a visitor: a throwaway account with no password, which only the browser or app
-that entered is signed in to. Entering is an API call (`POST /api/v1/auth/demo`); the button on the
-sign-in page is *(planned)*.
+that entered is signed in to. Entering is an API call (`POST /api/v1/auth/demo`); the sign-in page
+offers it as "Try the demo".
 
 - **What a visitor sees:** every library, and the dashboard: the settings and their values (never
   passwords or keys), library folders, plugins, server load, and the accounts that aren't
@@ -681,7 +681,9 @@ copy starts, its size and how long it took.
 1. Stop the server.
 2. In the data folder (`/config` in the container), move `truckbed.db`, `truckbed.db-wal` and
    `truckbed.db-shm` somewhere else.
-3. Rename the newest `truckbed.db.schema-<number>` to `truckbed.db`.
+3. Rename the `truckbed.db.schema-<number>` the upgrade made to `truckbed.db`. If it made
+   several (it started more than once), take the one with the lowest number: the others hold
+   a database that was changed halfway.
 4. Start the version of TruckBed you had before. The newer one would upgrade the copy again,
    and an older one doesn't start with a database a newer one has changed.
 

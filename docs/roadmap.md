@@ -29,9 +29,6 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 **Wave 2**
 - **The screenshot command** (`dev/truckbed`, `docs/screenshots/`, `README.md`): `dev/truckbed screenshots` builds the library with stand-ins, fills a throwaway server and captures the README's images. Two runs in a row stay inside the threshold. It waits until [the library's content](#the-demo-library) is settled.
 
-**Wave 5**
-- **The update script** (beside the demo's compose file): the script and its nightly systemd timer, proven against stand-ins for `docker`, `git` and `curl`: nothing to do, updated, and failed and put back.
-
 **CI, by the maintainer** (a workflow is proven only by a push)
 - **The `:edge` image** (`.github/workflows/ci.yml`): any time.
 - **The weekly screenshots job** (a workflow of its own): after the screenshot command.
@@ -372,6 +369,18 @@ Decisions: [visitors](decisions.md#demo-visitors), [what a visitor may read and 
 - A visitor's open live feed ends up to 5 s after the demo is switched off; every other request is refused at once.
 - Not run: the demo's compose file with visitors entering; a real TV, Safari, Firefox or a real phone as a visitor; and the web player against a real server that refuses with `conversion_off` or `remote_rate_limit` (the browser tests fake both answers).
 - In Activity every visitor is named "Visitor": nothing tells an owner two of them apart but the device and the address.
+
+### The demo's update
+
+Decision: [the demo follows `main`](decisions.md#the-demo-follows-main). Built: `docker/demo/update.sh`, its nightly timer, and a test of its paths against stand-ins for Docker, git and curl. CI doesn't publish `:edge` yet.
+
+- Never run against a real registry, Docker's own commands or systemd. Only its visit ran against a real server.
+- A film an update adds shows only after a scan from the dashboard: the demo's settings turn folder watching and periodic scans off.
+- Only a real run shows: whether `docker image inspect` takes a container's image as that Docker names it (if not, every run stops before the pull); whether stopping a run also ends its `prepare` container; whether the wait for a healthy server is long enough for a long change to the database; what the timer does at a boot.
+- The script's user has to own the database, so its id is the compose file's `PUID`. Other ids weren't tried.
+- The images of updates that failed or never swapped are never removed.
+- A cut-off update is finished by the next run, which is the next night's: the timer doesn't start at a boot. Cut off while the image before was being put back, the demo is down until then.
+- An update finished late that then fails its visit puts the database back as it was at the swap.
 
 ### Qualities made ahead of time
 

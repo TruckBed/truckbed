@@ -186,7 +186,7 @@ Before contributing, read [`CONTRIBUTING.md`](CONTRIBUTING.md) (setting up, maki
 | `apps/ui` | React UI shared by every client (web and TV browsers today; Android, iOS, desktop and TV apps *(planned)*) |
 | `packages/api-client-ts` | Typed TS client, **generated** from `openapi.json` |
 | `openapi.json`, `settings.schema.json` | **Generated** contracts, committed and checked in CI |
-| `docker/` | Release image, entrypoint, compose examples; `docker/demo/` has the public demo's compose file and settings |
+| `docker/` | Release image, entrypoint, compose examples; `docker/demo/` has the public demo's compose file, settings and update script |
 | `dev/` | Dev entry point (`dev/truckbed`), its image, scripts, sample-media generator, GPU tests; `dev/demo/` has the demo library: a list of freely licensed films, their NFO files and the script that fetches them |
 | `docs/` | User documentation, the logo and README screenshots |
 

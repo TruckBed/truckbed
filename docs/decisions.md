@@ -868,15 +868,15 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 - **Decision** *(planned)*: a demo server updates itself every night to the latest `main` that passed CI, with no command. One command does it at once.
 - **CI publishes `:edge`** *(planned)*: every push to `main` that isn't docs-only and passes every job pushes `ghcr.io/foreverfreed/truckbed:edge` for amd64, labeled with its commit. Version tags publish the release image for both architectures.
-- **The machine pulls, every night** *(planned)*: a systemd timer runs the update script from a clone of the repository. Nothing outside the machine holds a key to it.
-- **The scripts match the image** *(planned)*: the update checks out the image's commit, so the compose file, the demo's settings and the library list are that commit's.
-- **Qualities are made before the swap** *(planned)*: the update runs `prepare` from the incoming image at low priority while the running server keeps serving. Both images' folders sit side by side; the ones nothing leads to are deleted after the swap.
-- **Proved by a visit** *(planned)*: after the swap the script enters as a visitor, starts a playback and fetches a segment. If that fails, the image before goes back with the database copy made before its migration, and updates stop until the owner clears a `hold` file.
-- **The database is kept** *(planned)*: an update migrates it as any upgrade does. Visitors keep their cookie, watch state and playlists; a stream in progress ends with the container and the player starts it again where it was.
+- **The machine pulls, every night:** a systemd timer runs the update script (`docker/demo/update.sh`) from a clone of the repository. Nothing outside the machine holds a key to it. An update that ends before the swap gives the running image its name back.
+- **The scripts match the image:** the update checks out the image's commit, so the compose file, the demo's settings and the library list are that commit's.
+- **Qualities are made before the swap:** the update runs `prepare` from the incoming image, held to the processors `DEMO_PREPARE_CPUS` allows, while the running server keeps serving. Both images' folders sit side by side; the ones nothing leads to are deleted after the swap.
+- **Proved by a visit:** after the swap the script enters as a visitor, starts a playback and fetches a segment. If that fails, the image before goes back with the database copy made before its migration, and updates stop until the owner clears a `hold` file. A server that is full, or throttles the visit, counts as answering: the update stands without a playback. An update cut off between the swap and the end of the visit is finished by the next run.
+- **The database is kept:** an update migrates it as any upgrade does. Visitors keep their cookie, watch state and playlists; a stream in progress ends with the container and the player starts it again where it was.
 - **The demo's settings are in the repository,** beside its compose file. What belongs to one machine (its name, public address, proxies and, once that setting exists, the rate it may send) is in a file beside them that isn't tracked.
 - **Why:** a demo behind `main` shows bugs that are fixed. Pulling keeps credentials off CI, and preparing with the incoming image means a visitor never meets a quality that isn't there.
 - **Rejected:** CI signing in to the machine to deploy; a third-party updater with access to the Docker socket; preparing in CI (hours of runner time and tens of gigabytes of storage per change); resetting the database on every update.
-- **Consequences** *(planned)*: a change to the encoder's arguments costs the demo machine hours of processor time before that commit is served. Running `prepare` on a faster machine and copying the folder over gives the same names.
+- **Consequences:** a change to the encoder's arguments costs the demo machine hours of processor time before that commit is served. Running `prepare` on a faster machine and copying the folder over gives the same names.
 
 ## Superseded
 
