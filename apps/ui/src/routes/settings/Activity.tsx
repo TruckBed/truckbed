@@ -20,6 +20,7 @@ import { episodeLabel, formatClock, formatDate, joinMeta } from "@/lib/format";
 import { useCan, useHolds } from "@/lib/session";
 import { settle } from "@/lib/settle";
 import { useMediaQuery } from "@/lib/useMediaQuery";
+import { conversionBy } from "@/player/decisions";
 import { IndexProgress } from "@/routes/admin/IndexProgress";
 import { ScanProgress } from "@/routes/admin/ScanProgress";
 import shared from "@/styles/shared.module.css";
@@ -39,8 +40,6 @@ import s from "./Ops.module.css";
 
 /** The longest message to a player, as the server allows it. */
 const MESSAGE_MAX = 500;
-
-const GPU = /vaapi|nvenc|qsv|amf|videotoolbox|v4l2|cuda/i;
 
 /** What the player last said it was doing: the word and its badge tone. */
 const STATES = {
@@ -135,12 +134,13 @@ export default function Activity() {
       id: "how",
       label: t("activity.colHow"),
       width: 160,
-      render: (x) =>
-        x.mode === "direct"
-          ? t("activity.direct")
-          : x.mode === "remux"
-            ? t("activity.remux")
-            : t("activity.transcode", { device: GPU.test(x.encoder) ? t("activity.gpu") : t("activity.cpu") }),
+      render: (x) => {
+        if (x.mode === "direct") return t("activity.direct");
+        if (x.mode === "remux") return t("activity.remux");
+        const by = conversionBy(x.encoder);
+        if (by === "prepared") return t("activity.prepared");
+        return t("activity.transcode", { device: by === "gpu" ? t("activity.gpu") : t("activity.cpu") });
+      },
     },
     {
       id: "quality",

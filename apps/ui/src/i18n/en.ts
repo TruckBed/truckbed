@@ -946,6 +946,7 @@ export const en = {
     colProgress: "Progress",
     direct: "Direct",
     remux: "Repackaged",
+    prepared: "Prepared",
     transcode: "Converting ({{device}})",
     gpu: "GPU",
     cpu: "CPU",
