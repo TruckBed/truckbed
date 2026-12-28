@@ -11,7 +11,7 @@ use truckbed_core::model::{
 };
 use truckbed_core::theme::{ThemeId, ThemePolicy};
 
-use crate::{Db, DbError, Refusal, Result, now_ms, parse_enum};
+use crate::{Db, DbError, Refusal, Result, meta, now_ms, parse_enum};
 
 /// A role, as stored.
 #[derive(Debug, Clone, PartialEq)]
@@ -504,8 +504,15 @@ pub async fn create(db: &Db, new: &NewRole, cap: Permissions) -> Result<i64> {
         )
         .into());
     }
-    let now = now_ms();
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let id = insert(&mut tx, new).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Inserts a role inside the caller's transaction.
+async fn insert(tx: &mut Transaction<'_, Sqlite>, new: &NewRole) -> Result<i64> {
+    let now = now_ms();
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO roles (name, all_libraries, file_details, manage_users, manage_libraries,
              manage_plugins, choose_theme, all_themes, audio_language,
@@ -527,14 +534,71 @@ pub async fn create(db: &Db, new: &NewRole, cap: Permissions) -> Result<i64> {
     .bind(new.remote_streams)
     .bind(now)
     .bind(now)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
     .map_err(name_conflict(&new.name))?;
-    replace_settings_areas(&mut tx, id, new.permissions.settings).await?;
-    replace_libraries(&mut tx, id, &new.library_ids).await?;
-    replace_themes(&mut tx, id, &new.themes.ids).await?;
-    tx.commit().await?;
+    replace_settings_areas(tx, id, new.permissions.settings).await?;
+    replace_libraries(tx, id, &new.library_ids).await?;
+    replace_themes(tx, id, &new.themes.ids).await?;
     Ok(id)
+}
+
+/// The name the demo visitors' role is made with.
+const DEMO_ROLE: &str = "Demo visitor";
+
+/// How many remote playbacks a demo visitor may run at once, until the owner says otherwise.
+const DEMO_REMOTE_STREAMS: u32 = 2;
+
+/// The role demo visitors get, and whether it was made just now: once, for the first visitor.
+/// From then on it is a role like any other, as its owner last changed it.
+pub(crate) async fn demo(tx: &mut Transaction<'_, Sqlite>) -> Result<(i64, bool)> {
+    let known: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM roles
+         WHERE id = (SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?)",
+    )
+    .bind(meta::DEMO_ROLE_ID)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(id) = known {
+        return Ok((id, false));
+    }
+    // A role someone made under this name is theirs, whatever it lets its accounts do.
+    let taken: Vec<String> = sqlx::query_scalar("SELECT lower(name) FROM roles")
+        .fetch_all(&mut **tx)
+        .await?;
+    let mut name = DEMO_ROLE.to_owned();
+    for n in 2.. {
+        if !taken.contains(&name.to_lowercase()) {
+            break;
+        }
+        name = format!("{DEMO_ROLE} {n}");
+    }
+    let areas = SettingsArea::ALL.iter().copied();
+    let areas: Vec<SettingsArea> = areas.filter(|a| *a != SettingsArea::Logs).collect();
+    let new = NewRole {
+        name,
+        all_libraries: true,
+        library_ids: Vec::new(),
+        file_details: true,
+        permissions: Permissions {
+            settings: SettingsAreas::from_list(&areas),
+            ..Permissions::from_list(&[Permission::ManageLibraries, Permission::ManagePlugins])
+        },
+        themes: ThemePolicy::default(),
+        languages: LanguageDefaults::default(),
+        playlists: true,
+        remote_streams: DEMO_REMOTE_STREAMS,
+    };
+    let id = insert(tx, &new).await?;
+    sqlx::query(
+        "INSERT INTO meta (key, value) VALUES (?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(meta::DEMO_ROLE_ID)
+    .bind(id.to_string())
+    .execute(&mut **tx)
+    .await?;
+    Ok((id, true))
 }
 
 /// Changes a role; `false` when there is no such role. Refused when the role holds, or would
@@ -663,6 +727,12 @@ pub async fn delete(db: &Db, id: i64, cap: Permissions) -> Result<bool> {
     }
     sqlx::query("DELETE FROM roles WHERE id = ?")
         .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    // A role made later can get this one's id, and must not become the demo visitors'.
+    sqlx::query("DELETE FROM meta WHERE key = ? AND value = ?")
+        .bind(meta::DEMO_ROLE_ID)
+        .bind(id.to_string())
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

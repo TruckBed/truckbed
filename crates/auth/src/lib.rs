@@ -112,7 +112,16 @@ pub async fn hash_password(password: String) -> Result<String, AuthError> {
     .await?
 }
 
+/// Stands where an account without a password has its hash (a demo visitor's). It is no hash,
+/// so no password verifies against it.
+pub const NO_PASSWORD: &str = "!";
+
+/// Whether the password is the one that was hashed. For [`NO_PASSWORD`] the answer is no, and
+/// nothing is hashed.
 pub async fn verify_password(password: String, hash: String) -> bool {
+    if hash == NO_PASSWORD {
+        return false;
+    }
     run_limited(HASHING.clone(), move || {
         PasswordHash::new(&hash)
             .map(|parsed| {
@@ -491,6 +500,20 @@ mod tests {
         assert!(verify_password("correct horse".into(), hash.clone()).await);
         assert!(!verify_password("wrong horse".into(), hash).await);
         assert!(!verify_password("x".into(), "not a hash".into()).await);
+    }
+
+    /// An account without a password can't be signed in to, and saying so costs no hash.
+    #[tokio::test]
+    async fn no_password_verifies_against_no_password_and_nothing_is_hashed() {
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        // With every permit taken, a hash would wait for this test to end.
+        let taken = HASHING.clone().acquire_many_owned(cores as u32).await;
+        for password in ["", NO_PASSWORD, "not-a-real-password"] {
+            let answer = verify_password(password.into(), NO_PASSWORD.into());
+            let answer = tokio::time::timeout(Duration::from_secs(5), answer).await;
+            assert_eq!(answer, Ok(false), "{password:?}: waited for a hash");
+        }
+        drop(taken);
     }
 
     #[test]
