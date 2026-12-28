@@ -3,8 +3,12 @@
 //! Writes that depend on stored state (the last-admin guard, what an account's role allows,
 //! whether a role exists) read and write inside one `BEGIN IMMEDIATE` transaction.
 
+use std::collections::HashSet;
+
 use sqlx::{AssertSqlSafe, FromRow, Sqlite, Transaction};
-use truckbed_core::model::{BuiltinRole, LibraryAccess, Permission, Permissions, SettingsArea};
+use truckbed_core::model::{
+    BuiltinRole, LibraryAccess, Permission, Permissions, SettingsArea, SettingsAreas,
+};
 
 use crate::roles::{self, ManagesRow, RoleRef, manages_columns};
 use crate::{Db, DbError, Refusal, Result, now_ms, parse_enum};
@@ -19,7 +23,8 @@ pub struct User {
     pub role_name: String,
     /// Which built-in role that is, if it is one.
     pub builtin: Option<BuiltinRole>,
-    /// What the role lets the user manage.
+    /// What the role lets the user manage. A demo visitor never gets `manage_users` or the
+    /// `logs` area, whatever the role holds: both are about other people.
     pub permissions: Permissions,
     /// The role shows file details (size, bitrate, codecs).
     pub file_details: bool,
@@ -52,6 +57,8 @@ pub struct User {
     pub passkeys: i64,
     /// Signed up and hasn't confirmed their email address yet: can't sign in.
     pub awaiting_email: bool,
+    /// Entered the demo without an account: this one is thrown away once it has been idle.
+    pub visitor: bool,
 }
 
 impl User {
@@ -137,6 +144,7 @@ struct UserRow {
     totp_enabled: bool,
     passkeys: i64,
     awaiting_email: bool,
+    visitor: bool,
 }
 
 /// A user row with its role's settings, read in one query.
@@ -151,12 +159,26 @@ const SELECT: &str = concat!(
     EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = users.id AND t.enabled_at IS NOT NULL)
         AS totp_enabled,
     (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) AS passkeys,
-    users.awaiting_email
+    users.awaiting_email, users.visitor
     FROM users JOIN roles r ON r.id = users.role_id"
 );
 
+/// What of a role's permissions reaches a demo visitor in it.
+fn for_a_visitor(role: Permissions) -> Permissions {
+    let areas = role.settings.list().into_iter();
+    let areas: Vec<SettingsArea> = areas.filter(|a| *a != SettingsArea::Logs).collect();
+    Permissions {
+        manage_users: false,
+        settings: SettingsAreas::from_list(&areas),
+        ..role
+    }
+}
+
 async fn hydrate(db: &Db, row: UserRow) -> Result<User> {
-    let permissions = row.manages.permissions()?;
+    let mut permissions = row.manages.permissions()?;
+    if row.visitor {
+        permissions = for_a_visitor(permissions);
+    }
     let builtin = row.manages.builtin()?;
     let library_access: LibraryAccess = parse_enum(&row.library_access)?;
     let own_library_ids: Vec<i64> = sqlx::query_scalar(
@@ -206,6 +228,7 @@ async fn hydrate(db: &Db, row: UserRow) -> Result<User> {
         totp_enabled: row.totp_enabled,
         passkeys: row.passkeys,
         awaiting_email: row.awaiting_email,
+        visitor: row.visitor,
     })
 }
 
@@ -241,7 +264,7 @@ pub async fn create(db: &Db, new: &NewUser) -> Result<i64> {
 /// every library.
 pub async fn create_as(db: &Db, new: &NewUser, cap: Permissions) -> Result<i64> {
     let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
-    let id = insert(&mut tx, new, cap, false).await?;
+    let id = insert(&mut tx, new, cap, NewAs::Member).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -256,7 +279,7 @@ pub async fn create_first(db: &Db, new: &NewUser) -> Result<Option<i64>> {
     if any {
         return Ok(None);
     }
-    let id = insert(&mut tx, new, Permissions::ALL, false).await?;
+    let id = insert(&mut tx, new, Permissions::ALL, NewAs::Member).await?;
     tx.commit().await?;
     Ok(Some(id))
 }
@@ -279,9 +302,123 @@ pub async fn create_signup(db: &Db, new: &NewUser, signup: Signup) -> Result<i64
     {
         return Err(Refusal::InviteUnusable.into());
     }
-    let id = insert(&mut tx, new, Permissions::ALL, signup.awaiting_email).await?;
+    let new_as = if signup.awaiting_email {
+        NewAs::AwaitingEmail
+    } else {
+        NewAs::Member
+    };
+    let id = insert(&mut tx, new, Permissions::ALL, new_as).await?;
     tx.commit().await?;
     Ok(id)
+}
+
+/// A demo visitor's new account.
+#[derive(Debug, Clone)]
+pub struct NewVisitor {
+    pub username: String,
+    pub display_name: String,
+    /// One that no password verifies against.
+    pub password_hash: String,
+}
+
+/// A demo visitor who was let in, and what else that changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entered {
+    pub id: i64,
+    /// The visitor whose place they took: that account is gone.
+    pub replaced: Option<i64>,
+    /// The visitors' role, when it was made for this one.
+    pub role_created: Option<i64>,
+}
+
+/// Creates a demo visitor's account, in the visitors' role. At `most` visitors it takes the
+/// place of the one idle longest, if that is for more than `idle_ms`; else `None`, with nothing
+/// written. The count and the insert are one transaction.
+pub async fn enter(db: &Db, new: &NewVisitor, most: i64, idle_ms: i64) -> Result<Option<Entered>> {
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let visitors: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE visitor = 1")
+        .fetch_one(&mut *tx)
+        .await?;
+    let mut replaced = None;
+    if visitors >= most {
+        replaced = sqlx::query_scalar(
+            "SELECT id FROM users
+             WHERE visitor = 1 AND COALESCE(last_active_at, created_at) < ?
+             ORDER BY COALESCE(last_active_at, created_at), id LIMIT 1",
+        )
+        .bind(now_ms() - idle_ms)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if replaced.is_none() {
+            return Ok(None);
+        }
+    }
+    let (role, role_is_new) = roles::demo(&mut tx).await?;
+    let new = NewUser {
+        username: new.username.clone(),
+        display_name: new.display_name.clone(),
+        password_hash: new.password_hash.clone(),
+        role: RoleRef::Id(role),
+        library_access: LibraryAccess::Role,
+        library_ids: Vec::new(),
+        email: None,
+        email_verified: false,
+    };
+    // Before the other one goes: SQLite gives the highest id out again once its row is gone,
+    // and what the server still remembers of that account goes by its id.
+    let id = insert(&mut tx, &new, Permissions::ALL, NewAs::Visitor).await?;
+    if let Some(replaced) = replaced {
+        sqlx::query("DELETE FROM users WHERE id = ?")
+            .bind(replaced)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(Some(Entered {
+        id,
+        replaced,
+        role_created: role_is_new.then_some(role),
+    }))
+}
+
+/// The demo visitors idle for more than `idle_ms`.
+pub async fn idle_visitors(db: &Db, idle_ms: i64) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM users WHERE visitor = 1 AND COALESCE(last_active_at, created_at) < ?",
+    )
+    .bind(now_ms() - idle_ms)
+    .fetch_all(db.pool())
+    .await?)
+}
+
+/// Deletes the demo visitors idle for more than `idle_ms`, with everything they own, and
+/// returns their ids.
+pub async fn delete_idle_visitors(db: &Db, idle_ms: i64) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "DELETE FROM users WHERE visitor = 1 AND COALESCE(last_active_at, created_at) < ?
+         RETURNING id",
+    )
+    .bind(now_ms() - idle_ms)
+    .fetch_all(db.pool())
+    .await?)
+}
+
+/// The ids of the accounts that aren't demo visitors.
+pub async fn member_ids(db: &Db) -> Result<HashSet<i64>> {
+    let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM users WHERE visitor = 0")
+        .fetch_all(db.pool())
+        .await?;
+    Ok(ids.into_iter().collect())
+}
+
+/// What a new account is, beside what [`NewUser`] says of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NewAs {
+    Member,
+    /// It can't sign in before its owner has confirmed the email address.
+    AwaitingEmail,
+    /// A demo visitor's.
+    Visitor,
 }
 
 /// Inserts an account inside the caller's transaction, under `cap` (see [`create_as`]).
@@ -289,7 +426,7 @@ async fn insert(
     tx: &mut Transaction<'_, Sqlite>,
     new: &NewUser,
     cap: Permissions,
-    awaiting_email: bool,
+    new_as: NewAs,
 ) -> Result<i64> {
     let now = now_ms();
     let role = roles::resolve(tx, new.role)
@@ -307,8 +444,8 @@ async fn insert(
     }
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO users (username, display_name, password_hash, role_id, library_access,
-             email, email_verified, awaiting_email, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+             email, email_verified, awaiting_email, visitor, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(&new.username)
     .bind(&new.display_name)
@@ -317,7 +454,8 @@ async fn insert(
     .bind(new.library_access.as_str())
     .bind(&new.email)
     .bind(new.email.is_some() && new.email_verified)
-    .bind(awaiting_email)
+    .bind(new_as == NewAs::AwaitingEmail)
+    .bind(new_as == NewAs::Visitor)
     .bind(now)
     .bind(now)
     .fetch_one(&mut **tx)
@@ -495,11 +633,13 @@ pub(crate) async fn in_reach(
 }
 
 /// Fails with [`Refusal::LastAdmin`] unless an enabled account other than `id` is in the
-/// built-in Admin role. Runs inside the transaction that then takes `id` out of that set.
+/// built-in Admin role. A demo visitor someone put there doesn't count: they go. Runs inside
+/// the transaction that then takes `id` out of that set.
 async fn another_admin_stays(tx: &mut Transaction<'_, Sqlite>, id: i64) -> Result<()> {
     let another: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM users JOIN roles r ON r.id = users.role_id
-             WHERE r.builtin = 'admin' AND users.disabled = 0 AND users.id <> ?)",
+             WHERE r.builtin = 'admin' AND users.disabled = 0 AND users.visitor = 0
+                 AND users.id <> ?)",
     )
     .bind(id)
     .fetch_one(&mut **tx)
@@ -1323,6 +1463,170 @@ mod tests {
             users_only
         );
         assert!(delete_as(&db, plain, users_only).await.unwrap());
+    }
+
+    /// Enters as a visitor called `name`, with room for `most` and the places of those idle for
+    /// a minute.
+    async fn enter_as(db: &Db, name: &str, most: i64) -> Option<Entered> {
+        let new = NewVisitor {
+            username: name.into(),
+            display_name: "Visitor".into(),
+            password_hash: "!".into(),
+        };
+        enter(db, &new, most, 60_000).await.unwrap()
+    }
+
+    /// Makes an account last active `minutes` ago.
+    async fn idle_for(db: &Db, id: i64, minutes: i64) {
+        sqlx::query("UPDATE users SET last_active_at = ? WHERE id = ?")
+            .bind(now_ms() - minutes * 60_000)
+            .bind(id)
+            .execute(db.pool())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_visitors_role_is_made_once_and_stays_as_its_owner_left_it() {
+        let db = test_support::db().await;
+        // Someone's own role of that name isn't taken for it.
+        let theirs = role(&db, "demo VISITOR", Permissions::ALL, None).await;
+        let first = enter_as(&db, "visitor-1", 9).await.unwrap();
+        let visitor = get(&db, first.id).await.unwrap().unwrap();
+        assert!(visitor.visitor);
+        assert_eq!(first.role_created, Some(visitor.role_id));
+        assert_ne!(visitor.role_id, theirs);
+        let made = roles::get(&db, visitor.role_id).await.unwrap().unwrap();
+        assert_eq!(made.name, "Demo visitor 2");
+        assert_eq!(
+            made.permissions.list(),
+            [Permission::ManageLibraries, Permission::ManagePlugins]
+        );
+        for area in SettingsArea::ALL {
+            let held = made.permissions.settings.has(*area);
+            assert_eq!(held, *area != SettingsArea::Logs, "{area}");
+        }
+        assert!(made.all_libraries && made.file_details && made.playlists && made.themes.choose);
+        assert_eq!(made.remote_streams, 2);
+
+        let change = roles::RoleUpdate {
+            name: Some("Guests".into()),
+            settings_areas: Some(SettingsAreas::NONE),
+            remote_streams: Some(1),
+            ..Default::default()
+        };
+        assert!(
+            roles::update(&db, made.id, &change, Permissions::ALL)
+                .await
+                .unwrap()
+        );
+        let second = enter_as(&db, "visitor-2", 9).await.unwrap();
+        assert_eq!(second.role_created, None);
+        let visitor = get(&db, second.id).await.unwrap().unwrap();
+        assert_eq!(visitor.role_id, made.id);
+        assert!(!visitor.permissions.settings.any());
+        let kept = roles::get(&db, made.id).await.unwrap().unwrap();
+        assert_eq!((kept.name.as_str(), kept.remote_streams), ("Guests", 1));
+    }
+
+    /// SQLite gives the id of the newest role out again once that role is deleted.
+    #[tokio::test]
+    async fn a_role_with_the_deleted_visitors_roles_id_is_not_the_visitors() {
+        let db = test_support::db().await;
+        let first = enter_as(&db, "visitor-1", 9).await.unwrap();
+        let made = first.role_created.unwrap();
+        assert!(delete(&db, first.id).await.unwrap());
+        assert!(roles::delete(&db, made, Permissions::ALL).await.unwrap());
+        let staff = role(&db, "Staff", Permissions::ALL, None).await;
+        assert_eq!(staff, made, "the case this test is about");
+        let next = enter_as(&db, "visitor-2", 9).await.unwrap();
+        let visitor = get(&db, next.id).await.unwrap().unwrap();
+        assert_ne!(visitor.role_id, staff);
+        assert_eq!(next.role_created, Some(visitor.role_id));
+        assert_eq!(visitor.role_name, "Demo visitor");
+    }
+
+    #[tokio::test]
+    async fn a_visitor_never_holds_what_is_about_other_people() {
+        let db = test_support::db().await;
+        let entered = enter_as(&db, "visitor-1", 9).await.unwrap();
+        let everything = roles::RoleUpdate {
+            permissions: Some(Permission::ALL.to_vec()),
+            settings_areas: Some(SettingsAreas::ALL),
+            ..Default::default()
+        };
+        let made = entered.role_created.unwrap();
+        roles::update(&db, made, &everything, Permissions::ALL)
+            .await
+            .unwrap();
+        let member = create(
+            &db,
+            &NewUser {
+                role: RoleRef::Id(made),
+                ..test_support::new_user("sam")
+            },
+        )
+        .await
+        .unwrap();
+        let member = get(&db, member).await.unwrap().unwrap();
+        assert!(!member.visitor);
+        assert_eq!(member.permissions, Permissions::ALL);
+        let visitor = get(&db, entered.id).await.unwrap().unwrap();
+        assert!(!visitor.can(Permission::ManageUsers));
+        assert!(!visitor.holds(SettingsArea::Logs));
+        assert!(visitor.can(Permission::ManageLibraries) && visitor.can(Permission::ManagePlugins));
+        let areas = visitor.permissions.settings.list();
+        assert_eq!(areas.len(), SettingsArea::ALL.len() - 1, "{areas:?}");
+    }
+
+    /// The new account never gets the id of the one it replaces, not even when that one had the
+    /// highest: what the server remembers of an account goes by its id.
+    #[tokio::test]
+    async fn a_visitor_who_takes_a_place_does_not_take_the_id() {
+        let db = test_support::db().await;
+        let first = enter_as(&db, "visitor-1", 2).await.unwrap();
+        let newest = enter_as(&db, "visitor-2", 2).await.unwrap();
+        idle_for(&db, first.id, 2).await;
+        idle_for(&db, newest.id, 3).await;
+        let next = enter_as(&db, "visitor-3", 2).await.unwrap();
+        assert_eq!(next.replaced, Some(newest.id));
+        assert!(next.id > newest.id, "{next:?} took the place of {newest:?}");
+        assert!(get(&db, newest.id).await.unwrap().is_none());
+        assert_eq!(count(&db).await.unwrap(), 2);
+    }
+
+    /// Everything that is an account's goes with it. What only names it (the settings log, an
+    /// invite) stays, and forgets who it was.
+    #[tokio::test]
+    async fn no_table_keeps_a_deleted_accounts_rows() {
+        let db = test_support::db().await;
+        let references: Vec<(String, String)> = sqlx::query_as(
+            "SELECT t.name, f.on_delete FROM sqlite_master t, pragma_foreign_key_list(t.name) f
+             WHERE t.type = 'table' AND f.\"table\" = 'users' ORDER BY t.name",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        assert!(references.len() > 10, "{references:?}");
+        for (table, on_delete) in references {
+            let named = matches!(table.as_str(), "settings_audit" | "invites");
+            let expected = if named { "SET NULL" } else { "CASCADE" };
+            assert_eq!(on_delete, expected, "{table}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_visitor_in_the_admin_role_is_not_the_last_admin() {
+        let db = test_support::db().await;
+        let ada = test_support::user(&db, "ada", BuiltinRole::Admin).await;
+        let entered = enter_as(&db, "visitor-1", 9).await.unwrap();
+        let promote = UserUpdate {
+            role: Some(BuiltinRole::Admin.into()),
+            ..Default::default()
+        };
+        assert!(update(&db, entered.id, &promote).await.unwrap());
+        let e = delete(&db, ada).await.unwrap_err();
+        assert_eq!(refusal(e), Refusal::LastAdmin);
     }
 
     /// The inactive filter counts calendar months back from a fixed clock, includes an account

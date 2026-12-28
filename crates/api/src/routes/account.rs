@@ -26,6 +26,7 @@ use utoipa::ToSchema;
 use super::auth::{client_ip, client_name, device_name, sign_in};
 use super::users::{invalid, valid_email, valid_password, valid_username};
 use crate::accounts::Pending;
+use crate::demo;
 use crate::dto::LoginResponse;
 use crate::emails::LinkEmail;
 use crate::error::{ApiError, ApiResult};
@@ -84,20 +85,23 @@ pub struct AuthOptions {
     /// The server can email links (confirmation, reset): email is set up and it knows its
     /// public address. When it's off, nobody gets a link to confirm a new email address.
     pub email_links: bool,
+    /// Anyone may enter without an account, as a demo visitor (`POST /auth/demo`).
+    pub demo: bool,
 }
 
-/// What the sign-in page can offer: sign-up, password reset, quick connect.
+/// What the sign-in page can offer: sign-up, password reset, quick connect, the demo.
 #[utoipa::path(get, path = "/auth/options", tag = "auth", security(),
     responses((status = 200, body = AuthOptions)))]
-pub async fn options(State(state): State<AppState>) -> Json<AuthOptions> {
+pub async fn options(State(state): State<AppState>) -> ApiResult<Json<AuthOptions>> {
     let policy = state.accounts.policy();
-    Json(AuthOptions {
+    Ok(Json(AuthOptions {
         open_signup: policy.open_signup,
         verify_email: policy.verification_required(),
         password_reset: policy.password_reset_available(),
         quick_connect: policy.quick_connect,
         email_links: policy.can_send_links(),
-    })
+        demo: demo::is_open(&state).await?,
+    }))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -315,6 +319,54 @@ pub async fn signup(
     let device = device_name(&headers, req.device_name);
     let client = client_name(req.client);
     sign_in(&state, user, &device, &client, StatusCode::CREATED).await
+}
+
+// ---------------------------------------------------------------------------------------
+// The demo
+
+/// The device a demo visitor enters on.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DemoRequest {
+    /// Shown in the device list, e.g. "Living room TV".
+    pub device_name: Option<String>,
+    /// Client app identifier, e.g. "truckbed-web".
+    pub client: Option<String>,
+}
+
+/// Enters a demo server without an account. Makes a visitor's account and signs in to it:
+/// returns a bearer token and also sets the session cookie for browsers, as `POST /auth/login`
+/// does.
+///
+/// A visitor reads what their role lets them and changes only what is their own: anything else
+/// is a 403 `demo_read_only`, and the few reads no visitor gets are a 403 `demo_hidden`. The
+/// account is deleted with everything it owns once it has been idle for 24 hours.
+#[utoipa::path(post, path = "/auth/demo", tag = "auth", security(), request_body = DemoRequest,
+    responses(
+        (status = 200, body = LoginResponse),
+        (status = 400, body = truckbed_core::ApiErrorBody),
+        (status = 403, description = "`demo_off`: this server is no demo (`server.demo`), or isn't set up yet", body = truckbed_core::ApiErrorBody),
+        (status = 429, description = "Too many entries from this address", body = truckbed_core::ApiErrorBody),
+        (status = 503, description = "`demo_full`: there are as many visitors as the server takes, and all were active a moment ago. `Retry-After` says when to try again", body = truckbed_core::ApiErrorBody),
+    ))]
+pub async fn enter_demo(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Json(req): Json<DemoRequest>,
+) -> ApiResult<Response> {
+    if !demo::is_open(&state).await? {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "demo_off",
+            "this server can't be entered without an account",
+        ));
+    }
+    throttle_action(&state, "demo", client_ip(&state, &headers, peer)).await?;
+    let user = demo::enter(&state, &demo::Limits::default()).await?;
+    let device = device_name(&headers, req.device_name);
+    let client = client_name(req.client);
+    sign_in(&state, user, &device, &client, StatusCode::OK).await
 }
 
 // ---------------------------------------------------------------------------------------

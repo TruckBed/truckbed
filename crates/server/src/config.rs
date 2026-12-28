@@ -476,6 +476,7 @@ pub fn account_policy(
             .map(|p| IpNet::parse(p))
             .collect::<Result<_, _>>()?,
         smtp: email.smtp()?,
+        demo: server.demo,
     })
 }
 
@@ -711,6 +712,13 @@ pub struct ServerSettings {
         "x-docs" = "settings.md#sites-that-may-embed-truckbed"
     ))]
     pub frame_ancestors: Vec<String>,
+    /// Demo mode
+    ///
+    /// Let anyone who can reach the server look around without an account. They see the
+    /// libraries and most of the dashboard, settings included, and can change only what is
+    /// their own.
+    #[schemars(extend("x-advanced" = true, "x-docs" = "settings.md#demo-mode"))]
+    pub demo: bool,
 }
 
 impl Default for ServerSettings {
@@ -731,6 +739,7 @@ impl Default for ServerSettings {
                 .map(|net| (*net).to_owned())
                 .collect(),
             frame_ancestors: Vec::new(),
+            demo: false,
         }
     }
 }
@@ -1322,6 +1331,26 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{key}: {e}"));
             let saved = registry().load(Some(&file)).unwrap().settings;
             assert_eq!(saved.get::<TranscodingSettings>(), off, "{key}");
+        }
+    }
+
+    /// Off until an owner turns it on, and what is saved is what the sign-in policy says,
+    /// without a restart.
+    #[test]
+    fn demo_mode_is_off_and_applies_when_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("truckbed.toml");
+        let defaults = registry().load(Some(&file)).unwrap().settings;
+        assert!(!account_policy(&defaults).unwrap().demo);
+        for on in [true, false] {
+            let change = Map::from_iter([("demo".to_owned(), on.into())]);
+            let saved = registry()
+                .save_section(&file, "server", &change)
+                .unwrap()
+                .settings;
+            assert_eq!(account_policy(&saved).unwrap().demo, on);
+            let running = defaults.to_json();
+            assert!(!registry().restart_pending(&saved.to_json(), &running));
         }
     }
 

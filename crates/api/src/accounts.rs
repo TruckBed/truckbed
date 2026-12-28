@@ -55,6 +55,8 @@ pub struct AccountPolicy {
     pub local_networks: Vec<IpNet>,
     /// Outgoing mail; `None` when it isn't set up.
     pub smtp: Option<SmtpConfig>,
+    /// Anyone may enter without an account, as a demo visitor ([`crate::demo`]).
+    pub demo: bool,
 }
 
 impl Default for AccountPolicy {
@@ -70,6 +72,7 @@ impl Default for AccountPolicy {
             trusted_proxies: IpNet::default_trusted_proxies(),
             local_networks: IpNet::parse_all(DEFAULT_LOCAL_NETWORKS),
             smtp: None,
+            demo: false,
         }
     }
 }
@@ -90,14 +93,15 @@ impl AccountPolicy {
         self.verify_email && self.can_send_links()
     }
 
-    /// The user must set up a second step before using the server.
+    /// The user must set up a second step before using the server. A demo visitor never has to:
+    /// they have no password a second step would add to.
     pub fn mfa_setup_required(&self, user: &User) -> bool {
         let applies = match self.require_mfa {
             MfaRequirement::Off => false,
             MfaRequirement::Admins => user.permissions.any(),
             MfaRequirement::Everyone => true,
         };
-        applies && !user.has_mfa()
+        applies && !user.visitor && !user.has_mfa()
     }
 
     /// A playback from `address` is remote: the address isn't in `local_networks`, or isn't

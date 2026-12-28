@@ -25,7 +25,7 @@ use crate::dto::{
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
 use crate::playbacks::{NewPlayback, Playback, Playbacks, RemotePlace, finish};
-use crate::state::{AnyArea, AppState, CurrentUser, ManageUsers};
+use crate::state::{AnyArea, AppState, CurrentUser, ManageUsers, SeesUsers};
 
 /// HDR that is converted without GPU tone-mapping is tone-mapped on the CPU: re-encode at most
 /// this high, or the encoder can't keep up with playback (1080p x264 on one core
@@ -932,7 +932,7 @@ pub async fn subtitle(
 
 /// Every playback in progress, direct play included, with who is watching what, on which
 /// device and from where. Stop one with `POST /playback/{session}/stop`. Needs the
-/// `manage_users` permission.
+/// `manage_users` permission; a demo visitor gets their own playbacks.
 #[utoipa::path(get, path = "/playback", tag = "playback",
     responses(
         (status = 200, body = [crate::dto::ActiveSession]),
@@ -941,16 +941,20 @@ pub async fn subtitle(
     ))]
 pub async fn list_sessions(
     State(state): State<AppState>,
-    _manager: ManageUsers,
+    sees: SeesUsers,
 ) -> Json<Vec<crate::dto::ActiveSession>> {
-    Json(active_sessions(&state).await)
+    Json(active_sessions(&state, sees.only()).await)
 }
 
-/// Playbacks in progress with their user and title filled in, oldest first. Lookups that
-/// fail leave the field empty rather than hiding the session.
-pub(crate) async fn active_sessions(state: &AppState) -> Vec<crate::dto::ActiveSession> {
+/// Playbacks in progress, everyone's or `only` one account's, with their user and title filled
+/// in, oldest first. Lookups that fail leave the field empty rather than hiding the session.
+pub(crate) async fn active_sessions(
+    state: &AppState,
+    only: Option<i64>,
+) -> Vec<crate::dto::ActiveSession> {
     let mut out = Vec::new();
-    for playback in state.playbacks.list() {
+    let playbacks = state.playbacks.list().into_iter();
+    for playback in playbacks.filter(|p| only.is_none_or(|id| p.user_id == id)) {
         let info = stream_info(state, &playback).await;
         let username = truckbed_db::users::get(&state.db, info.user_id)
             .await

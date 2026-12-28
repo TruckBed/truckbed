@@ -9,6 +9,9 @@ pub const METADATA_REFRESH_SUGGESTED: &str = "metadata_refresh_suggested";
 /// Set while the owner has the library index paused.
 pub const LIBRARY_INDEX_PAUSED: &str = "library_index_paused";
 
+/// The id of the role demo visitors get (`crate::roles`); not set before the first visitor.
+pub const DEMO_ROLE_ID: &str = "demo_role_id";
+
 pub async fn get(db: &Db, key: &str) -> Result<Option<String>> {
     Ok(sqlx::query_scalar("SELECT value FROM meta WHERE key = ?")
         .bind(key)

@@ -295,12 +295,15 @@ pub struct EventParams {
 /// * `lagged`: some events were dropped (`{"missed": n}`); refetch;
 /// * `activity` (`manage_libraries`): the library worker's state, as
 ///   `GET /libraries/activity`, when it changes;
-/// * `sessions` (`manage_users`): active playbacks, as `GET /playback`, when they change;
-/// * `log` (the `logs` settings area, with `?logs=true`): a new [`LogLine`].
+/// * `sessions` (`manage_users`, or a demo visitor): active playbacks, as `GET /playback`, when
+///   they change;
+/// * `log` (the `logs` settings area, with `?logs=true`): a new [`LogLine`]. A demo visitor who
+///   asks for it gets 403 `demo_hidden` and no stream.
 ///
 /// The stream ends when its sign-in does (signed out, expired, account disabled or deleted)
 /// and when what the account may see changes: its role, the role's permissions or file
-/// details, or its libraries. Reconnect to get the new view.
+/// details, or its libraries. A demo visitor's ends when the demo is switched off. Reconnect to
+/// get the new view.
 #[utoipa::path(get, path = "/events", tag = "system", params(EventParams),
     responses(
         (status = 200, description = "An event stream", content_type = "text/event-stream"),
@@ -312,7 +315,10 @@ pub async fn events(
     State(state): State<AppState>,
     current: CurrentUser,
     Query(params): Query<EventParams>,
-) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
+) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
+    if params.logs && current.user.visitor {
+        return Err(crate::demo::hidden());
+    }
     let (tx, rx) = mpsc::channel::<SseEvent>(256);
     tokio::spawn(pump(
         state,
@@ -324,7 +330,7 @@ pub async fn events(
     let stream = futures::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|event| (Ok(event), rx))
     });
-    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
+    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20))))
 }
 
 fn message(name: &str, data: &impl serde::Serialize) -> Option<SseEvent> {
@@ -337,7 +343,8 @@ const RECHECK: Duration = Duration::from_secs(5);
 
 /// Whether the sign-in a stream was opened with still stands and still shows the same
 /// things: the session wasn't signed out and hasn't expired, the account wasn't deleted,
-/// disabled or given another role or other libraries, and its role still allows the same.
+/// disabled or given another role or other libraries, its role still allows the same, and a
+/// demo visitor's server is still a demo.
 async fn still_entitled(state: &AppState, user: &User, session_id: Option<i64>) -> bool {
     let Some(session_id) = session_id else {
         return false;
@@ -348,13 +355,17 @@ async fn still_entitled(state: &AppState, user: &User, session_id: Option<i64>) 
     let Ok(Some(now)) = users::get(&state.db, user.id).await else {
         return false;
     };
-    !now.disabled && !now.awaiting_email && same_view(&now, user)
+    let let_in = !now.visitor || state.accounts.policy().demo;
+    let_in && !now.disabled && !now.awaiting_email && same_view(&now, user)
 }
 
-/// Whether two readings of an account get the same stream: the same role with the same
-/// permissions, file details and playlists, and the same libraries (both lists are sorted).
+/// Whether two readings of an account get the same stream: the same account, the same role
+/// with the same permissions, file details and playlists, and the same libraries (both lists
+/// are sorted). SQLite gives the highest id out again once its row is gone, so the id alone
+/// doesn't say it is the same account, and neither does the session's.
 fn same_view(a: &User, b: &User) -> bool {
-    a.role_id == b.role_id
+    a.created_at == b.created_at
+        && a.role_id == b.role_id
         && a.builtin == b.builtin
         && a.permissions == b.permissions
         && a.file_details == b.file_details
@@ -373,8 +384,9 @@ async fn pump(
 ) {
     let (sees_activity, sees_sessions) = (
         user.can(Permission::ManageLibraries),
-        user.can(Permission::ManageUsers),
+        user.can(Permission::ManageUsers) || user.visitor,
     );
+    let sessions_of = user.visitor.then_some(user.id);
     let mut recheck = tokio::time::interval(RECHECK);
     recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut bus = state.bus.subscribe();
@@ -438,7 +450,7 @@ async fn pump(
                     }
                 }
                 if sees_sessions && ticks % 2 == 0 {
-                    let sessions = playback::active_sessions(&state).await;
+                    let sessions = playback::active_sessions(&state, sessions_of).await;
                     let json = serde_json::to_string(&sessions).unwrap_or_default();
                     if json != last_sessions {
                         last_sessions = json;

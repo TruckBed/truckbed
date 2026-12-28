@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "TruckBed API",
-    "description": "HTTP API of the TruckBed media server. Generated from the server code.\n\nErrors have the body `ApiErrorBody`: a stable `code` for programs and a `message` that says what is wrong. Each operation lists the ones it can answer, except four that any operation can:\n\n- 405 `method_not_allowed`: the path doesn't take this method; `Allow` lists those it does.\n- 413 `payload_too_large`: the request body is larger than the operation takes.\n- 415 `unsupported_media_type`: the body has to be JSON, with `Content-Type: application/json`.\n- 500 `internal`: something failed in the server, and its log says what; `transcode_failed` when it is the conversion of a video.\n\nEverywhere, a body or query that can't be read is a 400 `bad_request`, and so is a body with a field the operation doesn't define: the `message` names the field. (For a setting that doesn't exist, the code is `invalid_settings`.) A path parameter that can't be read is a 404 `not_found`, like one that names nothing. Every operation that needs a sign-in can answer 403: `mfa_setup_required` while the account still has to set up two-step sign-in, and `forbidden` for a cookie sent from another origin or a stream token of another URL.",
+    "description": "HTTP API of the TruckBed media server. Generated from the server code.\n\nErrors have the body `ApiErrorBody`: a stable `code` for programs and a `message` that says what is wrong. Each operation lists the ones it can answer, except four that any operation can:\n\n- 405 `method_not_allowed`: the path doesn't take this method; `Allow` lists those it does.\n- 413 `payload_too_large`: the request body is larger than the operation takes.\n- 415 `unsupported_media_type`: the body has to be JSON, with `Content-Type: application/json`.\n- 500 `internal`: something failed in the server, and its log says what; `transcode_failed` when it is the conversion of a video.\n\nEverywhere, a body or query that can't be read is a 400 `bad_request`, and so is a body with a field the operation doesn't define: the `message` names the field. (For a setting that doesn't exist, the code is `invalid_settings`.) A path parameter that can't be read is a 404 `not_found`, like one that names nothing. Every operation that needs a sign-in can answer 403: `mfa_setup_required` while the account still has to set up two-step sign-in, and `forbidden` for a cookie sent from another origin or a stream token of another URL. A demo visitor (`visitor` in `UserDto`) gets 403 `demo_read_only` for a change that isn't to their own data, and 403 `demo_hidden` for the few reads no visitor gets.",
     "contact": {
       "name": "The TruckBed contributors"
     },
@@ -88,6 +88,77 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/auth/demo": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Enters a demo server without an account. Makes a visitor's account and signs in to it:\nreturns a bearer token and also sets the session cookie for browsers, as `POST /auth/login`\ndoes.",
+        "description": "A visitor reads what their role lets them and changes only what is their own: anything else\nis a 403 `demo_read_only`, and the few reads no visitor gets are a 403 `demo_hidden`. The\naccount is deleted with everything it owns once it has been idle for 24 hours.",
+        "operationId": "enter_demo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`demo_off`: this server is no demo (`server.demo`), or isn't set up yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many entries from this address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`demo_full`: there are as many visitors as the server takes, and all were active a moment ago. `Retry-After` says when to try again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/api/v1/auth/invites/{token}": {
@@ -367,7 +438,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "What the sign-in page can offer: sign-up, password reset, quick connect.",
+        "summary": "What the sign-in page can offer: sign-up, password reset, quick connect, the demo.",
         "operationId": "options",
         "responses": {
           "200": {
@@ -962,7 +1033,7 @@
           "system"
         ],
         "summary": "Live updates, as Server-Sent Events. Each message's `event` is one of:",
-        "description": "* `ready`: the stream is open (`{}`); refetch anything that may have changed while\n  disconnected;\n* `server`: an [`Event`] from the server's event bus. Everyone gets their own watch\n  state and account changes (from any device), changes to their own role, and changes to\n  libraries they can see. `manage_users` adds every account's, role's and playback's\n  events, sign-ups, sign-in lockouts and failed conversions; `manage_libraries` adds scan\n  starts, failed scans, item updates and metadata refreshes; `manage_plugins` adds plugins\n  stopped after crashing.\n  `playback_message` goes to the playback's viewer only. When the server begins to stop or\n  restart, every stream gets `server_stopping` as its last message;\n* `lagged`: some events were dropped (`{\"missed\": n}`); refetch;\n* `activity` (`manage_libraries`): the library worker's state, as\n  `GET /libraries/activity`, when it changes;\n* `sessions` (`manage_users`): active playbacks, as `GET /playback`, when they change;\n* `log` (the `logs` settings area, with `?logs=true`): a new [`LogLine`].\n\nThe stream ends when its sign-in does (signed out, expired, account disabled or deleted)\nand when what the account may see changes: its role, the role's permissions or file\ndetails, or its libraries. Reconnect to get the new view.",
+        "description": "* `ready`: the stream is open (`{}`); refetch anything that may have changed while\n  disconnected;\n* `server`: an [`Event`] from the server's event bus. Everyone gets their own watch\n  state and account changes (from any device), changes to their own role, and changes to\n  libraries they can see. `manage_users` adds every account's, role's and playback's\n  events, sign-ups, sign-in lockouts and failed conversions; `manage_libraries` adds scan\n  starts, failed scans, item updates and metadata refreshes; `manage_plugins` adds plugins\n  stopped after crashing.\n  `playback_message` goes to the playback's viewer only. When the server begins to stop or\n  restart, every stream gets `server_stopping` as its last message;\n* `lagged`: some events were dropped (`{\"missed\": n}`); refetch;\n* `activity` (`manage_libraries`): the library worker's state, as\n  `GET /libraries/activity`, when it changes;\n* `sessions` (`manage_users`, or a demo visitor): active playbacks, as `GET /playback`, when\n  they change;\n* `log` (the `logs` settings area, with `?logs=true`): a new [`LogLine`]. A demo visitor who\n  asks for it gets 403 `demo_hidden` and no stream.\n\nThe stream ends when its sign-in does (signed out, expired, account disabled or deleted)\nand when what the account may see changes: its role, the role's permissions or file\ndetails, or its libraries. A demo visitor's ends when the demo is switched off. Reconnect to\nget the new view.",
         "operationId": "events",
         "parameters": [
           {
@@ -1017,7 +1088,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Every invite, newest first.",
+        "summary": "Every invite, newest first. Needs the `manage_users` permission; a demo visitor gets none.",
         "operationId": "list_invites",
         "responses": {
           "200": {
@@ -6138,7 +6209,7 @@
         "tags": [
           "playback"
         ],
-        "summary": "Every playback in progress, direct play included, with who is watching what, on which\ndevice and from where. Stop one with `POST /playback/{session}/stop`. Needs the\n`manage_users` permission.",
+        "summary": "Every playback in progress, direct play included, with who is watching what, on which\ndevice and from where. Stop one with `POST /playback/{session}/stop`. Needs the\n`manage_users` permission; a demo visitor gets their own playbacks.",
         "operationId": "list_sessions",
         "responses": {
           "200": {
@@ -8443,7 +8514,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Every role: the built-in Admin role, the default role, then the others by name.",
+        "summary": "Every role: the built-in Admin role, the default role, then the others by name. Needs the\n`manage_users` permission, or a demo visitor.",
         "operationId": "list_roles",
         "responses": {
           "200": {
@@ -9269,7 +9340,7 @@
         "tags": [
           "history"
         ],
-        "summary": "The ten movies and the ten series with the most watch history entries over a period,\nmost first; a series counts its episodes' entries. Needs the `manage_users` permission.",
+        "summary": "The ten movies and the ten series with the most watch history entries over a period,\nmost first; a series counts its episodes' entries. Needs the `manage_users` permission, or a\ndemo visitor: no account is named.",
         "operationId": "most_played",
         "parameters": [
           {
@@ -9329,7 +9400,7 @@
         "tags": [
           "history"
         ],
-        "summary": "Every account's totals over a period (accounts that watched nothing included), by name.\nNeeds the `manage_users` permission.",
+        "summary": "Every account's totals over a period (accounts that watched nothing included), by name.\nNeeds the `manage_users` permission; a demo visitor gets themselves and the accounts that\naren't visitors.",
         "operationId": "user_totals",
         "parameters": [
           {
@@ -10241,7 +10312,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Every account on the server, or only the inactive ones.",
+        "summary": "Every account on the server, or only the inactive ones. Needs the `manage_users` permission;\na demo visitor gets themselves and the accounts that aren't visitors, all without their email\naddresses.",
         "operationId": "list_users",
         "parameters": [
           {
@@ -10580,7 +10651,7 @@
         "tags": [
           "history"
         ],
-        "summary": "A user's watch history, newest first. Needs the `manage_users` permission.",
+        "summary": "A user's watch history, newest first. Needs the `manage_users` permission; a demo visitor\ngets their own.",
         "operationId": "user_history",
         "parameters": [
           {
@@ -10920,7 +10991,7 @@
         "tags": [
           "users"
         ],
-        "summary": "A user's signed-in devices. Needs the `manage_users` permission.",
+        "summary": "A user's signed-in devices. Needs the `manage_users` permission; a demo visitor gets their\nown.",
         "operationId": "user_devices",
         "parameters": [
           {
@@ -11034,7 +11105,7 @@
         "tags": [
           "history"
         ],
-        "summary": "A user's totals for a period. Needs the `manage_users` permission.",
+        "summary": "A user's totals for a period. Needs the `manage_users` permission; a demo visitor gets their\nown.",
         "operationId": "user_statistics",
         "parameters": [
           {
@@ -11431,9 +11502,14 @@
           "verifyEmail",
           "passwordReset",
           "quickConnect",
-          "emailLinks"
+          "emailLinks",
+          "demo"
         ],
         "properties": {
+          "demo": {
+            "type": "boolean",
+            "description": "Anyone may enter without an account, as a demo visitor (`POST /auth/demo`)."
+          },
           "emailLinks": {
             "type": "boolean",
             "description": "The server can email links (confirmation, reset): email is set up and it knows its\npublic address. When it's off, nobody gets a link to confirm a new email address."
@@ -12121,6 +12197,26 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "DemoRequest": {
+        "type": "object",
+        "description": "The device a demo visitor enters on.",
+        "properties": {
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client app identifier, e.g. \"truckbed-web\"."
+          },
+          "deviceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Shown in the device list, e.g. \"Living room TV\"."
           }
         }
       },
@@ -18585,6 +18681,7 @@
           "awaitingEmail",
           "totpEnabled",
           "passkeys",
+          "visitor",
           "mfaSetupRequired"
         ],
         "properties": {
@@ -18723,6 +18820,10 @@
           },
           "username": {
             "type": "string"
+          },
+          "visitor": {
+            "type": "boolean",
+            "description": "A demo visitor (`POST /auth/demo`): the account is deleted once it has been idle for 24\nhours. `permissions` and `settingsAreas` say what it may see; it changes only what is\nits own."
           }
         }
       },

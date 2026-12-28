@@ -13,6 +13,7 @@ mod caps;
 mod contract;
 mod conversion_off;
 mod credentials;
+mod demo;
 mod direct_play;
 mod flows;
 mod history;

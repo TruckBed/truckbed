@@ -12,7 +12,7 @@ use truckbed_db::roles::{self, NewRole, Role, RoleRef, RoleUpdate};
 use crate::dto::{CreateRoleRequest, RoleDto, UpdateRoleRequest};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
-use crate::state::{AppState, ManageUsers};
+use crate::state::{AppState, ManageUsers, SeesUsers};
 
 /// A role's name from a request: trimmed, 1-64 characters, on one line.
 fn role_name(name: &str) -> ApiResult<String> {
@@ -74,7 +74,8 @@ pub(crate) async fn role_for_new(state: &AppState, role_id: Option<i64>) -> ApiR
     }
 }
 
-/// Every role: the built-in Admin role, the default role, then the others by name.
+/// Every role: the built-in Admin role, the default role, then the others by name. Needs the
+/// `manage_users` permission, or a demo visitor.
 #[utoipa::path(get, path = "/roles", tag = "users",
     responses(
         (status = 200, body = [RoleDto]),
@@ -83,7 +84,7 @@ pub(crate) async fn role_for_new(state: &AppState, role_id: Option<i64>) -> ApiR
     ))]
 pub async fn list_roles(
     State(state): State<AppState>,
-    _manager: ManageUsers,
+    _sees: SeesUsers,
 ) -> ApiResult<Json<Vec<RoleDto>>> {
     Ok(Json(
         roles::list(&state.db)

@@ -25,7 +25,7 @@ use crate::dto::{
 use crate::emails::LinkEmail;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Bytes, Json, Path, Query};
-use crate::state::{AppState, CurrentUser, ManageUsers};
+use crate::state::{AppState, CurrentUser, ManageUsers, SeesUsers};
 
 /// A display name from a request: blank means "not given"; anything else must pass
 /// [`check_display_name`].
@@ -92,7 +92,9 @@ async fn password_target(state: &AppState, actor: &User, id: i64) -> ApiResult<U
     Ok(target)
 }
 
-/// Every account on the server, or only the inactive ones.
+/// Every account on the server, or only the inactive ones. Needs the `manage_users` permission;
+/// a demo visitor gets themselves and the accounts that aren't visitors, all without their email
+/// addresses.
 #[utoipa::path(get, path = "/users", tag = "users", params(UsersParams),
     responses(
         (status = 200, body = [UserDto]),
@@ -102,16 +104,25 @@ async fn password_target(state: &AppState, actor: &User, id: i64) -> ApiResult<U
     ))]
 pub async fn list_users(
     State(state): State<AppState>,
-    _manager: ManageUsers,
+    sees: SeesUsers,
     Query(params): Query<UsersParams>,
 ) -> ApiResult<Json<Vec<UserDto>>> {
-    let list = match params.inactive_months {
+    let mut list = match params.inactive_months {
         None => users::list(&state.db).await?,
         Some(months) if INACTIVE_MONTHS.contains(&months) => {
             users::list_inactive(&state.db, months, truckbed_db::now_ms()).await?
         }
         Some(_) => return Err(ApiError::bad_request("inactiveMonths must be 3, 6 or 12")),
     };
+    if let Some(own) = sees.only() {
+        list.retain(|user| user.id == own || !user.visitor);
+        for user in &mut list {
+            // Neither the address nor what became of it.
+            user.email = None;
+            user.email_verified = false;
+            user.awaiting_email = false;
+        }
+    }
     Ok(Json(list.into_iter().map(Into::into).collect()))
 }
 
@@ -827,7 +838,8 @@ pub async fn sign_out_other_devices(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// A user's signed-in devices. Needs the `manage_users` permission.
+/// A user's signed-in devices. Needs the `manage_users` permission; a demo visitor gets their
+/// own.
 #[utoipa::path(get, path = "/users/{id}/sessions", tag = "users",
     params(("id" = i64, Path, description = "User id")),
     responses(
@@ -838,14 +850,15 @@ pub async fn sign_out_other_devices(
     ))]
 pub async fn user_devices(
     State(state): State<AppState>,
-    ManageUsers(actor): ManageUsers,
+    sees: SeesUsers,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Vec<DeviceDto>>> {
+    sees.check(id)?;
     users::get(&state.db, id)
         .await?
         .ok_or_else(|| ApiError::not_found("user"))?;
     let list = sessions::list_for_user(&state.db, id).await?;
-    Ok(Json(devices(list, actor.session_id)))
+    Ok(Json(devices(list, sees.current.session_id)))
 }
 
 /// Signs a user out on every device. Your own current device stays signed in. Needs the

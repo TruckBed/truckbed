@@ -284,6 +284,48 @@ permission_extractors! {
     ManagePlugins => ManagePlugins,
 }
 
+/// The signed-in user, for a read of other people's data: someone who holds `manage_users`, or
+/// a demo visitor, whose role doesn't and who gets less of it. A handler asks this what the
+/// caller may see, so it can't be taken for [`ManageUsers`].
+#[derive(Debug, Clone)]
+pub struct SeesUsers {
+    pub current: CurrentUser,
+}
+
+impl SeesUsers {
+    /// The account that is all the caller sees of what people do: their playbacks, devices and
+    /// history. `None` when they see everyone's.
+    pub fn only(&self) -> Option<i64> {
+        let user = &self.current.user;
+        user.visitor.then_some(user.id)
+    }
+
+    /// 403 `demo_hidden` for an account whose data the caller may not see, whether there is one
+    /// with this id or not.
+    pub fn check(&self, id: i64) -> Result<(), ApiError> {
+        match self.only() {
+            Some(own) if own != id => Err(crate::demo::hidden()),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl<S> FromRequestParts<S> for SeesUsers
+where
+    S: Send + Sync,
+    AppState: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let current = CurrentUser::from_request_parts(parts, state).await?;
+        if !current.user.visitor {
+            require(&current.user, Permission::ManageUsers)?;
+        }
+        Ok(Self { current })
+    }
+}
+
 /// Declares an extractor that is [`CurrentUser`] plus one [`SettingsArea`]: 403 `forbidden`
 /// for a signed-in user whose role doesn't hold it. A settings section's area is checked by
 /// `SectionManager` in `routes/settings.rs`.
@@ -395,10 +437,13 @@ async fn stream_user(
         ));
     }
     match truckbed_db::users::get(&state.db, grant.user_id).await? {
-        Some(user) if !user.disabled && !user.awaiting_email => Ok(CurrentUser {
-            user,
-            session_id: None,
-        }),
+        Some(user) if !user.disabled && !user.awaiting_email => {
+            crate::demo::admit(state, &user, parts)?;
+            Ok(CurrentUser {
+                user,
+                session_id: None,
+            })
+        }
         _ => Err(ApiError::unauthorized()),
     }
 }
@@ -448,6 +493,7 @@ where
         }
         match truckbed_auth::authenticate(&state.db, &token, state.auth.session_ttl).await? {
             Some((user, session)) => {
+                crate::demo::admit(&state, &user, parts)?;
                 if state.accounts.policy().mfa_setup_required(&user)
                     && !allowed_before_mfa_setup(parts.uri.path())
                 {

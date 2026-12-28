@@ -525,6 +525,16 @@
           "x-env": "TRUCKBED__SERVER__BIND",
           "x-restart": true
         },
+        "demo": {
+          "default": false,
+          "description": "Let anyone who can reach the server look around without an account. They see the libraries and most of the dashboard, settings included, and can change only what is their own.",
+          "title": "Demo mode",
+          "type": "boolean",
+          "x-advanced": true,
+          "x-category": "general",
+          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#demo-mode",
+          "x-env": "TRUCKBED__SERVER__DEMO"
+        },
         "frame_ancestors": {
           "default": [],
           "description": "Web addresses (like https://dash.example.com) that may show TruckBed inside their own pages, for dashboards that frame their apps. * allows every site. Empty: none.",

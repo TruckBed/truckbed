@@ -24,6 +24,7 @@ use utoipa_axum::routes;
 
 pub mod accounts;
 pub mod branding;
+pub mod demo;
 pub mod dto;
 pub mod emails;
 pub mod error;
@@ -65,7 +66,9 @@ use routes::{
             needs a sign-in can answer 403: \
             `mfa_setup_required` while the account still has to set up two-step sign-in, and \
             `forbidden` for a cookie sent from another origin or a stream token of another \
-            URL.",
+            URL. A demo visitor (`visitor` in `UserDto`) gets 403 `demo_read_only` for a change \
+            that isn't to their own data, and 403 `demo_hidden` for the few reads no visitor \
+            gets.",
         license(name = "GPL-3.0-or-later", identifier = "GPL-3.0-or-later"),
     ),
     tags(
@@ -168,6 +171,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::change_password))
         .routes(routes!(account::options))
         .routes(routes!(account::signup))
+        .routes(routes!(account::enter_demo))
         .routes(routes!(account::invite_info))
         .routes(routes!(account::verify_email))
         .routes(routes!(account::request_reset))

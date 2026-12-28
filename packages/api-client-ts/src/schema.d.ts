@@ -29,6 +29,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enters a demo server without an account. Makes a visitor's account and signs in to it:
+         *     returns a bearer token and also sets the session cookie for browsers, as `POST /auth/login`
+         *     does.
+         * @description A visitor reads what their role lets them and changes only what is their own: anything else
+         *     is a 403 `demo_read_only`, and the few reads no visitor gets are a 403 `demo_hidden`. The
+         *     account is deleted with everything it owns once it has been idle for 24 hours.
+         */
+        post: operations["enter_demo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/invites/{token}": {
         parameters: {
             query?: never;
@@ -132,7 +156,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the sign-in page can offer: sign-up, password reset, quick connect. */
+        /** What the sign-in page can offer: sign-up, password reset, quick connect, the demo. */
         get: operations["options"];
         put?: never;
         post?: never;
@@ -335,12 +359,15 @@ export interface paths {
          *     * `lagged`: some events were dropped (`{"missed": n}`); refetch;
          *     * `activity` (`manage_libraries`): the library worker's state, as
          *       `GET /libraries/activity`, when it changes;
-         *     * `sessions` (`manage_users`): active playbacks, as `GET /playback`, when they change;
-         *     * `log` (the `logs` settings area, with `?logs=true`): a new [`LogLine`].
+         *     * `sessions` (`manage_users`, or a demo visitor): active playbacks, as `GET /playback`, when
+         *       they change;
+         *     * `log` (the `logs` settings area, with `?logs=true`): a new [`LogLine`]. A demo visitor who
+         *       asks for it gets 403 `demo_hidden` and no stream.
          *
          *     The stream ends when its sign-in does (signed out, expired, account disabled or deleted)
          *     and when what the account may see changes: its role, the role's permissions or file
-         *     details, or its libraries. Reconnect to get the new view.
+         *     details, or its libraries. A demo visitor's ends when the demo is switched off. Reconnect to
+         *     get the new view.
          */
         get: operations["events"];
         put?: never;
@@ -358,7 +385,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every invite, newest first. */
+        /** Every invite, newest first. Needs the `manage_users` permission; a demo visitor gets none. */
         get: operations["list_invites"];
         put?: never;
         /** Creates an invite link, and emails it when an address is given. */
@@ -1460,7 +1487,7 @@ export interface paths {
         /**
          * Every playback in progress, direct play included, with who is watching what, on which
          *     device and from where. Stop one with `POST /playback/{session}/stop`. Needs the
-         *     `manage_users` permission.
+         *     `manage_users` permission; a demo visitor gets their own playbacks.
          */
         get: operations["list_sessions"];
         put?: never;
@@ -1932,7 +1959,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every role: the built-in Admin role, the default role, then the others by name. */
+        /**
+         * Every role: the built-in Admin role, the default role, then the others by name. Needs the
+         *     `manage_users` permission, or a demo visitor.
+         */
         get: operations["list_roles"];
         put?: never;
         /** Creates a role. */
@@ -2128,7 +2158,8 @@ export interface paths {
         };
         /**
          * The ten movies and the ten series with the most watch history entries over a period,
-         *     most first; a series counts its episodes' entries. Needs the `manage_users` permission.
+         *     most first; a series counts its episodes' entries. Needs the `manage_users` permission, or a
+         *     demo visitor: no account is named.
          */
         get: operations["most_played"];
         put?: never;
@@ -2148,7 +2179,8 @@ export interface paths {
         };
         /**
          * Every account's totals over a period (accounts that watched nothing included), by name.
-         *     Needs the `manage_users` permission.
+         *     Needs the `manage_users` permission; a demo visitor gets themselves and the accounts that
+         *     aren't visitors.
          */
         get: operations["user_totals"];
         put?: never;
@@ -2412,7 +2444,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every account on the server, or only the inactive ones. */
+        /**
+         * Every account on the server, or only the inactive ones. Needs the `manage_users` permission;
+         *     a demo visitor gets themselves and the accounts that aren't visitors, all without their email
+         *     addresses.
+         */
         get: operations["list_users"];
         put?: never;
         /** Creates an account. */
@@ -2472,7 +2508,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A user's watch history, newest first. Needs the `manage_users` permission. */
+        /**
+         * A user's watch history, newest first. Needs the `manage_users` permission; a demo visitor
+         *     gets their own.
+         */
         get: operations["user_history"];
         put?: never;
         post?: never;
@@ -2559,7 +2598,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A user's signed-in devices. Needs the `manage_users` permission. */
+        /**
+         * A user's signed-in devices. Needs the `manage_users` permission; a demo visitor gets their
+         *     own.
+         */
         get: operations["user_devices"];
         put?: never;
         post?: never;
@@ -2580,7 +2622,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A user's totals for a period. Needs the `manage_users` permission. */
+        /**
+         * A user's totals for a period. Needs the `manage_users` permission; a demo visitor gets their
+         *     own.
+         */
         get: operations["user_statistics"];
         put?: never;
         post?: never;
@@ -2729,6 +2774,8 @@ export interface components {
         };
         /** @description What the sign-in page can offer. */
         AuthOptions: {
+            /** @description Anyone may enter without an account, as a demo visitor (`POST /auth/demo`). */
+            demo: boolean;
             /**
              * @description The server can email links (confirmation, reset): email is set up and it knows its
              *     public address. When it's off, nobody gets a link to confirm a new email address.
@@ -3043,6 +3090,13 @@ export interface components {
              */
             roleId?: number | null;
             username: string;
+        };
+        /** @description The device a demo visitor enters on. */
+        DemoRequest: {
+            /** @description Client app identifier, e.g. "truckbed-web". */
+            client?: string | null;
+            /** @description Shown in the device list, e.g. "Living room TV". */
+            deviceName?: string | null;
         };
         /** @enum {string} */
         Density: "comfortable" | "compact";
@@ -5553,6 +5607,12 @@ export interface components {
             /** @description An authenticator app is set up. */
             totpEnabled: boolean;
             username: string;
+            /**
+             * @description A demo visitor (`POST /auth/demo`): the account is deleted once it has been idle for 24
+             *     hours. `permissions` and `settingsAreas` say what it may see; it changes only what is
+             *     its own.
+             */
+            visitor: boolean;
         };
         /**
          * @description Per-user UI preferences (DESIGN.md §10–11). Stored server-side so they follow the user
@@ -5733,6 +5793,64 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    enter_demo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description `demo_off`: this server is no demo (`server.demo`), or isn't set up yet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Too many entries from this address */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description `demo_full`: there are as many visitors as the server takes, and all were active a moment ago. `Retry-After` says when to try again */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

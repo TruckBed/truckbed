@@ -351,6 +351,22 @@ pub async fn start(
         }
     });
 
+    // Demo visitors go once they have been idle for a day.
+    let weak = Arc::downgrade(&state.0);
+    tokio::spawn(async move {
+        let limits = truckbed_api::demo::Limits::default();
+        let mut ticker = tokio::time::interval(Duration::from_secs(3600));
+        loop {
+            ticker.tick().await;
+            let Some(state) = weak.upgrade().map(AppState) else {
+                break;
+            };
+            if let Err(e) = truckbed_api::demo::clean_up(&state, &limits).await {
+                tracing::warn!("demo visitor cleanup failed: {e}");
+            }
+        }
+    });
+
     Ok(Started { state, db })
 }
 
@@ -638,5 +654,47 @@ mod tests {
         let (_dir, source) = plugin_settings_file();
         assert_eq!(source("probe")["greeting"], "hi");
         assert!(source("other").is_empty());
+    }
+
+    /// The cleanup runs in a server that is no demo any more, too: the first round is at its
+    /// start.
+    #[tokio::test]
+    async fn a_started_server_deletes_the_idle_demo_visitors() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = |name| Some(dir.path().join(name));
+        let dirs = Dirs::resolve(folder("config"), folder("data"), folder("cache")).unwrap();
+        let _lock = FolderLock::take(&dirs).unwrap();
+        let db = Db::open(&dirs.data.join("truckbed.db")).await.unwrap();
+        let mut ids = Vec::new();
+        for name in ["visitor-idle", "visitor-active"] {
+            let new = truckbed_db::users::NewVisitor {
+                username: name.into(),
+                display_name: "Visitor".into(),
+                password_hash: truckbed_auth::NO_PASSWORD.into(),
+            };
+            let entered = truckbed_db::users::enter(&db, &new, 9, 0).await.unwrap();
+            ids.push(entered.unwrap().id);
+        }
+        let two_days_ago = truckbed_db::now_ms() - 2 * 24 * 3_600_000;
+        truckbed_db::sqlx::query("UPDATE users SET created_at = ? WHERE id = ?")
+            .bind(two_days_ago)
+            .bind(ids[0])
+            .execute(db.pool())
+            .await
+            .unwrap();
+
+        let settings = crate::config::registry().load(None).unwrap().settings;
+        let started = start(&dirs, &settings, Default::default(), vec![])
+            .await
+            .unwrap();
+        let mut bus = started.state.bus.subscribe();
+        let is_there = async |id| truckbed_db::users::get(&db, id).await.unwrap().is_some();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while is_there(ids[0]).await {
+            let next = tokio::time::timeout_at(deadline, bus.recv()).await;
+            next.expect("the idle visitor is deleted within 10 s")
+                .unwrap();
+        }
+        assert!(is_there(ids[1]).await, "the active one stays");
     }
 }
