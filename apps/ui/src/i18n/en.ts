@@ -665,6 +665,13 @@ export const en = {
     cantStart: "Couldn't start playback.",
     remoteLimit: "You're already watching as many videos from outside the local network as your account allows.",
     remoteLimitHelp: "Stop one of them, then try again.",
+    remoteRate: "The server is sending as many streams as its connection carries.",
+    remoteRateHelp: "Try again in a moment.",
+    conversionOff: "This server doesn't convert video.",
+    conversionOffHelp: "This device can't play the file as it is.",
+    /** Over the picture, which plays on: a quality or an audio track, and subtitles, that need a conversion. */
+    choiceNeedsConversion: "This server doesn't convert video, so that choice isn't available.",
+    subtitlesNeedConversion: "This server doesn't convert video, so these subtitles can't be shown.",
     interrupted: "Playback stopped. The connection to the server was interrupted.",
     stoppedByAdmin: "Playback was stopped by someone who manages this server.",
     pausedTooLong: "Playback stopped because it was paused for a long time.",
