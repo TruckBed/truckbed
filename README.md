@@ -184,8 +184,8 @@ Before contributing, read [`CONTRIBUTING.md`](CONTRIBUTING.md) (setting up, maki
 | `apps/ui` | React UI shared by every client (web and TV browsers today; Android, iOS, desktop and TV apps *(planned)*) |
 | `packages/api-client-ts` | Typed TS client, **generated** from `openapi.json` |
 | `openapi.json`, `settings.schema.json` | **Generated** contracts, committed and checked in CI |
-| `docker/` | Release image, entrypoint, compose examples |
-| `dev/` | Dev entry point (`dev/truckbed`), its image, scripts, sample-media generator, GPU tests |
+| `docker/` | Release image, entrypoint, compose examples; `docker/demo/` has the public demo's compose file and settings |
+| `dev/` | Dev entry point (`dev/truckbed`), its image, scripts, sample-media generator, GPU tests; `dev/demo/` has the demo library: a list of freely licensed films, their NFO files and the script that fetches them |
 | `docs/` | User documentation, the logo and README screenshots |
 
 **Stack:** Rust (tokio, axum, sqlx/SQLite, utoipa) with ffmpeg as a subprocess; React 19 with the React Compiler, Vite, TypeScript, React Router, TanStack Query, Radix Primitives, CSS Modules and hls.js.
@@ -229,6 +229,7 @@ The detailed status, what's next and open questions are in [`docs/roadmap.md`](d
 | [`SUPPORT.md`](SUPPORT.md) | Where to ask questions and report bugs |
 | [`SECURITY.md`](SECURITY.md) | Reporting a security problem privately |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | How people taking part treat each other |
+| [`dev/demo/CREDITS.md`](dev/demo/CREDITS.md) | The demo library's films and artwork: who made them, and their licenses |
 | [`docs/IDEA.md`](docs/IDEA.md) | The original brief |
 
 ## License
