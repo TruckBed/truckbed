@@ -488,7 +488,7 @@ pub struct Rendition {
     /// ever runs for this rendition, and nothing in the folder is deleted.
     prepared: bool,
     /// It is being made for the store ([`TranscodeManager::make`]): its encoder isn't held
-    /// back, and no segment is deleted.
+    /// back, no segment is deleted, and no other encoder takes over from one that fails.
     keep_all: bool,
     config: TranscodeConfig,
     /// Current encoder. If it fails before producing anything it is switched to its own
@@ -1039,12 +1039,14 @@ impl Rendition {
                     .to_owned();
                 // A GPU that fails before the first segment: the session continues with the
                 // GPU encoding what the CPU decodes, then in software. (Later, the output
-                // format is fixed by the segments already sent.)
+                // format is fixed by the segments already sent.) A making fails instead: its
+                // folder is named for how this encoder makes it.
                 let fallback = encoder
                     .cpu_decode_fallback(&self.source_codec, self.source_bit_depth)
                     .or_else(|| self.fallback.clone().filter(|f| f.name() != encoder.name()))
                     .filter(|_| {
                         st.tracks.is_none()
+                            && !self.keep_all
                             && matches!(self.decision.video, VideoPlan::Encode { .. })
                     });
                 match fallback {
@@ -2228,8 +2230,10 @@ impl TranscodeManager {
     ///
     /// It is made as a playback's rendition is: by this server's encoder, in a session that
     /// is asked for every segment in order, but whose encoder isn't held back and whose
-    /// segments aren't deleted. The folder gets its name only when every segment is in it;
-    /// a making that fails or is given up leaves none.
+    /// segments aren't deleted. Where that encoder fails the making fails: a playback's
+    /// fallback to another encoder would put its output under this one's name. The folder
+    /// gets its name only when every segment is in it; a making that fails or is given up
+    /// leaves none.
     ///
     /// This isn't a playback, and takes none of the slots playbacks convert in: it works
     /// where their caps are 0. One rendition is made at a time on a server, and calls for a

@@ -710,7 +710,8 @@ async fn a_making_says_what_it_cannot_make() {
 #[cfg(unix)]
 mod with_a_stand_in {
     use super::*;
-    use truckbed_transcode::EncoderKind;
+    use truckbed_transcode::hardware::CodecDepth;
+    use truckbed_transcode::{EncoderKind, GpuCaps, Vaapi};
 
     const IDLE_FFMPEG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/idle-ffmpeg.sh");
     const NOTING_FFMPEG: &str = concat!(
@@ -946,6 +947,75 @@ mod with_a_stand_in {
         assert_eq!(stored_names(&server), [prepared::SOURCE_FILE]);
         assert!(!server.planned(&spec).await[0].prepared);
         assert_eq!(server.session_folders(), Vec::<PathBuf>::new());
+    }
+
+    const BROKEN_CARD_FFMPEG: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/broken-card-ffmpeg.sh"
+    );
+
+    /// What decoded and what encoded in each run of `broken-card-ffmpeg.sh` that made
+    /// something for the store.
+    fn tried(server: &Server) -> Vec<String> {
+        let text = std::fs::read_to_string(server.store.join("runs")).unwrap_or_default();
+        text.lines().map(str::to_owned).collect()
+    }
+
+    /// A making on a server whose graphics card fails on the video, and whose processor may
+    /// convert: a playback goes on with the processor, a making fails. Its folder is named
+    /// for how the card makes it, and what another encoder made never goes under that name.
+    #[tokio::test]
+    async fn a_making_does_not_go_on_with_another_encoder() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, store) = (root.path().join("work"), root.path().join("store"));
+        std::fs::create_dir(&store).unwrap();
+        let config = TranscodeConfig {
+            ffmpeg_path: BROKEN_CARD_FFMPEG.into(),
+            work_dir: work.clone(),
+            prepared_dir: Some(store.clone()),
+            abr_renditions: 1,
+            ..Default::default()
+        };
+        let decode = vec![CodecDepth {
+            codec: "hevc".into(),
+            bit_depth: 8,
+        }];
+        let card = Vaapi {
+            device: "/dev/dri/renderD128".into(),
+            caps: GpuCaps {
+                decode,
+                ..Default::default()
+            },
+            cpu_decode: false,
+            decode_off: Vec::new(),
+        };
+        let software = Software {
+            preset: "ultrafast".into(),
+        };
+        let m =
+            TranscodeManager::start_with_fallback(config, Arc::new(card), Some(Arc::new(software)))
+                .await
+                .unwrap();
+        let server = Server {
+            m,
+            work,
+            store,
+            _root: root,
+        };
+        let spec = transcode_spec();
+        let top = server.planned(&spec).await.remove(0);
+        // On the real clock, like the run that fails.
+        let key = key();
+        let making = server.m.make(&spec, &key, &top.id);
+        let failed = tokio::time::timeout(Duration::from_secs(10), making)
+            .await
+            .expect("a making ends when its encoder fails");
+        assert!(
+            matches!(&failed, Err(MakeError::Failed(why)) if why.contains("VAAPI")),
+            "{failed:?}"
+        );
+        assert_eq!(tried(&server), ["card card"]);
+        assert_eq!(stored_names(&server), [prepared::SOURCE_FILE]);
     }
 
     /// A making that is interrupted: its caller stops waiting, or its ffmpeg hangs. The
