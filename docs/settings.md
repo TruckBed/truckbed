@@ -103,8 +103,8 @@ up with playback stutters (the server then offers lower qualities first).
 
 ## Conversions at once
 
-`transcoding.max_cpu_transcodes` and `transcoding.max_gpu_transcodes`: at least 1 each,
-default 4 each. `transcoding.max_transcodes_per_user`: default 3, 0 for no limit.
+`transcoding.max_cpu_transcodes` and `transcoding.max_gpu_transcodes`: default 4 each, 0 to
+never convert. `transcoding.max_transcodes_per_user`: default 3, 0 for no limit.
 
 A conversion is one video being converted, however many qualities of it are encoded. A video
 counts against the processor's cap or the graphics card's by the encoder it starts with; if
@@ -116,7 +116,19 @@ When every slot of a kind is taken, the next video of that kind is refused (the 
 so and can try again), even when the other kind has room: TruckBed doesn't move a conversion
 the card would make onto the processor, which could slow every other one down. While a card
 is in use, all new conversions are the card's, so `max_cpu_transcodes` only matters without
-one. The per-person cap counts both kinds together.
+one, or at `0`. The per-person cap counts both kinds together.
+
+`0` turns a kind off, for a machine that shouldn't convert video at all:
+
+- That kind never converts. The other one doesn't step in: with a card in use and its cap at
+  `0`, nothing is converted. To convert on the processor instead, turn the card off with
+  `transcoding.hardware_acceleration`.
+- A playback that needs a conversion is refused. When it was a change of quality, sound or
+  subtitles, what was playing goes on.
+- Playing a file as it is and repackaging one go on, also when its sound has to be converted.
+  A repackaged file then has no lower qualities to switch to.
+- With the processor's cap at `0`, a video the card fails on stops with an error instead of
+  carrying on on the processor.
 
 A paused playback keeps its conversion, though its encoder stops, so playing on never waits
 for a free one. A repackaged file played in a lower quality keeps its conversion the same

@@ -12,7 +12,7 @@ import { idle } from "./wait";
 const processor = (page: Page) => page.getByLabel("Conversions at once on the processor");
 const card = (page: Page) => page.getByLabel("Conversions at once on the graphics card");
 const height = (page: Page) => page.getByLabel("Highest quality");
-const error = (page: Page) => page.getByText("Enter 1 or more.");
+const error = (page: Page) => page.getByText("Enter 0 or more.");
 
 /** Low enough for the page to scroll, however many rows it has. */
 test.beforeEach(({ page }) => page.setViewportSize({ width: page.viewportSize()!.width, height: 640 }));
@@ -53,7 +53,7 @@ test("the field being edited stays above the save bar when it appears, when it g
   await card(page).focus();
   await endAt(card(page), bar.y + bar.height, -2);
   await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.press("0");
+  await page.keyboard.type("-1");
   await expect(saveBar(page)).toBeVisible();
   await expect.poll(() => gap(page, card(page)), { message: "after the bar appeared" }).toBeGreaterThanOrEqual(0);
   await idle(page);
@@ -132,7 +132,7 @@ test("a press on a field the bar half covers brings it above the bar, once it is
 
 test("a refused save leads to the field and its error, both above the bar", async ({ page }) => {
   await openServerPage(page, "transcoding");
-  await card(page).fill("0");
+  await card(page).fill("-1");
   // Below the window's bottom edge.
   await endAt(card(page), page.viewportSize()!.height, 200);
   await saveBar(page).getByRole("button", { name: "Save changes" }).click();
@@ -147,8 +147,8 @@ test("a field's error shows above a bar that doesn't grow for it", async ({ page
   await withoutDescription(page, "transcoding", "max_cpu_transcodes");
   await openServerPage(page, "transcoding");
   // The bar has its line already, for the next field.
-  await card(page).fill("0");
-  await processor(page).fill("0");
+  await card(page).fill("-1");
+  await processor(page).fill("-1");
   await expect(saveBar(page)).toContainText(NEEDS_FIXING);
   const bar = await boxOf(saveBar(page));
   await endAt(processor(page), bar.y, -4);

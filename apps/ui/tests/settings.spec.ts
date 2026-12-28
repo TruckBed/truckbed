@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { signIn, signInAs } from "./fixtures";
 import { saveBar } from "./settings";
 import { test } from "./test";
-import { settled } from "./wait";
+import { idle, settled } from "./wait";
 
 /**
  * Settings areas and admin operations (DESIGN.md §11, §6.5): the explicit
@@ -33,12 +33,18 @@ test("numbers are checked on blur and on save", async ({ page }) => {
   await signIn(page);
   await page.goto("/admin/transcoding");
   const conversions = page.getByLabel("Conversions at once on the processor");
+  // 0 turns that kind of conversion off.
   await conversions.fill("0");
   await conversions.blur();
-  await expect(page.getByText("Enter 1 or more.")).toBeVisible();
+  await idle(page);
+  await expect(conversions).not.toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText(/^Enter \d+ or more\.$/)).toHaveCount(0);
+  await conversions.fill("-1");
+  await conversions.blur();
+  await expect(page.getByText("Enter 0 or more.")).toBeVisible();
   // Saving with an invalid value doesn't send anything and keeps the input.
   await saveBar(page).getByRole("button", { name: "Save changes" }).click();
-  await expect(conversions).toHaveValue("0");
+  await expect(conversions).toHaveValue("-1");
   await expect(saveBar(page)).toBeVisible();
   await saveBar(page).getByRole("button", { name: "Discard" }).click();
 });
@@ -129,9 +135,9 @@ test("a focused text field shows the focus ring, valid or not", async ({ page })
   const conversions = page.getByLabel("Conversions at once on the processor");
   await conversions.focus();
   await expect.poll(() => focusRing(page)).toBe("input[role=null][aria-invalid=null] solid 2px accent");
-  await conversions.fill("0");
+  await conversions.fill("-1");
   await conversions.blur();
-  await expect(page.getByText("Enter 1 or more.")).toBeVisible();
+  await expect(page.getByText("Enter 0 or more.")).toBeVisible();
   await conversions.focus();
   await expect.poll(() => focusRing(page)).toBe("input[role=null][aria-invalid=true] solid 2px accent");
   await saveBar(page).getByRole("button", { name: "Discard" }).click();
