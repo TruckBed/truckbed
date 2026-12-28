@@ -633,7 +633,8 @@ pub(crate) async fn in_reach(
 }
 
 /// Fails with [`Refusal::LastAdmin`] unless an enabled account other than `id` is in the
-/// built-in Admin role. A demo visitor someone put there doesn't count: they go. Runs inside the transaction that then takes `id` out of that set.
+/// built-in Admin role. A demo visitor someone put there doesn't count: they go. Runs inside
+/// the transaction that then takes `id` out of that set.
 async fn another_admin_stays(tx: &mut Transaction<'_, Sqlite>, id: i64) -> Result<()> {
     let another: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM users JOIN roles r ON r.id = users.role_id
