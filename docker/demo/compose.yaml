@@ -65,6 +65,9 @@ services:
   prepare:
     profiles: ["prepare"]
     image: ghcr.io/foreverfreed/truckbed:edge
+    # The processors it may take, so that a running server keeps serving. 0 is no limit. An update
+    # sets it from local.env.
+    cpus: ${DEMO_PREPARE_CPUS:-0}
     env_file:
       - demo.env
       - local.env
