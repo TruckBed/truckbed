@@ -1,10 +1,10 @@
 //! Renditions made ahead of time ([`truckbed_transcode::prepared`]): a session serves what it
 //! finds finished in the store without an encoder or a conversion slot, and deletes nothing
-//! there.
+//! there; a making puts a rendition there, or leaves nothing.
 //!
 //! The store's folders are written by hand here (`fixtures/store.rs`), and the servers' ffmpeg
 //! doesn't exist, so a job that starts shows as an error. Where a job has to run, a script
-//! stands in for ffmpeg, as in `idle.rs`.
+//! stands in for ffmpeg, as in `idle.rs`. The last tests make renditions with the real one.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use tokio::time::sleep;
 use truckbed_transcode::decision::{AudioPlan, Burn, Decision, PlayMode, Reason, VideoPlan};
-use truckbed_transcode::prepared::{self, Key};
+use truckbed_transcode::prepared::{self, Key, MakeError, Source};
 use truckbed_transcode::session::Session;
 use truckbed_transcode::{
     PlannedRendition, SessionError, SessionSpec, Software, TranscodeConfig, TranscodeManager,
@@ -135,6 +135,27 @@ fn key() -> Key {
 }
 
 impl Server {
+    /// Another server on the same store, with a work folder of its own.
+    async fn beside(&self, config: TranscodeConfig) -> Server {
+        let root = tempfile::tempdir().unwrap();
+        let config = TranscodeConfig {
+            work_dir: root.path().join("work"),
+            prepared_dir: Some(self.store.clone()),
+            ..config
+        };
+        let software = Software {
+            preset: "ultrafast".into(),
+        };
+        Server {
+            m: TranscodeManager::start(config.clone(), Arc::new(software))
+                .await
+                .unwrap(),
+            work: config.work_dir,
+            store: self.store.clone(),
+            _root: root,
+        }
+    }
+
     /// What `spec`'s playback would be offered, and what of it is in the store.
     async fn planned(&self, spec: &SessionSpec) -> Vec<PlannedRendition> {
         self.m.renditions(spec, Some(&key())).await.unwrap()
@@ -611,6 +632,80 @@ async fn with_conversion_off_an_unprepared_video_is_refused_and_leaves_nothing()
     assert_eq!(files(&server.store), before);
 }
 
+/// What is in the folder of the file the specs here describe, by name.
+fn stored_names(server: &Server) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(prepared::key_dir(&server.store, &key())) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// What can't be made is said before anything runs: this server's ffmpeg doesn't exist.
+#[tokio::test]
+async fn a_making_says_what_it_cannot_make() {
+    let server = server(no_ffmpeg()).await;
+    let m = &server.m;
+    let spec = transcode_spec();
+    let top = server.planned(&spec).await.remove(0);
+
+    let unknown = m.make(&spec, &key(), "h264-144p-1k-noaudio").await;
+    assert_eq!(
+        unknown,
+        Err(MakeError::NoSuchRendition("h264-144p-1k-noaudio".into()))
+    );
+    let mut with_text = transcode_spec();
+    with_text.decision.burn = Some(Burn::TextStream { index: 3 });
+    let burned = server.planned(&with_text).await.remove(0);
+    assert_eq!(
+        m.make(&with_text, &key(), &burned.id).await,
+        Err(MakeError::NotPreparable(burned.id.clone()))
+    );
+    assert_eq!(stored_names(&server), Vec::<String>::new());
+
+    // Without an ffmpeg nothing is made, and nothing is left under the rendition's name.
+    let failed = m.make(&spec, &key(), &top.id).await;
+    assert!(
+        matches!(&failed, Err(MakeError::Failed(why)) if why.contains("cannot start ffmpeg")),
+        "{failed:?}"
+    );
+    assert_eq!(stored_names(&server), [prepared::SOURCE_FILE]);
+    assert_eq!(
+        m.prepared_source(&key()).await,
+        Some(Source {
+            duration_ms: 600_000,
+            last_frame_ms: None
+        })
+    );
+
+    // What is there already isn't made again.
+    let folder = server.prepare(&top);
+    let before = files(&server.store);
+    let made = m.make(&spec, &key(), &top.id).await.unwrap();
+    assert_eq!((made.folder, made.was_there), (folder, true));
+    assert_eq!(files(&server.store), before);
+
+    // A server without a store has nowhere to put it.
+    let config = TranscodeConfig {
+        work_dir: server.work.clone(),
+        ..no_ffmpeg()
+    };
+    let software = Software {
+        preset: "ultrafast".into(),
+    };
+    let storeless = TranscodeManager::start(config, Arc::new(software))
+        .await
+        .unwrap();
+    assert_eq!(
+        storeless.make(&spec, &key(), &top.id).await,
+        Err(MakeError::NoStore)
+    );
+    assert_eq!(storeless.prepared_source(&key()).await, None);
+}
+
 /// Tests in which an encoder runs: a script stands in for ffmpeg.
 #[cfg(unix)]
 mod with_a_stand_in {
@@ -809,5 +904,510 @@ mod with_a_stand_in {
         }
         another().await.expect("the slot was given back");
         m.stop_all().await;
+    }
+
+    const FAILING_FFMPEG: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/failing-ffmpeg.sh"
+    );
+
+    /// The process and the first segment of each run of `noting-ffmpeg.sh` that made
+    /// something for the store: it notes them two folders above the one it runs in.
+    fn noted_makings(server: &Server) -> Vec<(i32, usize)> {
+        let text = std::fs::read_to_string(server.store.join("runs")).unwrap_or_default();
+        text.lines()
+            .map(|line| {
+                let (pid, segment) = line.split_once(' ').unwrap();
+                (pid.parse().unwrap(), segment.parse().unwrap())
+            })
+            .collect()
+    }
+
+    fn is_running(pid: i32) -> bool {
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
+    }
+
+    /// A making whose ffmpeg fails: the rendition has no folder, under any name.
+    #[tokio::test]
+    async fn a_making_that_fails_leaves_nothing() {
+        let failing = TranscodeConfig {
+            ffmpeg_path: FAILING_FFMPEG.into(),
+            max_cpu_transcodes: 0,
+            ..Default::default()
+        };
+        let server = server(failing).await;
+        let spec = transcode_spec();
+        let top = server.planned(&spec).await.remove(0);
+        let failed = server.m.make(&spec, &key(), &top.id).await;
+        assert!(
+            matches!(&failed, Err(MakeError::Failed(why)) if why.contains("Invalid data found")),
+            "{failed:?}"
+        );
+        assert_eq!(stored_names(&server), [prepared::SOURCE_FILE]);
+        assert!(!server.planned(&spec).await[0].prepared);
+        assert_eq!(server.session_folders(), Vec::<PathBuf>::new());
+    }
+
+    /// A making that is interrupted: its caller stops waiting, or its ffmpeg hangs. The
+    /// encoder stops, and the rendition has no folder.
+    #[tokio::test(start_paused = true)]
+    async fn a_making_that_is_interrupted_leaves_nothing() {
+        let hanging = TranscodeConfig {
+            ffmpeg_path: NOTING_FFMPEG.into(),
+            max_cpu_transcodes: 0,
+            ..Default::default()
+        };
+        let server = server(hanging).await;
+        let m = &server.m;
+        let spec = transcode_spec();
+        let top = server.planned(&spec).await.remove(0);
+        let nothing_left = async |what: &str| {
+            // The encoder gets a moment to go before its folder does, on the test's clock.
+            sleep(Duration::from_secs(1)).await;
+            until(what, async || {
+                stored_names(&server) == [prepared::SOURCE_FILE]
+            })
+            .await;
+            assert!(!server.planned(&spec).await[0].prepared, "{what}");
+        };
+
+        // The caller gives up after a minute.
+        let key = key();
+        let making = m.make(&spec, &key, &top.id);
+        let given_up = tokio::time::timeout(Duration::from_secs(60), making).await;
+        assert!(given_up.is_err(), "it was still being made");
+        let runs = noted_makings(&server);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].1, 0, "it is made from the first segment on");
+        nothing_left("given up").await;
+        until("its encoder to stop", async || !is_running(runs[0].0)).await;
+
+        // Nobody gives up: an encoder that writes nothing is waited for, and then stopped.
+        let waited = tokio::time::Instant::now();
+        let failed = m.make(&spec, &key, &top.id).await;
+        assert_eq!(
+            failed,
+            Err(MakeError::Failed(
+                "timed out waiting for the encoder".into()
+            ))
+        );
+        assert!(waited.elapsed() >= Duration::from_secs(30 * 60));
+        let runs = noted_makings(&server);
+        assert_eq!(runs.len(), 2);
+        nothing_left("timed out").await;
+        until("its encoder to stop", async || !is_running(runs[1].0)).await;
+    }
+
+    /// Makings asked for at the same time: one runs at a time, and two of the same rendition
+    /// are one making.
+    #[tokio::test(start_paused = true)]
+    async fn one_rendition_is_made_at_a_time_and_none_twice() {
+        let hanging = TranscodeConfig {
+            ffmpeg_path: NOTING_FFMPEG.into(),
+            max_cpu_transcodes: 0,
+            ..Default::default()
+        };
+        let server = server(hanging).await;
+        let spec = transcode_spec();
+        let planned = server.planned(&spec).await;
+        let (top, low) = (planned[0].id.clone(), planned[1].id.clone());
+        let make = |rendition: String| {
+            let (m, spec) = (server.m.clone(), spec.clone());
+            tokio::spawn(async move { m.make(&spec, &key(), &rendition).await })
+        };
+        let first = make(top.clone());
+        until("the first encoder", async || {
+            noted_makings(&server).len() == 1
+        })
+        .await;
+        let same = make(top);
+        let other = make(low);
+
+        // Well into the first making: its twin and the other rendition have started nothing.
+        sleep(Duration::from_secs(20 * 60)).await;
+        let runs = noted_makings(&server);
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert!(is_running(runs[0].0));
+
+        // The first one's encoder never writes: both callers get that answer, and then the
+        // other rendition has its turn.
+        let timed_out = Err(MakeError::Failed(
+            "timed out waiting for the encoder".into(),
+        ));
+        assert_eq!(first.await.unwrap(), timed_out);
+        assert_eq!(same.await.unwrap(), timed_out);
+        until("the other rendition's encoder", async || {
+            noted_makings(&server).len() == 2
+        })
+        .await;
+        until("the first encoder to stop", async || !is_running(runs[0].0)).await;
+        assert_eq!(other.await.unwrap(), timed_out);
+        assert_eq!(noted_makings(&server).len(), 2, "no third encoder");
+    }
+}
+
+/// Real ffmpeg against the sample media, as in `ffmpeg.rs`: `TRUCKBED_SAMPLE_MEDIA` points at
+/// it, and `dev/truckbed check` runs these.
+mod with_ffmpeg {
+    use super::*;
+    use truckbed_core::model::StreamKind;
+    use truckbed_library::Prober;
+    use truckbed_transcode::decision::{self, ClientCapabilities, Request};
+    use truckbed_transcode::session::Rendition;
+    use truckbed_transcode::{mp4, tail};
+
+    fn sample(rel: &str) -> PathBuf {
+        let root = std::env::var("TRUCKBED_SAMPLE_MEDIA")
+            .expect("TRUCKBED_SAMPLE_MEDIA points at the sample media (dev/truckbed gen-media)");
+        Path::new(&root).join(rel)
+    }
+
+    /// The playback of `path` on a client with `caps`, as the playback route starts it.
+    async fn spec_of(path: &Path, caps: &ClientCapabilities, req: Request) -> SessionSpec {
+        let prober = Prober::new("ffprobe");
+        let probe = prober.probe(path).await.unwrap();
+        let keyframes = prober
+            .keyframes(path, Duration::from_secs(60))
+            .await
+            .unwrap();
+        let file = truckbed_db::media::MediaFile {
+            id: 1,
+            item_id: 1,
+            path: path.to_string_lossy().into_owned(),
+            size: 0,
+            mtime_ms: 0,
+            container: probe.container.clone(),
+            duration_ms: probe.duration_ms,
+            bitrate: probe.bitrate,
+            probed_at: Some(1),
+            probe_error: None,
+            keyframes_at: Some(1),
+        };
+        let streams = probe.streams;
+        let req = Request {
+            has_keyframes: true,
+            ..req
+        };
+        let d = decision::decide(&file, &streams, caps, &req).unwrap();
+        let video = streams
+            .iter()
+            .find(|s| s.kind == Some(StreamKind::Video))
+            .unwrap();
+        let audio = streams
+            .iter()
+            .find(|s| Some(s.index) == d.audio_index)
+            .and_then(|s| s.codec.clone());
+        let duration_ms = file.duration_ms.unwrap();
+        SessionSpec {
+            user_id: 1,
+            item_id: 1,
+            file_id: 1,
+            input: path.to_path_buf(),
+            decision: d,
+            start_ms: 0,
+            duration_ms,
+            last_frame_ms: tail::last_frame_ms(&prober, path, duration_ms).await,
+            keyframes_ms: Some(keyframes),
+            seeks_by_position: decision::seeks_by_position(file.container.as_deref()),
+            source_width: video.width.unwrap() as u32,
+            source_height: video.height.unwrap() as u32,
+            source_codec: video.codec.clone().unwrap(),
+            source_bit_depth: video.bit_depth.unwrap_or(8) as u32,
+            source_audio_codec: audio,
+            frame_rate: video.frame_rate,
+            source_bitrate: file.bitrate.map(|b| b as u64),
+            source_hdr: video.hdr.is_some(),
+            codec_switch: true,
+        }
+    }
+
+    /// Where each track of each segment of a rendition starts, in the track's own ticks, as
+    /// the files in `folder` say; with the bytes of the init segment.
+    fn starts_in(folder: &Path, segments: usize) -> (Vec<u8>, Vec<Vec<(u32, u64)>>) {
+        let init = std::fs::read(folder.join("init.mp4")).unwrap();
+        let tracks = mp4::parse_init(&init);
+        let starts = (0..segments)
+            .map(|index| {
+                let segment = std::fs::read(folder.join(format!("{index}.m4s"))).unwrap();
+                let times = mp4::decode_times(&segment);
+                let first = |track: &mp4::Track| {
+                    *times
+                        .iter()
+                        .find(|(id, _)| *id == track.id)
+                        .unwrap_or_else(|| panic!("segment {index} has no track {}", track.id))
+                };
+                tracks.iter().map(first).collect()
+            })
+            .collect();
+        (init, starts)
+    }
+
+    /// Where each segment starts on the playlist's timeline, in ms: its video's first frame.
+    fn in_ms(init: &[u8], starts: &[Vec<(u32, u64)>]) -> Vec<i64> {
+        let tracks = mp4::parse_init(init);
+        let video = tracks.iter().position(mp4::Track::is_video).unwrap();
+        let offset_ms = truckbed_transcode::command::MEDIA_TIME_OFFSET_MS;
+        starts
+            .iter()
+            .map(|tracks_of| {
+                let ticks = tracks_of[video].1 as i64;
+                ticks * 1000 / i64::from(tracks[video].timescale) - offset_ms
+            })
+            .collect()
+    }
+
+    /// Asks a live session's rendition for its segments in this `order`, and reads them back.
+    async fn played(r: &Arc<Rendition>, order: &[usize]) -> (Vec<u8>, Vec<Vec<(u32, u64)>>) {
+        r.init_segment().await.unwrap();
+        for &index in order {
+            r.segment(index).await.unwrap();
+        }
+        starts_in(r.dir(), r.plan.len())
+    }
+
+    /// Settings of a server that keeps every segment it makes, so a whole rendition can be
+    /// read back.
+    fn keeping() -> TranscodeConfig {
+        let long = Duration::from_secs(1_000_000);
+        TranscodeConfig {
+            segment_wait: Duration::from_secs(60),
+            throttle_ahead: long,
+            keep_behind: long,
+            rendition_idle: long,
+            ..Default::default()
+        }
+    }
+
+    /// Makes the renditions `picks` of `spec`'s ladder (the first is the playback's own) on
+    /// a server that converts nothing while it plays, and plays them on a server that has no
+    /// ffmpeg at all. Each is then held against what live sessions of the same request serve:
+    /// one that starts at the beginning, and one whose player asks for a late segment first
+    /// and goes backwards from there, a job at a time.
+    ///
+    /// A job stamps its segments from the point it started at, so segments of different jobs
+    /// agree on where each one starts to within `tolerance_ms(pick)`, not to the tick.
+    async fn made_played_and_compared(
+        what: &str,
+        spec: SessionSpec,
+        picks: &[usize],
+        tolerance_ms: impl Fn(usize) -> i64,
+    ) {
+        let off = TranscodeConfig {
+            max_cpu_transcodes: 0,
+            max_gpu_transcodes: 0,
+            ..Default::default()
+        };
+        let maker = server(off.clone()).await;
+        let size = std::fs::metadata(&spec.input).unwrap().len();
+        let key = Key::for_file(&spec.input, size).unwrap();
+        let planned = maker.m.renditions(&spec, Some(&key)).await.unwrap();
+        let minutes = spec.duration_ms as f64 / 60_000.0;
+        let mut folders = Vec::new();
+        for &pick in picks {
+            let rendition = &planned[pick];
+            assert!(!rendition.prepared);
+            let started = std::time::Instant::now();
+            let made = maker.m.make(&spec, &key, &rendition.id).await.unwrap();
+            let took = started.elapsed();
+            assert!(!made.was_there);
+            let made_files = files(&made.folder);
+            let bytes: usize = made_files.values().map(Vec::len).sum();
+            println!(
+                "{what}: made {} in {took:.1?}: {} files, {bytes} bytes, {:.1} MB per minute of video",
+                rendition.id,
+                made_files.len(),
+                bytes as f64 / 1e6 / minutes
+            );
+            let again = maker.m.make(&spec, &key, &rendition.id).await.unwrap();
+            assert_eq!((again.was_there, &again.folder), (true, &made.folder));
+            assert_eq!(files(&made.folder), made_files);
+            folders.push(made.folder);
+        }
+        // The folders have their names, and nothing else is left: no job's own files.
+        let dir = prepared::key_dir(&maker.store, &key);
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        let mut expected: Vec<String> = picks
+            .iter()
+            .map(|&pick| prepared::folder_name(&planned[pick].id, &planned[pick].recipe))
+            .chain([prepared::SOURCE_FILE.to_owned()])
+            .collect();
+        expected.sort();
+        assert_eq!(names, expected);
+        assert_eq!(maker.session_folders(), Vec::<PathBuf>::new());
+        let before = files(&maker.store);
+
+        // A server that converts nothing and can start no ffmpeg plays them, from the facts
+        // the store holds of the file.
+        let player = maker
+            .beside(TranscodeConfig {
+                ffmpeg_path: "/nonexistent/ffmpeg".into(),
+                ..off
+            })
+            .await;
+        let facts = player.m.prepared_source(&key).await.unwrap();
+        assert_eq!(
+            (facts.duration_ms, facts.last_frame_ms),
+            (spec.duration_ms, spec.last_frame_ms)
+        );
+        let from_facts = SessionSpec {
+            duration_ms: facts.duration_ms,
+            last_frame_ms: facts.last_frame_ms,
+            ..spec.clone()
+        };
+        let session = player
+            .m
+            .create_keyed(from_facts, Some(&key))
+            .await
+            .expect("no encoder is needed");
+        let offered: Vec<&str> = session.renditions().iter().map(|r| r.id.as_str()).collect();
+        let made: Vec<&str> = picks.iter().map(|&p| planned[p].id.as_str()).collect();
+        assert_eq!(offered, made, "the prepared qualities, and no other");
+        let master = session.master_playlist().await.unwrap();
+        assert_eq!(
+            master.matches("/index.m3u8").count(),
+            picks.len(),
+            "{master}"
+        );
+        assert!(master.contains("CODECS=\"avc1."), "{master}");
+        let segments = session.plan.len();
+        for (r, folder) in session.renditions().iter().zip(&folders) {
+            assert_eq!(r.media_playlist().matches(".m4s").count(), segments);
+            assert_eq!(r.init_segment().await.unwrap(), folder.join("init.mp4"));
+            for index in 0..segments {
+                let path = r.segment(index).await.unwrap();
+                assert_eq!(path, folder.join(format!("{index}.m4s")));
+                assert!(std::fs::metadata(&path).unwrap().len() > 0);
+            }
+            let info = r.info().await;
+            assert_eq!(
+                (info.encoder.as_str(), info.active, info.segments_ready),
+                ("prepared", false, segments)
+            );
+        }
+        player.m.stop_all().await;
+        assert_eq!(
+            files(&player.store),
+            before,
+            "playing changed nothing there"
+        );
+
+        // Against live sessions of the same request, on a server that converts as it plays.
+        let live = server(keeping()).await;
+        let plan: Vec<i64> = (0..segments).map(|i| session.plan.start_ms(i)).collect();
+        println!("{what}: {segments} segments, planned at {plan:?}");
+        for (&pick, folder) in picks.iter().zip(&folders) {
+            let id = &planned[pick].id;
+            let (init, prepared) = starts_in(folder, segments);
+            let prepared_ms = in_ms(&init, &prepared);
+
+            // From the beginning, in order: the same segments, to the tick.
+            let from_start = live.m.create(spec.clone()).await.unwrap();
+            assert_eq!(from_start.plan.len(), segments);
+            let r = from_start.rendition(id).unwrap().clone();
+            let in_order: Vec<usize> = (0..segments).collect();
+            let (live_init, live_starts) = played(&r, &in_order).await;
+            assert_eq!(mp4::parse_init(&live_init), mp4::parse_init(&init), "{id}");
+            assert_eq!(live_starts, prepared, "{id}");
+            live.m.stop_all().await;
+
+            // A late segment first, then backwards: a job each.
+            let late = if segments > 2 {
+                segments - 2
+            } else {
+                segments - 1
+            };
+            let late_first = SessionSpec {
+                start_ms: session.plan.start_ms(late) + 1,
+                ..spec.clone()
+            };
+            let from_late = live.m.create(late_first).await.unwrap();
+            assert_eq!(from_late.plan.len(), segments);
+            let r = from_late.rendition(id).unwrap().clone();
+            let mut order = vec![late];
+            order.extend((0..segments).rev().filter(|index| *index != late));
+            let (late_init, late_starts) = played(&r, &order).await;
+            let late_ms = in_ms(&late_init, &late_starts);
+            println!(
+                "{what}: {id}: prepared at {prepared_ms:?}, live from segment {late} at \
+                 {late_ms:?}; init segments equal: {}",
+                late_init == init
+            );
+            assert_eq!(mp4::parse_init(&late_init), mp4::parse_init(&init), "{id}");
+            for index in 0..segments {
+                let (made, live) = (prepared_ms[index], late_ms[index]);
+                assert!(
+                    (made - live).abs() <= tolerance_ms(pick),
+                    "{id}: segment {index} starts at {made} ms prepared and at {live} ms live"
+                );
+                assert_eq!(
+                    (r.plan.nearest_index(made), r.plan.nearest_index(live)),
+                    (index, index),
+                    "{id}: both are the plan's segment {index}"
+                );
+            }
+            live.m.stop_all().await;
+        }
+    }
+
+    /// How long a frame of `spec`'s video lasts, in ms, rounded up.
+    fn frame_ms(spec: &SessionSpec) -> i64 {
+        (1000.0 / spec.frame_rate.unwrap()).ceil() as i64
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
+    async fn a_converted_quality_made_ahead_is_what_a_live_session_serves() {
+        let path = sample("movies/Test Pattern One (2024)/Test Pattern One (2024).mkv");
+        let caps = ClientCapabilities {
+            max_height: Some(480),
+            ..Default::default()
+        };
+        let spec = spec_of(&path, &caps, Request::default()).await;
+        assert_eq!(spec.decision.mode, PlayMode::Transcode);
+        assert!(
+            matches!(spec.decision.video, VideoPlan::Encode { height: 480, .. }),
+            "{:?}",
+            spec.decision.video
+        );
+        // A converted job starts counting at the frame it starts with, which the file shows
+        // up to a frame later than the segment's planned start.
+        let frame = frame_ms(&spec);
+        made_played_and_compared("converted 480p", spec, &[0], |_| frame).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
+    async fn a_copied_video_made_ahead_is_what_a_live_session_serves() {
+        for clip in [
+            "movies/Test Pattern One (2024)/Test Pattern One (2024).mkv",
+            "conversion/long-sound.mkv",
+        ] {
+            let caps = ClientCapabilities::default();
+            let spec = spec_of(&sample(clip), &caps, Request::default()).await;
+            assert_eq!(
+                (spec.decision.mode, &spec.decision.video),
+                (PlayMode::Remux, &VideoPlan::Copy),
+                "{clip}"
+            );
+            // The copy, and the lowest quality under it, which is cut at the copy's keyframes.
+            let ladder = server(no_ffmpeg()).await.planned(&spec).await;
+            assert!(ladder.len() > 1, "{clip}: {ladder:?}");
+            let lowest = ladder.len() - 1;
+            // A copy's job that starts late seeks 1 ms past its keyframe. A converted one
+            // counts from the frame it starts with, and the first job from the file's first
+            // frame, which the keyframes show a little after 0.
+            let first_keyframe = spec.keyframes_ms.as_ref().unwrap()[0];
+            let converted = frame_ms(&spec) + first_keyframe;
+            let what = format!("copied {}", Path::new(clip).file_name().unwrap().display());
+            made_played_and_compared(&what, spec, &[0, lowest], |pick| match pick {
+                0 => 1,
+                _ => converted,
+            })
+            .await;
+        }
     }
 }

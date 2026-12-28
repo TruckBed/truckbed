@@ -13,6 +13,10 @@
 //!   it differently looks for another folder, so one that is out of date is never served.
 //! * A folder is made under a temporary name and gets its own only when it is complete, and
 //!   nothing in it changes afterwards.
+//!
+//! A session looks its renditions up here when it starts
+//! ([`crate::TranscodeManager::create_keyed`]), and [`crate::TranscodeManager::make`] puts
+//! them here.
 
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
@@ -22,6 +26,8 @@ use crate::mp4::{self, Track};
 
 /// In a rendition's folder: what it holds, written last.
 pub const MANIFEST_FILE: &str = "prepared.json";
+/// In a file's folder: the facts a playback of it starts from.
+pub const SOURCE_FILE: &str = "source.json";
 /// A rendition's init segment, as in a session's folder.
 const INIT_FILE: &str = "init.mp4";
 
@@ -76,6 +82,28 @@ pub fn key_dir(store: &Path, key: &Key) -> PathBuf {
 /// The name of a finished rendition's folder.
 pub fn folder_name(rendition: &str, recipe: &str) -> String {
     format!("{rendition}.{recipe}")
+}
+
+/// What [`crate::TranscodeManager::make`] made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    /// The rendition's folder in the store.
+    pub folder: PathBuf,
+    /// The store held it already, and nothing was made.
+    pub was_there: bool,
+}
+
+/// Why a rendition wasn't made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MakeError {
+    #[error("no folder for prepared qualities is set")]
+    NoStore,
+    #[error("the playback has no quality `{0}`")]
+    NoSuchRendition(String),
+    #[error("`{0}` can't be made ahead of time: a text subtitle is drawn into it")]
+    NotPreparable(String),
+    #[error("{0}")]
+    Failed(String),
 }
 
 /// SHA-256 (FIPS 180-4) of `data`.
@@ -218,6 +246,13 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    fn to_json(&self) -> String {
+        format!(
+            "{{\"rendition\":\"{}\",\"recipe\":\"{}\",\"segments\":{}}}\n",
+            self.rendition, self.recipe, self.segments
+        )
+    }
+
     fn from_json(json: &str) -> Option<Self> {
         Some(Self {
             rendition: json_text(json, "rendition")?.to_owned(),
@@ -225,6 +260,65 @@ impl Manifest {
             segments: json_value(json, "segments")?.parse().ok()?,
         })
     }
+}
+
+/// `source.json`: what a playback needs to know of the file before it starts, so that one
+/// served from the store runs neither ffmpeg nor ffprobe, and cuts its segments where the
+/// renditions in the store were cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Source {
+    pub duration_ms: i64,
+    /// When the video's last frame is shown ([`crate::tail`]), if that could be read.
+    pub last_frame_ms: Option<i64>,
+}
+
+impl Source {
+    fn to_json(self) -> String {
+        let last_frame = self
+            .last_frame_ms
+            .map_or_else(|| "null".to_owned(), |ms| ms.to_string());
+        format!(
+            "{{\"durationMs\":{},\"lastFrameMs\":{last_frame}}}\n",
+            self.duration_ms
+        )
+    }
+
+    fn from_json(json: &str) -> Option<Self> {
+        Some(Self {
+            duration_ms: json_value(json, "durationMs")?.parse().ok()?,
+            last_frame_ms: match json_value(json, "lastFrameMs")? {
+                "null" => None,
+                ms => Some(ms.parse().ok()?),
+            },
+        })
+    }
+}
+
+/// The facts stored for `key`'s file; `None` where the store has none that can be read.
+pub async fn read_source(store: &Path, key: &Key) -> Option<Source> {
+    let path = key_dir(store, key).join(SOURCE_FILE);
+    let json = tokio::fs::read_to_string(&path).await.ok()?;
+    let source = Source::from_json(&json);
+    if source.is_none() {
+        tracing::warn!(path = %path.display(), "cannot read a prepared file's facts");
+    }
+    source
+}
+
+/// Stores the facts of `key`'s file, unless they are there already.
+pub(crate) async fn write_source(store: &Path, key: &Key, source: Source) -> std::io::Result<()> {
+    if read_source(store, key).await == Some(source) {
+        return Ok(());
+    }
+    let dir = key_dir(store, key);
+    tokio::fs::create_dir_all(&dir).await?;
+    let temporary = dir.join(format!(".{SOURCE_FILE}.{}.tmp", crate::session::new_id()));
+    tokio::fs::write(&temporary, source.to_json()).await?;
+    let renamed = tokio::fs::rename(&temporary, dir.join(SOURCE_FILE)).await;
+    if renamed.is_err() {
+        let _ = tokio::fs::remove_file(&temporary).await;
+    }
+    renamed
 }
 
 /// What the store holds under a rendition's name.
@@ -269,6 +363,67 @@ pub(crate) async fn stored(dir: &Path, rendition: &str, recipe: &str, segments: 
         },
         Err(e) => Stored::Unusable(format!("cannot read {INIT_FILE}: {e}")),
     }
+}
+
+/// A new folder beside the one `name` will have in `key`'s folder, for making it in. Its name
+/// is unique, and no rendition's: nothing looks for it.
+pub(crate) async fn temporary_dir(store: &Path, key: &Key, name: &str) -> std::io::Result<PathBuf> {
+    let parent = key_dir(store, key);
+    tokio::fs::create_dir_all(&parent).await?;
+    let dir = parent.join(format!(".{name}.{}.making", crate::session::new_id()));
+    tokio::fs::create_dir(&dir).await?;
+    Ok(dir)
+}
+
+/// Turns `temporary`, the folder a session made every segment of a rendition in, into that
+/// rendition's folder `dir`: deletes what isn't the init segment or one of the segments,
+/// checks that each of those is there, writes the manifest and renames the folder. If `dir`
+/// has appeared since, that one stays and `temporary` is deleted.
+pub(crate) async fn finish(
+    temporary: &Path,
+    dir: &Path,
+    manifest: &Manifest,
+) -> std::io::Result<()> {
+    let invalid = |why: String| std::io::Error::new(std::io::ErrorKind::InvalidData, why);
+    if !is_plain(&manifest.rendition) || !is_plain(&manifest.recipe) {
+        return Err(invalid(format!(
+            "`{}` can't name a folder",
+            folder_name(&manifest.rendition, &manifest.recipe)
+        )));
+    }
+    let wanted: std::collections::HashSet<String> = (0..manifest.segments)
+        .map(|index| format!("{index}.m4s"))
+        .chain([INIT_FILE.to_owned()])
+        .collect();
+    let mut entries = tokio::fs::read_dir(temporary).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        if wanted.contains(entry.file_name().to_string_lossy().as_ref()) {
+            continue;
+        }
+        if entry.file_type().await?.is_dir() {
+            tokio::fs::remove_dir_all(entry.path()).await?;
+        } else {
+            tokio::fs::remove_file(entry.path()).await?;
+        }
+    }
+    for name in &wanted {
+        let file = tokio::fs::metadata(temporary.join(name)).await;
+        if !file.is_ok_and(|file| file.is_file() && file.len() > 0) {
+            return Err(invalid(format!("{name} wasn't made")));
+        }
+    }
+    if mp4::parse_init(&tokio::fs::read(temporary.join(INIT_FILE)).await?).is_empty() {
+        return Err(invalid(format!("{INIT_FILE} has no tracks")));
+    }
+    tokio::fs::write(temporary.join(MANIFEST_FILE), manifest.to_json()).await?;
+    let Err(e) = tokio::fs::rename(temporary, dir).await else {
+        return Ok(());
+    };
+    // Made by someone else in the meantime: a folder that has the name is never replaced.
+    if tokio::fs::try_exists(dir.join(MANIFEST_FILE)).await? {
+        return tokio::fs::remove_dir_all(temporary).await;
+    }
+    Err(e)
 }
 
 #[cfg(test)]
@@ -424,6 +579,116 @@ mod tests {
         }
     }
 
+    #[test]
+    fn manifests_and_facts_are_written_as_they_are_read() {
+        assert_eq!(manifest().to_json(), MANIFEST);
+        for source in [
+            Source {
+                duration_ms: 7_200_123,
+                last_frame_ms: Some(7_200_081),
+            },
+            Source {
+                duration_ms: 20_021,
+                last_frame_ms: None,
+            },
+        ] {
+            assert_eq!(Source::from_json(&source.to_json()), Some(source));
+        }
+        let unknown_end = Source {
+            duration_ms: 1,
+            last_frame_ms: None,
+        };
+        assert_eq!(
+            unknown_end.to_json(),
+            "{\"durationMs\":1,\"lastFrameMs\":null}\n"
+        );
+        assert_eq!(Source::from_json("{\"durationMs\":1}"), None);
+    }
+
+    /// A folder as a making leaves it for [`finish`]: the segments, the init segment, and what
+    /// its ffmpeg job wrote beside them.
+    fn made(dir: &Path, segments: usize) {
+        write_segments(dir, segments);
+        std::fs::create_dir_all(dir.join("fonts")).unwrap();
+        for extra in ["job0-init.mp4", "job0.m3u8", "job0-7.m4s", "fonts/a.ttf"] {
+            std::fs::write(dir.join(extra), b"x").unwrap();
+        }
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[tokio::test]
+    async fn a_folder_gets_its_name_when_it_is_complete() {
+        let store = tempfile::tempdir().unwrap();
+        let key = Key::new("a.mkv.5").unwrap();
+        let manifest = Manifest {
+            rendition: "h264-480p-2000k-a1".into(),
+            recipe: "00112233aabbccdd".into(),
+            segments: 3,
+        };
+        let name = folder_name(&manifest.rendition, &manifest.recipe);
+        let dir = key_dir(store.path(), &key).join(&name);
+        let look = async || stored(&dir, &manifest.rendition, &manifest.recipe, 3).await;
+        assert_eq!(look().await, Stored::Absent);
+
+        // A segment short: it keeps its temporary name, which no playback looks for.
+        let temporary = temporary_dir(store.path(), &key, &name).await.unwrap();
+        assert_ne!(temporary, dir);
+        made(&temporary, 2);
+        let short = finish(&temporary, &dir, &manifest).await.unwrap_err();
+        assert!(short.to_string().contains("2.m4s wasn't made"), "{short}");
+        assert_eq!(look().await, Stored::Absent);
+        assert!(!dir.exists());
+
+        // Whole: what the job left beside the segments goes, and the manifest is added.
+        made(&temporary, 3);
+        finish(&temporary, &dir, &manifest).await.unwrap();
+        assert!(!temporary.exists());
+        assert_eq!(
+            names(&dir),
+            ["0.m4s", "1.m4s", "2.m4s", INIT_FILE, MANIFEST_FILE]
+        );
+        let Stored::Complete(tracks) = look().await else {
+            panic!("{:?}", look().await);
+        };
+        assert_eq!((tracks.len(), tracks[0].timescale), (1, 24_000));
+
+        // A playback with another number of segments, or made another way, doesn't get it.
+        for (rendition, recipe, segments) in [
+            (manifest.rendition.as_str(), manifest.recipe.as_str(), 4),
+            ("h264-360p-1000k-a1", manifest.recipe.as_str(), 3),
+            (manifest.rendition.as_str(), "ffffffffffffffff", 3),
+        ] {
+            let other = stored(&dir, rendition, recipe, segments).await;
+            assert!(matches!(other, Stored::Unusable(_)), "{other:?}");
+        }
+
+        // A second making of the same: the folder that has the name stays as it is.
+        let first = std::fs::metadata(dir.join("0.m4s"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        let again = temporary_dir(store.path(), &key, &name).await.unwrap();
+        made(&again, 3);
+        finish(&again, &dir, &manifest).await.unwrap();
+        assert!(!again.exists());
+        assert_eq!(
+            std::fs::metadata(dir.join("0.m4s"))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            first
+        );
+        assert_eq!(names(&key_dir(store.path(), &key)), [name]);
+    }
+
     #[tokio::test]
     async fn a_folder_that_is_not_whole_is_not_served() {
         let store = tempfile::tempdir().unwrap();
@@ -462,5 +727,39 @@ mod tests {
         assert!(matches!(look(2).await, Stored::Unusable(_)));
         std::fs::remove_file(dir.join(INIT_FILE)).unwrap();
         assert!(matches!(look(2).await, Stored::Unusable(_)));
+    }
+
+    #[tokio::test]
+    async fn a_files_facts_are_stored_once() {
+        let store = tempfile::tempdir().unwrap();
+        let key = Key::new("a.mkv.5").unwrap();
+        assert_eq!(read_source(store.path(), &key).await, None);
+        let source = Source {
+            duration_ms: 20_021,
+            last_frame_ms: Some(19_978),
+        };
+        write_source(store.path(), &key, source).await.unwrap();
+        assert_eq!(read_source(store.path(), &key).await, Some(source));
+        let dir = key_dir(store.path(), &key);
+        assert_eq!(names(&dir), [SOURCE_FILE], "no temporary file is left");
+        let written = std::fs::metadata(dir.join(SOURCE_FILE))
+            .unwrap()
+            .modified()
+            .unwrap();
+        write_source(store.path(), &key, source).await.unwrap();
+        assert_eq!(
+            std::fs::metadata(dir.join(SOURCE_FILE))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            written,
+            "the same facts aren't written again"
+        );
+        let longer = Source {
+            duration_ms: 20_500,
+            ..source
+        };
+        write_source(store.path(), &key, longer).await.unwrap();
+        assert_eq!(read_source(store.path(), &key).await, Some(longer));
     }
 }
