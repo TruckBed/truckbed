@@ -40,7 +40,7 @@ const toMiddle = (what: Locator) => what.evaluate((el) => el.scrollIntoView({ bl
 const processor = (page: Page) => page.getByLabel("Conversions at once on the processor");
 const card = (page: Page) => page.getByLabel("Conversions at once on the graphics card");
 const advanced = (page: Page) => page.getByRole("main").getByRole("button", { name: "Advanced", exact: true });
-const error = (page: Page) => page.getByText("Enter 1 or more.");
+const error = (page: Page) => page.getByText("Enter 0 or more.");
 
 for (const way of WAYS) {
   test(`a ${way} on the button right above the save bar reaches it, and the bar grows after it`, async ({ page }, info) => {
@@ -48,7 +48,7 @@ for (const way of WAYS) {
     // Low enough for the page to scroll, however many rows it has.
     await page.setViewportSize({ width: page.viewportSize()!.width, height: 600 });
     await openServerPage(page, "transcoding");
-    await processor(page).fill("0");
+    await processor(page).fill("-1");
     await expect(saveBar(page)).toBeVisible();
     await idle(page);
     const above = async () => {
@@ -73,7 +73,7 @@ for (const way of WAYS) {
     await openServerPage(page, "transcoding");
     const reset = page.getByRole("button", { name: "Reset to default: Conversions at once on the graphics card" });
     await card(page).fill("3");
-    await processor(page).fill("0");
+    await processor(page).fill("-1");
     await toMiddle(reset);
     const below = async () => (await boxOf(card(page))).y - (await boxOf(processor(page))).y;
     const before = await below();
@@ -88,7 +88,7 @@ for (const way of WAYS) {
   test(`a ${way} on Save changes isn't lost when the bar grows under it`, async ({ page }, info) => {
     needsTouch(way, info);
     await openServerPage(page, "transcoding");
-    await processor(page).fill("0");
+    await processor(page).fill("-1");
     const save = saveBar(page).getByRole("button", { name: "Save changes" });
     await press(page, way, await edge(save, "bottom"));
     await expect(processor(page)).toBeFocused();
@@ -127,7 +127,7 @@ for (const way of WAYS) {
 
 test("the error waits for the release, also of a press that ends somewhere else", async ({ page }) => {
   await openServerPage(page, "transcoding");
-  await processor(page).fill("0");
+  await processor(page).fill("-1");
   await toMiddle(advanced(page));
   const from = await edge(advanced(page), "top");
   await page.mouse.move(from.x, from.y);
@@ -146,7 +146,7 @@ test("the error waits for the release, also of a press that ends somewhere else"
 test("the error waits for a tap's mouse events, also when they come a frame after the finger", async ({ page }, info) => {
   needsTouch("tap", info);
   await openServerPage(page, "transcoding");
-  await processor(page).fill("0");
+  await processor(page).fill("-1");
   await toMiddle(advanced(page));
   // On a busy device the browser draws between the finger's events and the mouse events: here it always does.
   await page.evaluate(() => {
@@ -177,7 +177,7 @@ test("the error waits for a tap's mouse events, also when they come a frame afte
 
 test("the error waits for a press that opens a list, which has no mouse events", async ({ page }) => {
   await openServerPage(page, "transcoding");
-  await processor(page).fill("0");
+  await processor(page).fill("-1");
   const select = page.getByRole("combobox", { name: "Graphics card", exact: true });
   await toMiddle(select);
   const at = await edge(select, "top");
@@ -197,7 +197,7 @@ test("a press the browser takes over, or whose release it keeps to itself, still
   await openServerPage(page, "transcoding");
   const learnMore = page.getByRole("link", { name: "Learn more about Conversions at once on the processor" });
   // A link that is pressed and moved is dragged: the page gets no release.
-  await processor(page).fill("0");
+  await processor(page).fill("-1");
   await toMiddle(learnMore);
   const link = await edge(learnMore, "top");
   await page.mouse.move(link.x, link.y);
@@ -210,7 +210,7 @@ test("a press the browser takes over, or whose release it keeps to itself, still
   await page.mouse.up();
 
   // A menu of the system's swallows the release: the pointer comes back with no button down.
-  await processor(page).fill("-1");
+  await processor(page).fill("-2");
   await expect(error(page)).toHaveCount(0);
   await toMiddle(advanced(page));
   const cdp = await page.context().newCDPSession(page);
@@ -227,8 +227,8 @@ test("a press the browser takes over, or whose release it keeps to itself, still
 test("leaving by keys shows the error at once", async ({ page }, info) => {
   await openServerPage(page, "transcoding");
   // A remote leaves with its arrows.
-  const tab = { key: "Tab", value: "0" };
-  for (const { key, value } of info.project.name === "tv" ? [tab, { key: "ArrowDown", value: "-1" }] : [tab]) {
+  const tab = { key: "Tab", value: "-1" };
+  for (const { key, value } of info.project.name === "tv" ? [tab, { key: "ArrowDown", value: "-2" }] : [tab]) {
     await processor(page).fill(value);
     expect(await error(page).count(), "errors while typing").toBe(0);
     await page.keyboard.press(key);
@@ -241,7 +241,7 @@ test("leaving by keys shows the error at once", async ({ page }, info) => {
 test("what the press does comes before the check: Discard leaves no error", async ({ page }) => {
   await openServerPage(page, "transcoding");
   const before = await processor(page).inputValue();
-  await processor(page).fill("0");
+  await processor(page).fill("-1");
   await saveBar(page).getByRole("button", { name: "Discard" }).click();
   await expect(processor(page)).toHaveValue(before);
   await idle(page);

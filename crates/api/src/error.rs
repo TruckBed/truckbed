@@ -114,6 +114,12 @@ impl From<truckbed_transcode::SessionError> for ApiError {
             E::NotFound => ApiError::not_found("playback session"),
             E::NoSuchSegment => ApiError::not_found("segment"),
             E::Busy(..) | E::UserBusy(_) => ApiError::unavailable(e.to_string(), 30),
+            // Trying again later doesn't help: the owner turned conversion off.
+            E::ConversionOff => ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "conversion_off",
+                e.to_string(),
+            ),
             // Players retry segment requests that fail with 503.
             E::Timeout => ApiError::unavailable(e.to_string(), 1),
             E::Failed(_) => ApiError::new(

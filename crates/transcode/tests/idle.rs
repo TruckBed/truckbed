@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use tokio::time::sleep;
 use truckbed_transcode::decision::{AudioPlan, Decision, PlayMode, Reason, VideoPlan};
+use truckbed_transcode::hardware::CodecDepth;
 use truckbed_transcode::session::{Rendition, Session};
 use truckbed_transcode::{
     EncoderKind, GpuCaps, SessionError, SessionSpec, Software, TranscodeConfig, TranscodeManager,
@@ -657,6 +658,16 @@ async fn a_session_is_listed_by_its_best_quality_until_a_player_fetches_one() {
     m.stop(&session.id).await;
 }
 
+/// A graphics card that encodes and leaves decoding to the processor.
+fn card() -> Vaapi {
+    Vaapi {
+        device: "/dev/dri/renderD128".into(),
+        caps: GpuCaps::default(),
+        cpu_decode: false,
+        decode_off: Vec::new(),
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_graphics_card_transcode_takes_a_graphics_card_slot() {
     let work = tempfile::tempdir().unwrap();
@@ -667,12 +678,7 @@ async fn a_graphics_card_transcode_takes_a_graphics_card_slot() {
             max_gpu_transcodes: 1,
             ..Default::default()
         },
-        Arc::new(Vaapi {
-            device: "/dev/dri/renderD128".into(),
-            caps: GpuCaps::default(),
-            cpu_decode: false,
-            decode_off: Vec::new(),
-        }),
+        Arc::new(card()),
     )
     .await;
     let first = m.create(spec()).await.unwrap();
@@ -685,6 +691,134 @@ async fn a_graphics_card_transcode_takes_a_graphics_card_slot() {
     );
     m.stop(&first.id).await;
     m.create(spec()).await.unwrap();
+}
+
+/// With conversion off, what is offered is what is sent as it is: the player has no quality
+/// to ask for that the server wouldn't make. Converting the sound isn't converting the video.
+#[tokio::test(start_paused = true)]
+async fn with_conversion_off_a_copied_video_is_offered_alone() {
+    let work = tempfile::tempdir().unwrap();
+    let m = noting_manager(work.path(), 0, None).await;
+    let session = m.create(remux_spec()).await.unwrap();
+    let offered: Vec<_> = session.renditions().iter().map(|r| &r.decision).collect();
+    assert_eq!(offered, [&remux_spec().decision]);
+    assert!(matches!(offered[0].audio, Some(AudioPlan::Encode { .. })));
+    assert_eq!(outcome(&session.top().segment(0).await), "encoding");
+    until("its ffmpeg", async || !noted_runs(work.path()).is_empty()).await;
+    m.stop_all().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_conversion_off_a_converted_video_is_refused_and_leaves_nothing() {
+    let work = tempfile::tempdir().unwrap();
+    let m = noting_manager(work.path(), 0, None).await;
+    let refused = m.create(spec()).await.err().expect("no session");
+    assert!(
+        matches!(refused, SessionError::ConversionOff),
+        "{refused:?}"
+    );
+    assert!(m.list().await.is_empty());
+    // No session folder, and no `runs` that ffmpeg would have noted itself in.
+    let left: Vec<_> = std::fs::read_dir(work.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// The server's encoder says which kind it converts with; the other kind doesn't step in.
+#[tokio::test(start_paused = true)]
+async fn a_graphics_card_that_is_off_is_not_replaced_by_the_processor() {
+    let work = tempfile::tempdir().unwrap();
+    let config = TranscodeConfig {
+        max_cpu_transcodes: 4,
+        max_gpu_transcodes: 0,
+        ..Default::default()
+    };
+    let m = manager_with(work.path().to_path_buf(), config, Arc::new(card())).await;
+    let refused = m.create(spec()).await.err().expect("no session");
+    assert!(
+        matches!(refused, SessionError::ConversionOff),
+        "{refused:?}"
+    );
+    let session = m.create(remux_spec()).await.unwrap();
+    assert_eq!(session.renditions().len(), 1);
+    m.stop_all().await;
+}
+
+/// A playback on a server whose graphics card fails on the video, with this cap on what the
+/// processor converts.
+async fn on_a_broken_card(
+    work: &Path,
+    max_cpu_transcodes: usize,
+) -> (TranscodeManager, Arc<Session>) {
+    let config = TranscodeConfig {
+        ffmpeg_path: concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/broken-card-ffmpeg.sh"
+        )
+        .into(),
+        work_dir: work.to_path_buf(),
+        max_cpu_transcodes,
+        abr_renditions: 1,
+        segment_wait: Duration::from_secs(10),
+        ..Default::default()
+    };
+    let decode = vec![CodecDepth {
+        codec: "hevc".into(),
+        bit_depth: 8,
+    }];
+    let caps = GpuCaps {
+        decode,
+        ..Default::default()
+    };
+    let software = Software {
+        preset: "ultrafast".into(),
+    };
+    let m = TranscodeManager::start_with_fallback(
+        config,
+        Arc::new(Vaapi { caps, ..card() }),
+        Some(Arc::new(software)),
+    )
+    .await
+    .unwrap();
+    let session = m.create(spec()).await.unwrap();
+    (m, session)
+}
+
+/// What decoded and what encoded in each run of `broken-card-ffmpeg.sh`.
+fn tried(work: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(work.join("runs")).unwrap_or_default();
+    text.lines().map(str::to_owned).collect()
+}
+
+/// On the real clock, like the runs that fail.
+#[tokio::test]
+async fn a_video_the_card_fails_on_goes_on_on_the_processor() {
+    let work = tempfile::tempdir().unwrap();
+    let (m, session) = on_a_broken_card(work.path(), 1).await;
+    until("a run on the processor", async || {
+        tried(work.path()) == ["card card", "processor card", "processor processor"]
+    })
+    .await;
+    assert_eq!(session.encoder_name(), "software");
+    assert_eq!(active(&m, &session.id).await, [session.top().id.as_str()]);
+    m.stop_all().await;
+}
+
+/// The card may still encode what the processor decodes: that is the card's conversion.
+#[tokio::test]
+async fn a_video_the_card_fails_on_stops_where_the_processor_is_off() {
+    let work = tempfile::tempdir().unwrap();
+    let (m, session) = on_a_broken_card(work.path(), 0).await;
+    let failed = session.init_segment().await;
+    assert!(
+        matches!(&failed, Err(SessionError::Failed(why)) if why.contains("VAAPI")),
+        "{failed:?}"
+    );
+    assert_eq!(tried(work.path()), ["card card", "processor card"]);
+    assert_eq!(session.encoder_name(), "vaapi");
+    m.stop_all().await;
 }
 
 /// A manager whose ffmpeg reports half of realtime.

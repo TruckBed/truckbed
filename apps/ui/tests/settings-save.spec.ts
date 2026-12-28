@@ -45,7 +45,7 @@ test("the first invalid field on the page gets focus, not the first one edited",
   await advanced(page).click();
   await qualities(page).fill("0");
   const conversions = page.getByLabel("Conversions at once on the processor");
-  await conversions.fill("0");
+  await conversions.fill("-1");
   await save(page);
   await expect(conversions).toBeFocused();
   await expect(bar(page)).toContainText("2 values need fixing before you can save.");

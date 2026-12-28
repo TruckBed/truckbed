@@ -82,9 +82,9 @@ test("a field's edge under the pointer, focused, wrong and set by the environmen
   expect((await edge(field)).drawn, "focused").toBe(false);
   expect((await paint(field)).outline).toMatchObject({ drawn: true, width: 2 });
 
-  await field.fill("0");
+  await field.fill("-1");
   await field.blur();
-  await expect(page.getByText("Enter 1 or more.")).toBeVisible();
+  await expect(page.getByText("Enter 0 or more.")).toBeVisible();
   const danger = await token(page, "--danger");
   expect((await edge(field)).color, "wrong").toEqual(danger);
   await field.hover();

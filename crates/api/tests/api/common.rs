@@ -49,12 +49,13 @@ pub struct Harness {
     _dir: tempfile::TempDir,
 }
 
-/// What differs between harnesses. The defaults: no ffprobe, the ffmpeg on the PATH, three
-/// failed sign-ins a minute, the default account policy, no settings, no plugins, no metadata
-/// and no restarting.
+/// What differs between harnesses. The defaults: no ffprobe, the ffmpeg on the PATH, four
+/// conversions at once, three failed sign-ins a minute, the default account policy, no
+/// settings, no plugins, no metadata and no restarting.
 pub struct HarnessBuilder {
     ffprobe: String,
     ffmpeg: String,
+    conversions_at_once: usize,
     login_attempts: u32,
     account_policy: AccountPolicy,
     mailer: Option<Mailer>,
@@ -74,15 +75,14 @@ impl HarnessBuilder {
     }
 
     /// The ffmpeg that playback sessions run.
-    #[cfg_attr(
-        not(unix),
-        expect(
-            dead_code,
-            reason = "only the tests that run a shell-script ffmpeg set it"
-        )
-    )]
     pub fn ffmpeg(mut self, path: &str) -> Self {
         self.ffmpeg = path.into();
+        self
+    }
+
+    /// How many videos the processor and the graphics card may each convert at once.
+    pub fn conversions_at_once(mut self, cap: usize) -> Self {
+        self.conversions_at_once = cap;
         self
     }
 
@@ -251,6 +251,8 @@ impl HarnessBuilder {
                 truckbed_transcode::TranscodeConfig {
                     ffmpeg_path: self.ffmpeg,
                     work_dir: dir.path().join("transcodes"),
+                    max_cpu_transcodes: self.conversions_at_once,
+                    max_gpu_transcodes: self.conversions_at_once,
                     ..Default::default()
                 },
                 Arc::new(truckbed_transcode::Software {
@@ -333,6 +335,7 @@ impl Harness {
         HarnessBuilder {
             ffprobe: "/nonexistent/ffprobe".into(),
             ffmpeg: "ffmpeg".into(),
+            conversions_at_once: 4,
             login_attempts: 3,
             account_policy: AccountPolicy::default(),
             mailer: None,

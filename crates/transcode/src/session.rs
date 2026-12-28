@@ -63,10 +63,11 @@ pub struct TranscodeConfig {
     /// ([`Session::hold`]).
     pub idle_timeout: Duration,
     /// Videos the processor converts (re-encodes) at once, see [`crate::slots`]. A remux
-    /// counts while one of its lower qualities is the one played.
+    /// counts while one of its lower qualities is the one played. 0: the processor never
+    /// converts, not even what the graphics card fails on.
     pub max_cpu_transcodes: usize,
     /// Videos the graphics card converts at once. A video counts by the encoder it starts
-    /// with.
+    /// with. 0: the graphics card never converts.
     pub max_gpu_transcodes: usize,
     /// How many videos one user may have converting, of both kinds together; 0 for no
     /// limit of their own.
@@ -110,6 +111,8 @@ pub enum SessionError {
     Busy(usize, crate::command::EncoderKind),
     #[error("you're already converting {0} videos; stop one and try again")]
     UserBusy(usize),
+    #[error("This server doesn't convert video, and this choice needs it.")]
+    ConversionOff,
     #[error("timed out waiting for the encoder")]
     Timeout,
     #[error("cannot start ffmpeg ({path}): {source}")]
@@ -1501,7 +1504,8 @@ impl TranscodeManager {
     }
 
     /// Like [`Self::start`]; sessions whose encoder fails before producing anything switch
-    /// to `fallback` (e.g. a GPU encoder falling back to software).
+    /// to `fallback` (e.g. a GPU encoder falling back to software). A fallback of a kind that
+    /// is off isn't kept: such a session fails instead.
     pub async fn start_with_fallback(
         config: TranscodeConfig,
         encoder: Arc<dyn VideoEncoder>,
@@ -1514,12 +1518,14 @@ impl TranscodeManager {
                 let _ = tokio::fs::remove_dir_all(entry.path()).await;
             }
         }
+        let slots = Slots::new(
+            config.max_cpu_transcodes,
+            config.max_gpu_transcodes,
+            config.max_transcodes_per_user,
+        );
+        let fallback = fallback.filter(|encoder| !slots.is_off(encoder.kind()));
         let manager = Self(Arc::new(Inner {
-            slots: Slots::new(
-                config.max_cpu_transcodes,
-                config.max_gpu_transcodes,
-                config.max_transcodes_per_user,
-            ),
+            slots,
             config,
             encoder,
             fallback,
@@ -1565,6 +1571,23 @@ impl TranscodeManager {
         self.0.encoder.name()
     }
 
+    /// The kind of encoder this server has may convert nothing (its cap is 0). The other kind
+    /// doesn't stand in for it.
+    fn conversion_is_off(&self) -> bool {
+        self.0.slots.is_off(self.0.encoder.kind())
+    }
+
+    /// Whether a playback of `decision` would be refused because conversion is off: its own
+    /// video is converted. Takes no slot and changes nothing, so it can be asked before the
+    /// playback it would replace ends. The caps hold until a restart: what this allows,
+    /// [`Self::create`] doesn't refuse for that reason either.
+    pub fn check_conversion(&self, decision: &Decision) -> Result<(), SessionError> {
+        if decision.mode == PlayMode::Transcode && self.conversion_is_off() {
+            return Err(SessionError::ConversionOff);
+        }
+        Ok(())
+    }
+
     /// Sets what is told when a playback's conversion fails for good: its encoder failed
     /// (after any fallback), or it couldn't start. Once per session; set once.
     pub fn on_failure(&self, hook: FailureHook) {
@@ -1574,7 +1597,8 @@ impl TranscodeManager {
     }
 
     /// Starts a session with its ladder of renditions, and the best rendition's first job at
-    /// `spec.start_ms`. Lower renditions start when a player asks for them.
+    /// `spec.start_ms`. Lower renditions start when a player asks for them. With conversion
+    /// off, a copied video is the only rendition and a converted one is refused.
     pub async fn create(&self, spec: SessionSpec) -> Result<Arc<Session>, SessionError> {
         let config = &self.0.config;
         let copy_top = spec.decision.video == VideoPlan::Copy;
@@ -1598,6 +1622,13 @@ impl TranscodeManager {
             SessionSlot::on_demand(&self.0.slots, spec.user_id)
         };
 
+        // With conversion off nothing goes below a copied video: every lower quality is
+        // converted.
+        let max_renditions = if self.conversion_is_off() {
+            1
+        } else {
+            config.abr_renditions
+        };
         let decisions = ladder::ladder(
             &spec.decision,
             &LadderSource {
@@ -1608,7 +1639,7 @@ impl TranscodeManager {
                 h264: spec.source_codec.eq_ignore_ascii_case("h264"),
                 codec_switch: spec.codec_switch,
             },
-            config.abr_renditions,
+            max_renditions,
         );
         let id = new_id();
         let failure = Arc::new(FailureReport {

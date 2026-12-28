@@ -128,7 +128,7 @@ async fn device_of(state: &AppState, current: &CurrentUser) -> (String, String) 
         (status = 401, body = truckbed_core::ApiErrorBody),
         (status = 403, body = truckbed_core::ApiErrorBody),
         (status = 404, body = truckbed_core::ApiErrorBody),
-        (status = 422, description = "This client can't play the file; `not_analysed`: the server can't read it", body = truckbed_core::ApiErrorBody),
+        (status = 422, description = "This client can't play the file; `not_analysed`: the server can't read it; `conversion_off`: the video would have to be converted, which this server doesn't do; the playback named in `replacesSession` goes on", body = truckbed_core::ApiErrorBody),
         (status = 429, description = "`remote_stream_limit`: from outside the local networks, the account already runs as many playbacks as its role allows", body = truckbed_core::ApiErrorBody),
         (status = 503, description = "Too many videos are being converted, of this encoder kind on the server or by this user; `analysis_unavailable`: the file hasn't been analyzed yet and can't be for now (its disk is away, or ffprobe doesn't run)", body = truckbed_core::ApiErrorBody),
     ))]
@@ -254,6 +254,11 @@ pub async fn start_playback(
                 .flatten(),
         },
     )?;
+    if d.mode != PlayMode::Direct {
+        // Before anything is reserved, probed or ended: a viewer whose pick is refused goes on
+        // with the stream they have.
+        state.transcoder.check_conversion(&d)?;
+    }
     d.subtitle_offset_ms = req.subtitle_offset_ms;
 
     let mut info = PlaybackInfo {

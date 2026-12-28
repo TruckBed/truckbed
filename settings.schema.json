@@ -707,9 +707,9 @@
         },
         "max_cpu_transcodes": {
           "default": 4,
-          "description": "How many videos the processor can convert at the same time. Playing a file as it is, or repackaging it, doesn't count.",
+          "description": "How many videos the processor can convert at the same time. Playing a file as it is, or repackaging it, doesn't count. 0: the processor never converts, not even a video the graphics card fails on.",
           "format": "uint32",
-          "minimum": 1,
+          "minimum": 0,
           "title": "Conversions at once on the processor",
           "type": "integer",
           "x-category": "transcoding",
@@ -719,9 +719,9 @@
         },
         "max_gpu_transcodes": {
           "default": 4,
-          "description": "How many videos the graphics card can convert at the same time. With every one taken, the next video is refused rather than converted on the processor.",
+          "description": "How many videos the graphics card can convert at the same time. With every one taken, the next video is refused rather than converted on the processor. 0: the card never converts, and the processor doesn't do it instead.",
           "format": "uint32",
-          "minimum": 1,
+          "minimum": 0,
           "title": "Conversions at once on the graphics card",
           "type": "integer",
           "x-category": "transcoding",

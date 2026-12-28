@@ -1006,20 +1006,16 @@ pub struct TranscodingSettings {
     /// Conversions at once on the processor
     ///
     /// How many videos the processor can convert at the same time. Playing a file as it is,
-    /// or repackaging it, doesn't count.
-    #[schemars(
-        extend("x-restart" = true, "x-docs" = "settings.md#conversions-at-once"),
-        range(min = 1)
-    )]
+    /// or repackaging it, doesn't count. 0: the processor never converts, not even a video the
+    /// graphics card fails on.
+    #[schemars(extend("x-restart" = true, "x-docs" = "settings.md#conversions-at-once"))]
     pub max_cpu_transcodes: u32,
     /// Conversions at once on the graphics card
     ///
     /// How many videos the graphics card can convert at the same time. With every one
-    /// taken, the next video is refused rather than converted on the processor.
-    #[schemars(
-        extend("x-restart" = true, "x-docs" = "settings.md#conversions-at-once"),
-        range(min = 1)
-    )]
+    /// taken, the next video is refused rather than converted on the processor. 0: the card
+    /// never converts, and the processor doesn't do it instead.
+    #[schemars(extend("x-restart" = true, "x-docs" = "settings.md#conversions-at-once"))]
     pub max_gpu_transcodes: u32,
     /// Conversions per person
     ///
@@ -1136,12 +1132,6 @@ impl SettingsSection for TranscodingSettings {
     const CATEGORY: &'static str = "transcoding";
 
     fn validate(&self) -> Result<(), String> {
-        if self.max_cpu_transcodes == 0 {
-            return Err("max_cpu_transcodes must be at least 1".into());
-        }
-        if self.max_gpu_transcodes == 0 {
-            return Err("max_gpu_transcodes must be at least 1".into());
-        }
         if self.max_height.is_some_and(|h| h < 144) {
             return Err("max_height must be at least 144".into());
         }
@@ -1308,18 +1298,31 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_of_encoder_converts_at_least_one_video() {
+    fn each_kind_of_encoder_can_be_turned_off() {
         let with = |max_cpu_transcodes, max_gpu_transcodes| TranscodingSettings {
             max_cpu_transcodes,
             max_gpu_transcodes,
             ..Default::default()
         };
         assert_eq!(TranscodingSettings::default(), with(4, 4));
-        assert!(with(1, 1).validate().is_ok());
-        let e = with(0, 1).validate().unwrap_err();
-        assert!(e.contains("max_cpu_transcodes must be at least 1"), "{e}");
-        let e = with(1, 0).validate().unwrap_err();
-        assert!(e.contains("max_gpu_transcodes must be at least 1"), "{e}");
+        let schema = registry().json_schema();
+        let fields = &schema["properties"]["transcoding"]["properties"];
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("truckbed.toml");
+        for (key, off) in [
+            ("max_cpu_transcodes", with(0, 4)),
+            ("max_gpu_transcodes", with(0, 0)),
+        ] {
+            assert_eq!(fields[key]["minimum"], 0, "{key}");
+            // Each on top of what is saved already.
+            let mut change = Map::new();
+            change.insert(key.to_owned(), 0.into());
+            registry()
+                .save_section(&file, "transcoding", &change)
+                .unwrap_or_else(|e| panic!("{key}: {e}"));
+            let saved = registry().load(Some(&file)).unwrap().settings;
+            assert_eq!(saved.get::<TranscodingSettings>(), off, "{key}");
+        }
     }
 
     #[test]
