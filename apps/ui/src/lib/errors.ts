@@ -1,4 +1,4 @@
-import { ApiError, retryAfter } from "@/api/client";
+import { ApiError, DEMO_READ_ONLY, retryAfter } from "@/api/client";
 import { i18n } from "@/i18n";
 
 /** Whether the signed-in user can read the server log (the `logs` area): set by the app root. */
@@ -11,10 +11,12 @@ export function setReadsServerLog(on: boolean) {
 /**
  * Plain-language text for a failure (DESIGN.md §14: what happened + what to do, no jargon).
  * The server's technical message goes under "Details" via `errorDetail`. A server failure
- * points at the server log only for someone who can read it.
+ * points at the server log only for someone who can read it. Empty for a change a demo doesn't
+ * save: a toast has said that already (`setReadOnlyHandler`), and nothing says it twice.
  */
 export function errorText(e: unknown): string {
   if (!(e instanceof ApiError)) return i18n.t("errors.generic");
+  if (e.code === DEMO_READ_ONLY) return "";
   // The app's own codes, for failures no server error body describes.
   if (e.code === "restart_timeout") return i18n.t("errors.restartTimeout");
   if (e.code === "unexpected_answer") return i18n.t("errors.unexpectedAnswer");

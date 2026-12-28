@@ -3,7 +3,7 @@ import type { TFunction } from "i18next";
 import { Plus, ShieldCheck } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { isApiError } from "@/api/client";
+import { hasCode, isApiError } from "@/api/client";
 import { useLibraries } from "@/api/queries";
 import { useCreateRole, useDeleteRole, useRoles, useUpdateRole, type Role } from "@/api/roles";
 import { useThemes } from "@/api/themes";
@@ -257,7 +257,7 @@ function RoleDialog({ role, libraries, onClose }: { role?: Role; libraries: Libr
           ? { name: t("admin.roles.nameTaken") }
           : isApiError(err, 400)
             ? { form: t("admin.roles.rejected", { reason: err.message }) }
-            : isApiError(err, 403)
+            : hasCode(err, "forbidden")
               ? { form: t("admin.roles.beyondYouSave") }
               : { form: errorText(err) },
       );

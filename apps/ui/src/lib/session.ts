@@ -27,9 +27,15 @@ export const SETTINGS_AREAS = Object.keys({
   appearance: 0,
 } satisfies Record<SettingsArea, 0>) as SettingsArea[];
 
+/**
+ * What a demo's visitor isn't shown, whatever their role gives: the reads the server hides from
+ * them (its own folders, the search for a title's match, a plugin's own routes), how accounts
+ * are reached and sign in, and their own name and sign-in, which are fixed.
+ */
+type NotForVisitors = "server_folders" | "match_search" | "plugin_routes" | "account_details" | "own_profile";
 /** What a page, a control or its data can ask for; `any_area` is at least one settings area, whichever it is. */
-export type Need = Permission | SettingsArea | "any_area";
-/** Whether the signed-in user's role gives what is asked for (`useAccess`). */
+export type Need = Permission | SettingsArea | "any_area" | NotForVisitors;
+/** Whether the signed-in user is shown what is asked for (`useAccess`). */
 export type Access = (need: Need) => boolean;
 
 /** What a role gives, as a role and an account both carry it. */
@@ -44,42 +50,74 @@ export function useUser(): User {
   return user;
 }
 
-/** The one answer to "may this account do X" (an area and a permission never share a name); components ask through the hooks below. */
-export const gives = ({ permissions, settingsAreas }: Granted, need: Need): boolean =>
+/** Whether a role gives a permission or an area (the two never share a name), or any area. */
+const gives = ({ permissions, settingsAreas }: Granted, need: Permission | SettingsArea | "any_area"): boolean =>
   need === "any_area" ? settingsAreas.length > 0 : settingsAreas.some((a) => a === need) || permissions.some((p) => p === need);
 
+/** What anyone else's role must give for each of `NotForVisitors`; `null`: every account has it. */
+const NOT_FOR_VISITORS = {
+  server_folders: "manage_libraries",
+  match_search: "manage_libraries",
+  plugin_routes: null,
+  account_details: "manage_users",
+  own_profile: null,
+} as const satisfies Record<NotForVisitors, Permission | null>;
+const notForVisitors = (need: Need): need is NotForVisitors => Object.prototype.hasOwnProperty.call(NOT_FOR_VISITORS, need);
+
 /**
- * Whether the signed-in user's role holds a permission. Controls and pages ask for what the
- * server checks for what they do (DESIGN.md §2.4).
+ * The one answer to "is this account shown X"; components ask through the hooks below. It is what
+ * the account's role gives, except for a demo's visitor (docs/decisions.md, "What a demo visitor
+ * may read and change"): the server answers them what is about accounts and playbacks
+ * (`manage_users`), which no visitor's role gives, and leaves out `NotForVisitors`. What a visitor
+ * changes is refused there, so the controls on what they are shown stay.
  */
-export function useCan(permission: Permission): boolean {
-  return gives(useUser(), permission);
+export function shows(user: User, need: Need): boolean {
+  if (notForVisitors(need)) {
+    const permission = NOT_FOR_VISITORS[need];
+    return !user.visitor && (permission === null || gives(user, permission));
+  }
+  return (user.visitor && need === "manage_users") || gives(user, need);
+}
+
+/**
+ * Whether the signed-in user is shown what a permission covers. Controls and pages ask for what
+ * the server checks for what they do (DESIGN.md §2.4).
+ */
+export function useCan(permission: Permission | NotForVisitors): boolean {
+  return shows(useUser(), permission);
 }
 
 /** Whether the signed-in user's role holds a settings area, or any (`any_area`). */
 export function useHolds(area: SettingsArea | "any_area"): boolean {
-  return gives(useUser(), area);
+  return shows(useUser(), area);
 }
 
 /** The same checks as a function, for code that asks about several. */
 export function useAccess(): Access {
   const user = useUser();
-  return (need) => gives(user, need);
+  return (need) => shows(user, need);
 }
 
-/** Whether the user manages anything at all: the Server area exists for them. */
+/** Whether the Server area exists for the user: they manage something, or are a demo's visitor. */
 export function useCanAny(): boolean {
-  const { permissions, settingsAreas } = useUser();
-  return permissions.length > 0 || settingsAreas.length > 0;
+  const { permissions, settingsAreas, visitor } = useUser();
+  return visitor || permissions.length > 0 || settingsAreas.length > 0;
 }
 
 /**
  * Whether the signed-in user may change a role or an account, or give the role out: it holds
- * no permission and no settings area their own role lacks.
+ * no permission and no settings area their own role lacks. A visitor's controls are all there:
+ * the server refuses each change, and says so.
  */
 export function useReach(): (target: Granted) => boolean {
   const user = useUser();
-  return (target) => PERMISSIONS.every((p) => !gives(target, p) || gives(user, p)) && target.settingsAreas.every((a) => gives(user, a));
+  return (target) => user.visitor || (PERMISSIONS.every((p) => !gives(target, p) || gives(user, p)) && target.settingsAreas.every((a) => gives(user, a)));
+}
+
+/** Whether the server answers the signed-in user what the account `id` watched: a visitor only their own. */
+export function useReadsHistoryOf(): (id: number) => boolean {
+  const user = useUser();
+  return (id) => id === user.id || (!user.visitor && gives(user, "manage_users"));
 }
 
 /** Whether the user's role shows file details (size, bitrate, codecs, file names). */

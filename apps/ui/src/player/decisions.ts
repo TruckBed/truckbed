@@ -77,8 +77,36 @@ export function reportsAtStart(p: Pick<Player, "paused" | "ended" | "loading">, 
 
 /** Why playback stopped, as the player screen tells it (`PlayerFailure`). */
 export type PlaybackFailure = {
-  kind: "unsupported" | "network" | "server" | "remoteLimit" | "stopped" | "pausedTimeout" | "outdated";
+  /**
+   * `remoteLimit`: the account's own remote streams; `remoteRate`: everyone's together;
+   * `conversionOff`: the server converts nothing, and the file needs it here.
+   */
+  kind: "unsupported" | "network" | "server" | "remoteLimit" | "remoteRate" | "conversionOff" | "stopped" | "pausedTimeout" | "outdated";
   detail?: string;
   /** The message someone stopped the session with. */
   message?: PlayerMessage | null;
+  /** `unsupported`, and the server was asked for a conversion and makes none: no quality is left to try. */
+  exhausted?: boolean;
 };
+
+/** The failure a refused start leads to, by the server's code; any other refusal is `server`. */
+const REFUSALS: ReadonlyMap<string, PlaybackFailure["kind"]> = new Map([
+  ["remote_stream_limit", "remoteLimit"],
+  ["remote_rate_limit", "remoteRate"],
+  ["conversion_off", "conversionOff"],
+]);
+export const refusalKind = (code: string | undefined): PlaybackFailure["kind"] => REFUSALS.get(code ?? "") ?? "server";
+
+/**
+ * What to do about a start refused because the server converts no video.
+ * - `device`: the conversion was the way out of an engine that failed, whose failure is the news;
+ * - `back`: a choice the running stream (`playing`) wasn't started with goes back to that stream;
+ * - `without-subtitles`: nothing plays yet, and the subtitles picked for it can only be drawn in;
+ * - `fail`: the title itself needs a conversion here.
+ * `playing` and `asked` name what shaped a stream.
+ */
+export function afterConversionOff({ forced, playing, asked, burning }: { forced: boolean; playing: string | null; asked: string; burning: boolean }): "device" | "back" | "without-subtitles" | "fail" {
+  if (forced) return "device";
+  if (playing !== null) return playing === asked ? "fail" : "back";
+  return burning ? "without-subtitles" : "fail";
+}

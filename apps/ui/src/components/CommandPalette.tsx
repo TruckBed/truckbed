@@ -137,7 +137,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
     ...(playlists ? [{ id: "go:playlists", label: t("nav.playlists"), icon: ListVideo, to: "/playlists" }] : []),
     ...pluginPages.map((p) => ({ id: `go:plugin-page:${p.pluginId}:${p.pageId}`, label: p.title, hint: p.pluginName, icon: Puzzle, to: p.to })),
     { id: "go:settings", label: t("nav.mySettings"), icon: Settings, to: "/settings", keys: goKey("/settings") },
-    ...myPages(t).map((p) => ({ id: `go:settings:${p.id}`, label: p.label, hint: t("nav.mySettings"), icon: Settings, to: `/settings/${p.id}` })),
+    ...myPages(t, can).map((p) => ({ id: `go:settings:${p.id}`, label: p.label, hint: t("nav.mySettings"), icon: Settings, to: `/settings/${p.id}` })),
     // The Server pages this user's role opens (none for a role that manages nothing).
     ...server.map((p) => ({
       id: `go:admin:${p.id}`,
@@ -179,10 +179,10 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
   ];
 
   const settingCommands: Command[] = [
-    ...myEntries(t, fileDetails).map((e) => ({
+    ...myEntries(t, fileDetails, can).map((e) => ({
       id: `set:me:${e.id}`,
       label: e.title,
-      hint: t("palette.settingIn", { area: t("nav.mySettings"), page: myPages(t).find((p) => p.id === e.page)?.label ?? e.page }),
+      hint: t("palette.settingIn", { area: t("nav.mySettings"), page: myPages(t, can).find((p) => p.id === e.page)?.label ?? e.page }),
       icon: SlidersHorizontal,
       terms: [e.description ?? "", ...(e.terms ?? [])],
       to: `/settings/${e.page}?field=${encodeURIComponent(e.id)}`,

@@ -30,9 +30,9 @@ import { RadioGroup, Switch } from "@/components/Toggle";
 import { errorText, tooManyText } from "@/lib/errors";
 import { formatDate, joinMeta } from "@/lib/format";
 import { openOverlay } from "@/lib/globalShortcuts";
-import { useCanAny, useFileDetails, useUser } from "@/lib/session";
+import { useAccess, useCanAny, useFileDetails, useUser } from "@/lib/session";
 import { cx } from "@/lib/cx";
-import { myEntries, myPages } from "@/lib/settingsEntries";
+import { isLimitedPage, myEntries, myPages } from "@/lib/settingsEntries";
 import { settle } from "@/lib/settle";
 import { useStillMounted } from "@/lib/useStillMounted";
 import { setTvLayout, useTvLayout } from "@/lib/tv";
@@ -63,7 +63,9 @@ const HistoryPage = lazy(() => import("./History"));
  */
 export default function MySettings() {
   const { t } = useTranslation();
+  const can = useAccess();
   const server = useCanAny();
+  const logout = useLogout();
   const fileDetails = useFileDetails();
   const icons: Record<string, AreaPage["icon"]> = {
     profile: UserIcon,
@@ -83,39 +85,53 @@ export default function MySettings() {
     devices: <DevicesPage />,
     history: <HistoryPage />,
   };
-  const pages: AreaPage[] = myPages(t).map((p) => ({ ...p, icon: icons[p.id]!, content: content[p.id] }));
-  const entries = myEntries(t, fileDetails);
+  const pages: AreaPage[] = myPages(t, can).map((p) => ({ ...p, icon: icons[p.id]!, content: content[p.id] }));
+  const entries = myEntries(t, fileDetails, can);
   return (
     <SettingsArea
       title={t("nav.mySettings")}
       base="/settings"
       pages={pages}
       entries={entries}
+      denied={isLimitedPage}
       phoneFooter={
-        (server || platform.changeServer) && (
-          <div className={s.footerGroup}>
-            <p className={s.areaTitle}>{t("nav.server")}</p>
+        <>
+          {(server || platform.changeServer) && (
+            <div className={s.footerGroup}>
+              <p className={s.areaTitle}>{t("nav.server")}</p>
+              <ul className={s.phoneList}>
+                {server && (
+                  <li>
+                    <NavLink to="/admin" className={s.phoneLink}>
+                      <Icon icon={Server} size="md" />
+                      <span className={s.navLabel}>{t("nav.serverSettings")}</span>
+                    </NavLink>
+                  </li>
+                )}
+                {/* The account menu's "Switch server" (DESIGN.md §5.1), inside a shell that can. */}
+                {platform.changeServer && (
+                  <li>
+                    <button type="button" className={cx(s.phoneLink, s.phoneButton)} onClick={platform.changeServer}>
+                      <Icon icon={ArrowLeftRight} size="md" />
+                      <span className={s.navLabel}>{t("profile.switchServer")}</span>
+                    </button>
+                  </li>
+                )}
+              </ul>
+            </div>
+          )}
+          {/* On the Profile page for whoever has one. */}
+          {!can("own_profile") && (
             <ul className={s.phoneList}>
-              {server && (
-                <li>
-                  <NavLink to="/admin" className={s.phoneLink}>
-                    <Icon icon={Server} size="md" />
-                    <span className={s.navLabel}>{t("nav.serverSettings")}</span>
-                  </NavLink>
-                </li>
-              )}
-              {/* The account menu's "Switch server" (DESIGN.md §5.1), inside a shell that can. */}
-              {platform.changeServer && (
-                <li>
-                  <button type="button" className={cx(s.phoneLink, s.phoneButton)} onClick={platform.changeServer}>
-                    <Icon icon={ArrowLeftRight} size="md" />
-                    <span className={s.navLabel}>{t("profile.switchServer")}</span>
-                  </button>
-                </li>
-              )}
+              <li>
+                <button type="button" className={cx(s.phoneLink, s.phoneButton)} onClick={() => logout.mutate()}>
+                  <Icon icon={LogOut} size="md" />
+                  <span className={s.navLabel}>{t("profile.signOut")}</span>
+                </button>
+              </li>
             </ul>
-          </div>
-        )
+          )}
+        </>
       }
     />
   );

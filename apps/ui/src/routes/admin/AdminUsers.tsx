@@ -5,7 +5,7 @@ import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 import { useResetUserMfa } from "@/api/account";
-import { ApiError, isApiError } from "@/api/client";
+import { ApiError, hasCode, isApiError } from "@/api/client";
 import { useAuthOptions, useLibraries, useSendPasswordReset, useSignOutEverywhere, useUserMutations, useUsers } from "@/api/queries";
 import { useRoles, type LibraryAccess } from "@/api/roles";
 import { Avatar } from "@/components/AccountButton";
@@ -23,7 +23,7 @@ import { Checkbox } from "@/components/Toggle";
 import { refusedField, takenError, usernameError } from "@/lib/accountFields";
 import { errorText, refusalText } from "@/lib/errors";
 import { formatDate, joinMeta } from "@/lib/format";
-import { useReach, useUser } from "@/lib/session";
+import { useCan, useReach, useUser } from "@/lib/session";
 import { settle } from "@/lib/settle";
 import { useStillMounted } from "@/lib/useStillMounted";
 import shared from "@/styles/shared.module.css";
@@ -64,6 +64,8 @@ export default function AdminUsers({ children }: { children?: ReactNode }) {
   const me = useUser();
   const inReach = useReach();
   const hintId = useId();
+  // Without them, an account that has no second step looks like one whose steps aren't told.
+  const knowsDetails = useCan("account_details");
   const [inactive, setInactive] = useInactiveFilter();
   const users = useUsers(inactive ?? undefined);
   const m = useUserMutations();
@@ -146,7 +148,7 @@ export default function AdminUsers({ children }: { children?: ReactNode }) {
                     {joinMeta([
                       t("admin.users.handle", { username: u.username }),
                       u.email,
-                      twoStep ? twoStepText(t, u) : t("admin.users.twoStepOff"),
+                      twoStep ? twoStepText(t, u) : knowsDetails && t("admin.users.twoStepOff"),
                       u.allLibraries ? t("admin.users.allLibraries") : t("admin.users.libraryCount", { count: u.libraryIds.length }),
                       t("admin.users.created", { when: formatDate(u.createdAt) }),
                       u.lastActiveAt ? t("admin.users.lastActive", { when: formatDate(u.lastActiveAt) }) : t("admin.users.neverActive"),
@@ -274,6 +276,7 @@ export default function AdminUsers({ children }: { children?: ReactNode }) {
 function UserDialog({ onClose, user, isSelf }: { onClose: () => void; user?: User; isSelf?: boolean }) {
   const { t } = useTranslation();
   const me = useUser();
+  const ownProfile = useCan("own_profile");
   const libraries = useLibraries().data ?? [];
   const roles = useRoles().data;
   const m = useUserMutations();
@@ -320,7 +323,7 @@ function UserDialog({ onClose, user, isSelf }: { onClose: () => void; user?: Use
         takenError(err) ??
         (user && isApiError(err, 409)
           ? { form: t("admin.users.lastAdmin") }
-          : isApiError(err, 403)
+          : hasCode(err, "forbidden")
             ? { form: t("admin.users.beyondYouSave") }
             : field === "email"
               ? { email: t("me.emailInvalid") }
@@ -374,12 +377,14 @@ function UserDialog({ onClose, user, isSelf }: { onClose: () => void; user?: Use
           </Field>
         </FieldRow>
         {isSelf ? (
-          <div className={s.inlineAction}>
-            <Button size="sm" asChild>
-              <Link to="/settings/profile">{t("admin.users.openProfile")}</Link>
-            </Button>
-            <p className={shared.mutedSmall}>{t("admin.users.ownSignIn")}</p>
-          </div>
+          ownProfile && (
+            <div className={s.inlineAction}>
+              <Button size="sm" asChild>
+                <Link to="/settings/profile">{t("admin.users.openProfile")}</Link>
+              </Button>
+              <p className={shared.mutedSmall}>{t("admin.users.ownSignIn")}</p>
+            </div>
+          )
         ) : (
           <>
             <Field label={t("me.email")} optional={t("common.optional")} helper={t("admin.users.emailHelp")} error={errors.email}>
@@ -443,17 +448,20 @@ function ResetEmail({ user }: { user: User }) {
   const { t } = useTranslation();
   const hintId = useId();
   const emailLinks = useAuthOptions().data?.emailLinks ?? false;
+  const knowsAddress = useCan("account_details");
   const send = useSendPasswordReset();
   const name = user.displayName || user.username;
   const reason = !emailLinks
     ? t("admin.users.resetEmailNoLinks")
-    : !user.email
-      ? t("admin.users.resetEmailNoAddress")
-      : !user.emailVerified
-        ? t("admin.users.resetEmailUnconfirmed")
-        : user.disabled
-          ? t("admin.users.resetEmailDisabled")
-          : null;
+    : !knowsAddress // Not told either: pressing it says that the demo sends nothing.
+      ? null
+      : !user.email
+        ? t("admin.users.resetEmailNoAddress")
+        : !user.emailVerified
+          ? t("admin.users.resetEmailUnconfirmed")
+          : user.disabled
+            ? t("admin.users.resetEmailDisabled")
+            : null;
   const code = (e: unknown) => (e instanceof ApiError ? e.code : "");
   const failed = (e: unknown) =>
     toast({
@@ -480,7 +488,7 @@ function ResetEmail({ user }: { user: User }) {
         {t("admin.users.resetEmail")}
       </Button>
       <p id={hintId} className={shared.mutedSmall}>
-        {reason ?? t("admin.users.resetEmailHelp", { email: user.email ?? "" })}
+        {reason ?? (user.email && t("admin.users.resetEmailHelp", { email: user.email }))}
       </p>
     </div>
   );

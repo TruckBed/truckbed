@@ -20,6 +20,7 @@ import { toast } from "@/components/Toast";
 import { RadioGroup } from "@/components/Toggle";
 import { errorText, refusalText } from "@/lib/errors";
 import { formatDate } from "@/lib/format";
+import { useCan } from "@/lib/session";
 import { settle } from "@/lib/settle";
 import { useStillMounted } from "@/lib/useStillMounted";
 import shared from "@/styles/shared.module.css";
@@ -193,6 +194,7 @@ function LibraryDialog({ onClose, library }: { onClose: () => void; library?: Li
   const [paths, setPaths] = useState<string[]>(library?.paths?.length ? library.paths : [""]);
   const [errors, setErrors] = useState<{ name?: string; paths?: string; form?: string }>({});
   const [picking, setPicking] = useState<number | null>(null);
+  const browses = useCan("server_folders");
   const mutation = library ? m.update : m.create;
 
   const submit = (e: FormEvent) => {
@@ -249,7 +251,7 @@ function LibraryDialog({ onClose, library }: { onClose: () => void; library?: Li
                 autoCapitalize="none"
                 onChange={(e) => setPaths(paths.map((x, j) => (j === i ? e.target.value : x)))}
               />
-              <Button onClick={() => setPicking(i)}>{t("admin.libraries.browse")}</Button>
+              {browses && <Button onClick={() => setPicking(i)}>{t("admin.libraries.browse")}</Button>}
               {paths.length > 1 && (
                 <IconButton icon={X} label={t("admin.libraries.removeFolder", { n: i + 1 })} onClick={() => setPaths(paths.filter((_, j) => j !== i))} />
               )}

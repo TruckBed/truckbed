@@ -133,6 +133,16 @@ export function useMfaLogin() {
   });
 }
 
+/** Enters a demo server without an account: makes a visitor's, and signs in to it. */
+export function useEnterDemo() {
+  const qc = useQueryClient();
+  return useMutation({
+    scope: scopes.session,
+    mutationFn: () => call(api.POST("/api/v1/auth/demo", { body: {} })),
+    onSuccess: (res) => signedIn(qc, res.user),
+  });
+}
+
 export function useSetup() {
   const qc = useQueryClient();
   return useMutation({

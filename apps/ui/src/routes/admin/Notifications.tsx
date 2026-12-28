@@ -197,7 +197,7 @@ function DestinationRow({ destination: d, onEdit, onDelete }: { destination: Des
   const result = test.isPending
     ? t("admin.notifications.testSending")
     : test.error
-      ? t("admin.notifications.testFailed", { error: errorText(test.error) })
+      ? errorText(test.error) && t("admin.notifications.testFailed", { error: errorText(test.error) })
       : test.data
         ? test.data.ok
           ? t("admin.notifications.testSent", { name: d.name })

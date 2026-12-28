@@ -14,6 +14,7 @@ import { rowWidth } from "@/components/Row";
 import { Delayed, Skeleton } from "@/components/Skeleton";
 import { EmptyState, ErrorState } from "@/components/States";
 import { cx } from "@/lib/cx";
+import { useCan } from "@/lib/session";
 import { useDraft } from "@/lib/useDraft";
 import shared from "@/styles/shared.module.css";
 import { ClearSearch } from "./ClearSearch";
@@ -31,8 +32,9 @@ export default function Search() {
   // Typing reaches the URL once it pauses; replace, so Back leaves search instead of replaying keystrokes.
   const [input, setInput] = useDraft(q, (next) => setParams(next ? { q: next } : {}, { replace: true }), { delay: 250, trim: true });
   const results = useSearch(q);
-  const extensions = useUiExtensions(true);
-  const sources: SlotSource[] = (extensions.data?.plugins ?? []).flatMap((plugin) =>
+  const plugins = useCan("plugin_routes");
+  const extensions = useUiExtensions(plugins);
+  const sources: SlotSource[] = (plugins ? (extensions.data?.plugins ?? []) : []).flatMap((plugin) =>
     plugin.slots.filter((slot) => slot.slot === "search_results").map((slot) => ({ plugin, slot })),
   );
   const slots = useSlotResults(sources, q);

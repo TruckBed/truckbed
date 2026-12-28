@@ -18,6 +18,8 @@ type ToastData = {
   title: string;
   description?: string;
   tone?: "default" | "error";
+  /** Takes the place of the toast that shows with the same key. */
+  key?: string;
   action?: { label: string; onClick: () => void };
 };
 
@@ -29,8 +31,15 @@ let nextId = 1;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
+/** A toast without a title says nothing, so none shows (`errorText`, for what has been said already). */
 export function toast(t: Omit<ToastData, "id">) {
+  if (!t.title) return;
   const item = { ...t, id: nextId++ };
+  if (t.key) {
+    const others = (x: ToastData) => x.key !== t.key;
+    toasts = toasts.filter(others);
+    waiting = waiting.filter(others);
+  }
   if (toasts.length >= MAX_SHOWN) {
     const plain = toasts.find((x) => !x.action);
     if (!plain) {

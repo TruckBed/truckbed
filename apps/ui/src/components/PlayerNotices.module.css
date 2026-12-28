@@ -16,6 +16,11 @@
   right: calc(var(--page-gutter) + var(--overscan-x) + var(--safe-right));
 }
 
+/* A phone's menus are sheets that dim the player: why a choice isn't available reads above that. */
+.answering {
+  z-index: var(--z-dialog);
+}
+
 .notice {
   display: flex;
   flex-direction: column;

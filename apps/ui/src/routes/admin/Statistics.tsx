@@ -6,10 +6,10 @@ import { useUsers } from "@/api/queries";
 import { DataTable, type Column } from "@/components/DataTable";
 import { Page, Section } from "@/components/Page";
 import { Delayed, SkeletonText } from "@/components/Skeleton";
-import { EmptyState, ErrorState, NotFound } from "@/components/States";
+import { EmptyState, ErrorState, NotFound, PermissionDenied } from "@/components/States";
 import { SubpageBack, SubpageSkeleton } from "@/components/Subpage";
 import { formatDate, formatNumber } from "@/lib/format";
-import { useReach } from "@/lib/session";
+import { useReach, useReadsHistoryOf, useUser } from "@/lib/session";
 import { HistorySection, PeriodPicker, playedText, StatisticsPanel, usePeriod } from "@/routes/settings/HistoryParts";
 import h from "@/routes/settings/History.module.css";
 import shared from "@/styles/shared.module.css";
@@ -32,6 +32,7 @@ function Overview() {
   const { t } = useTranslation();
   const [period, setPeriod] = usePeriod();
   const totals = useUserTotals(period);
+  const reads = useReadsHistoryOf();
   const [visible, setVisible] = useState(["user", "plays", "time", "last"]);
   const users = totals.data?.users ?? [];
   const columns: Column<UserTotals>[] = [
@@ -76,7 +77,7 @@ function Overview() {
             count={users.length}
             rowAt={(i) => users[i]}
             rowKey={(u) => u.userId}
-            rowTo={(u) => `/admin/statistics/${u.userId}${period ? `?days=${period}` : ""}`}
+            rowTo={(u) => (reads(u.userId) ? `/admin/statistics/${u.userId}${period ? `?days=${period}` : ""}` : undefined)}
             storageKey="statistics-users"
           />
         )}
@@ -140,9 +141,15 @@ function Ranked({ title, titles, empty, help }: { title: string; titles: RankedT
   );
 }
 
-/** One user's statistics and history. */
+/** One user's statistics and history; for a user whose history the viewer isn't told, only that. */
 function UserPage({ id }: { id: number | null }) {
+  const reads = useReadsHistoryOf();
+  return id !== null && !reads(id) ? <PermissionDenied /> : <UserHistory id={id} />;
+}
+
+function UserHistory({ id }: { id: number | null }) {
   const { t } = useTranslation();
+  const me = useUser();
   const [period, setPeriod] = usePeriod();
   // The name comes with every user's totals (all time: it doesn't depend on the period).
   const totals = useUserTotals(null);
@@ -174,14 +181,16 @@ function UserPage({ id }: { id: number | null }) {
         <SubpageSkeleton />
       </>
     );
+  // The viewer's own is asked for and cleared as theirs, whatever their role lets them do to others'.
+  const whose = user.userId === me.id ? "me" : user.userId;
   return (
     <>
       {back}
       <Page title={user.displayName}>
         <Section title={t("watchHistory.statistics")} id="user-statistics" actions={<PeriodPicker period={period} onChange={setPeriod} />}>
-          <StatisticsPanel whose={user.userId} period={period} />
+          <StatisticsPanel whose={whose} period={period} />
         </Section>
-        <HistorySection whose={user.userId} name={user.displayName} id="user-history" locked={locked} />
+        <HistorySection whose={whose} name={whose === "me" ? undefined : user.displayName} id="user-history" locked={locked} />
       </Page>
     </>
   );

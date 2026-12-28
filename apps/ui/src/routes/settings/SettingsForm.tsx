@@ -454,7 +454,8 @@ export function SchemaForm({
 /** Plain words for a failed save; for 400s the server's message, which names the problem. */
 function failureText(e: unknown): ReactNode {
   if (isApiError(e, 400)) return `${i18n.t("settings.notSaved")} ${e.message}`;
-  return `${errorText(e)} ${errorDetail(e) ?? ""}`.trim();
+  const text = errorText(e);
+  return text && `${text} ${errorDetail(e) ?? ""}`.trim();
 }
 
 function formatValue(v: unknown, t: (k: "settings.on" | "settings.off" | "settings.notSet") => string): string {

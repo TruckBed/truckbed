@@ -22,7 +22,8 @@
 
 @media (max-width: 899px) {
   .viewport {
-    inset-block-end: calc(var(--edge-bottom) + var(--space-3));
+    /* As wide as the page here, so above a save bar's buttons too, while there is one (`lib/clearOfBar.ts`). */
+    inset-block-end: calc(var(--edge-bottom) + var(--save-bar-h, 0px) + var(--space-3));
     left: 50%;
     transform: translateX(-50%);
 

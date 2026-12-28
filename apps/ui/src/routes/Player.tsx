@@ -3,7 +3,7 @@ import { ArrowLeft, Cast, Info } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
-import { isApiError } from "@/api/client";
+import { hasCode, isApiError } from "@/api/client";
 import { flushReports, reportProgress, sessionInfo, startPlayback, stopPlayback, useRefreshAfterPlayback, type PlayerMessage, type SessionFate } from "@/api/playback";
 import { usePlayerEvents } from "@/api/playerEvents";
 import { usePlaylist } from "@/api/playlists";
@@ -15,7 +15,7 @@ import { IconButton } from "@/components/Button";
 import { PlaybackInfoOverlay } from "@/components/PlaybackInfoOverlay";
 import { PlayerFailure } from "@/components/PlayerFailure";
 import { AudioMenu, QualityMenu, SubtitlesMenu } from "@/components/PlayerMenus";
-import { PlayerNotices } from "@/components/PlayerNotices";
+import { PlayerNotices, type RefusedChoice } from "@/components/PlayerNotices";
 import { handlePlayerKey, PlayerControls, togglePlay, type PlayerKeyActions } from "@/components/PlayerControls";
 import { PortalContainer } from "@/components/portal";
 import { ErrorState, NotFound } from "@/components/States";
@@ -31,7 +31,7 @@ import { bestVersion } from "@/lib/versions";
 import { platform } from "@/platform";
 import { detectCapabilities, screenHeight } from "@/platform/capabilities";
 import type { PlayerEvent, PlayerLevel } from "@/player";
-import { bestLevelAtMost, levelCap, playbackState, QUALITIES, reportIsNews, reportsAtStart, type PlaybackFailure, type QualityId, type SentReport } from "@/player/decisions";
+import { afterConversionOff, bestLevelAtMost, levelCap, playbackState, QUALITIES, reportIsNews, reportsAtStart, type PlaybackFailure, type QualityId, type SentReport } from "@/player/decisions";
 import { burnsIn, engineSubtitles, mediaMetadata, withToken } from "@/player/source";
 import { StallWatch } from "@/player/stalls";
 import { RECONNECT_ATTEMPTS, useReconnect } from "@/player/useReconnect";
@@ -54,6 +54,9 @@ const OFFSET_SETTLE_MS = 800;
 
 /** The controls hide this long after the last input while playing (DESIGN.md §8). */
 const HIDE_CONTROLS_MS = 3000;
+
+/** How long the player says that a choice isn't available, as long as an error toast shows (DESIGN.md §6.8). */
+const REFUSED_CHOICE_MS = 8000;
 
 const NO_LEVELS: readonly PlayerLevel[] = [];
 
@@ -180,6 +183,14 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
   const subtitlePending = useRef(true);
   /** A subtitle choice is remembered for the series (`saved.subtitle` means something). */
   const subtitleRemembered = useRef(initialPreferences !== null);
+  /** The tracks in `saved` need another stream: they are remembered once the server has started it. */
+  const unsaved = useRef(false);
+  /** What the engine plays, as it was chosen: a choice the server has no stream for goes back to it. */
+  const playingAs = useRef<{ shape: string; choice: Choice; burning: boolean; burnOffsetMs: number; saved: SeriesTrackPreferences; remembered: boolean } | null>(null);
+  /** The choices went back to the stream that still plays: it isn't started again for them. */
+  const keepStream = useRef(false);
+  /** What the engine said of the file it couldn't play, for when the server can't help either. */
+  const engineDetail = useRef<string | undefined>(undefined);
   // The default languages as playback starts; a change made meanwhile applies to the next title.
   const [languageDefaults] = useState(() => user.languageDefaults ?? null);
   const [promptCancelled, setPromptCancelled] = useState(false);
@@ -215,6 +226,13 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
   /** Messages for the viewer, oldest first, until dismissed. */
   const [messages, setMessages] = useState<readonly PlayerMessage[]>([]);
   const dismissMessage = () => setMessages((m) => m.slice(1));
+  /** What the server just had no stream for, said over the picture for `REFUSED_CHOICE_MS`. */
+  const [refusedChoice, setRefusedChoice] = useState<{ what: RefusedChoice } | null>(null);
+  useEffect(() => {
+    if (!refusedChoice) return;
+    const timer = window.setTimeout(() => setRefusedChoice(null), REFUSED_CHOICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [refusedChoice]);
 
   const season = item.parents.find((p) => p.kind === "season");
   const series = item.parents.find((p) => p.kind === "series");
@@ -250,11 +268,54 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
   };
 
   const connection = useReconnect({ player, failure: failure !== null, onFailure: setFailure, startAgain });
-  const startFailed = useEffectEvent((e: unknown) => connection.startFailed(e));
+
+  /** What shapes the stream, as one value: a change of any of it is a new start. */
+  const shape = JSON.stringify([choice.audio, choice.quality, choice.forceTranscode, choice.adaptive, burnKey, burnKey ? burnOffsetMs : 0]);
+
+  /**
+   * The server refused a start. One that converts no video (`conversion_off`) leaves the stream
+   * that plays as it is, so a choice it has none for goes back and playback goes on.
+   */
+  const startFailed = useEffectEvent((e: unknown) => {
+    const before = playingAs.current;
+    const next = hasCode(e, "conversion_off")
+      ? afterConversionOff({ forced: choice.forceTranscode, playing: before?.shape ?? null, asked: shape, burning: burnKey !== null })
+      : "fail";
+    if (next === "fail") return connection.startFailed(e);
+    if (next === "device") {
+      connection.clear();
+      setFailure({ kind: "unsupported", detail: engineDetail.current, exhausted: true });
+      return;
+    }
+    setRefusedChoice({ what: burnKey !== null && !before?.burning ? "subtitles" : "stream" });
+    if (next === "without-subtitles" || !before) {
+      setChoice((c) => ({ ...c, subtitle: null, burn: false }));
+      return;
+    }
+    // An engine that lost its connection meanwhile has stopped: its stream starts again after all.
+    keepStream.current = connection.reconnect === null && !player?.error;
+    if (!keepStream.current) startAgain();
+    setChoice(before.choice);
+    setBurnOffsetMs(before.burnOffsetMs);
+    if (before.burning) setSubtitleOffsetMs(before.burnOffsetMs);
+    saved.current = before.saved;
+    subtitleRemembered.current = before.remembered;
+    unsaved.current = false;
+  });
+
+  /** The server has started a stream: the tracks chosen for it are remembered from here on. */
+  const rememberStarted = useEffectEvent(() => {
+    if (!unsaved.current) return;
+    unsaved.current = false;
+    savePreferences.mutate(saved.current);
+  });
 
   // Start (or restart) a playback session whenever something that shapes the stream changes.
   useEffect(() => {
     if (!file || !player) return;
+    const kept = keepStream.current && playingAs.current?.shape === shape;
+    keepStream.current = false;
+    if (kept) return;
     let cancelled = false;
     const quality = QUALITIES.find((q) => q.id === choice.quality) ?? QUALITIES[0];
     const body: PlaybackRequest = {
@@ -297,6 +358,8 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
       setStartAt(from);
       pendingSeek.current = from;
       setInfo(started);
+      rememberStarted();
+      let chosen = choice;
       if (subtitlePending.current) {
         subtitlePending.current = false;
         const audioLanguage = audios.find((a) => a.index === choice.audio)?.language;
@@ -304,10 +367,13 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
         const track = started.subtitles.find((x) => x.key === selected.key);
         if (track) {
           // `burn` records only an explicit burn-in of a text track (the menu's "original styling").
-          setChoice((c) => ({ ...c, subtitle: track.key, burn: track.format === "text" && selected.burn }));
+          const picked = { subtitle: track.key, burn: track.format === "text" && selected.burn };
+          setChoice((c) => ({ ...c, ...picked }));
           if (burnsIn(track, selected.burn)) return;
+          chosen = { ...choice, ...picked };
         }
       }
+      playingAs.current = { shape, choice: chosen, burning: burnKey !== null, burnOffsetMs, saved: saved.current, remembered: subtitleRemembered.current };
       const token = started.streamToken;
       streamReady.current = false;
       player.load({
@@ -577,6 +643,7 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
 
   /** The browser couldn't play what it got: try once more with server conversion. */
   const unsupported = (detail?: string) => {
+    engineDetail.current = detail;
     if (!triedTranscode.current && info?.mode !== "transcode") {
       triedTranscode.current = true;
       restart({ forceTranscode: true });
@@ -654,18 +721,29 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
       ? joinMeta([episodeLabel(next.parentId === season?.id ? season?.indexNumber : undefined, next.indexNumber, next.indexNumberEnd), next.title])
       : "";
 
+  /**
+   * Remembers tracks for the series: at once, or, where they need another stream (`restarts`),
+   * once the server has started it. A choice it has no stream for isn't remembered.
+   */
+  const remember = (tracks: SeriesTrackPreferences, restarts: boolean) => {
+    saved.current = tracks;
+    subtitleRemembered.current = true;
+    unsaved.current = restarts;
+    if (!restarts) savePreferences.mutate(tracks);
+  };
+
   /** Choose a subtitle (`null` = off) and remember it for the series. */
   const selectSubtitle = (key: string | null, burn: boolean) => {
     const track = info?.subtitles.find((x) => x.key === key);
-    if (series) {
-      saved.current = { ...saved.current, subtitle: track ? toSubtitlePreference(track, burn) : null };
-      subtitleRemembered.current = true;
-      savePreferences.mutate(saved.current);
-    }
     const willBurn = Boolean(track && burnsIn(track, burn));
     // The stream changes only when burn-in starts, stops or switches track.
-    if (willBurn || burnKey) restart({ subtitle: key, burn });
-    else setChoice((c) => ({ ...c, subtitle: key, burn }));
+    const restarts = willBurn || burnKey !== null;
+    if (series) remember({ ...saved.current, subtitle: track ? toSubtitlePreference(track, burn) : null }, restarts);
+    if (restarts) return restart({ subtitle: key, burn });
+    setChoice((c) => ({ ...c, subtitle: key, burn }));
+    // The same stream goes on with another subtitle: that is what plays now.
+    const now = playingAs.current;
+    if (now) playingAs.current = { ...now, choice: { ...now.choice, subtitle: key, burn }, saved: saved.current, remembered: subtitleRemembered.current };
   };
 
   /** Choose an audio track and remember it for the series. */
@@ -677,9 +755,7 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
       // rather than an empty one that would mean Off for the rest of the series.
       const showing = info?.subtitles.find((x) => x.key === choice.subtitle);
       const subtitle = subtitleRemembered.current ? saved.current.subtitle : showing ? toSubtitlePreference(showing, choice.burn) : null;
-      saved.current = { audio: toAudioPreference(track), subtitle };
-      subtitleRemembered.current = true;
-      savePreferences.mutate(saved.current);
+      remember({ audio: toAudioPreference(track), subtitle }, true);
     }
     restart({ audio: index });
   };
@@ -897,7 +973,7 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
           }}
         />
         {topBar}
-        <PlayerNotices stopping={stopping} messages={messages} onDismiss={dismissMessage} />
+        <PlayerNotices stopping={stopping} refused={refusedChoice?.what ?? null} messages={messages} onDismiss={dismissMessage} />
         {!failure && (
           <PlayerControls
             hidden={idle}
@@ -929,7 +1005,7 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
           <PlayerFailure
             failure={failure}
             media={joinMeta([containerName(file.container), videoStream && codecName(videoStream.codec), codecName(audios.find((a) => a.index === choice.audio)?.codec)])}
-            canTryLower={choice.quality !== "480"}
+            canTryLower={choice.quality !== "480" && !failure.exhausted}
             onRetry={startAgain}
             onTryLower={() => restart({ quality: "480", forceTranscode: true })}
             onBack={onBack}

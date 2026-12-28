@@ -63,6 +63,17 @@ export const en = {
     restartTimeout: "The server didn't come back after restarting. Check that it's running, then reload this page.",
     unexpectedAnswer: "The server's answer wasn't one this app understands. Reload the page and try again.",
   },
+  /** A demo server (`server.demo`): the way in, and what a visitor is told. */
+  demo: {
+    enter: "Try the demo",
+    full: "The demo is full right now. Try again in a few minutes.",
+    tooManyWait_one: "The demo was opened too often from here. Try again in {{count}} minute.",
+    tooManyWait_other: "The demo was opened too often from here. Try again in {{count}} minutes.",
+    closed: "The demo is closed. Sign in with an account instead.",
+    /** The badge by the server's name. */
+    badge: "Demo",
+    readOnly: "The demo doesn't save changes",
+  },
   /** The name a browser gives itself in your list of signed-in devices. */
   device: {
     browser: "Browser",
@@ -665,6 +676,13 @@ export const en = {
     cantStart: "Couldn't start playback.",
     remoteLimit: "You're already watching as many videos from outside the local network as your account allows.",
     remoteLimitHelp: "Stop one of them, then try again.",
+    remoteRate: "The server is sending as many streams as its connection carries.",
+    remoteRateHelp: "Try again in a moment.",
+    conversionOff: "This server doesn't convert video.",
+    conversionOffHelp: "This device can't play the file as it is.",
+    /** Over the picture, which plays on: a quality or an audio track, and subtitles, that need a conversion. */
+    choiceNeedsConversion: "This server doesn't convert video, so that choice isn't available.",
+    subtitlesNeedConversion: "This server doesn't convert video, so these subtitles can't be shown.",
     interrupted: "Playback stopped. The connection to the server was interrupted.",
     stoppedByAdmin: "Playback was stopped by someone who manages this server.",
     pausedTooLong: "Playback stopped because it was paused for a long time.",

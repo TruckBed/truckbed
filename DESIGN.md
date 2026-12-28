@@ -1,6 +1,6 @@
 # DESIGN.md — TruckBed UI Source of Truth
 
-> **Status:** Living document. Version 0.74.
+> **Status:** Living document. Version 0.75.
 > **Audience:** Human contributors *and* AI agents.
 > **Rule zero:** If code and this document disagree, this document wins. Fix the code, or open a PR to change this document. Never silently diverge.
 
@@ -65,6 +65,9 @@ Runs the server. Manages libraries, fixes metadata, reads logs, cares about bitr
 - **MUST:** A control, a page and its data are shown by the permission or settings area the server checks for them, never by "is an admin". A setting's area comes from the schema (`x-area`); the UI keeps no copy.
 - **MUST NOT:** Show UI for something the user's role doesn't manage. Leave it out instead of graying it out, and don't ask the server for its data. That covers navigation, the command palette, settings search and the parts of a shared page.
 - **The one exception** is a thing the user manages in general but may not touch in this case, because it holds more than their own role (an account, a role, a permission to give). It stays listed, its controls are disabled, and one line says why.
+- **A demo's visitor** ([decision](docs/decisions.md#what-a-demo-visitor-may-read-and-change)) sees the pages the server answers them, with every control on them, also where their role manages less. A change that isn't theirs is stopped one step later, with one message (§6.8).
+- **Left out for a visitor** is what starts with something the server hides from them: the server log, the folder picker, a plugin's pages, sections and scripts, and Fix match. So are their Profile and Security pages, which are fixed.
+- **A visitor is told** that it is a demo by a badge (§5.1), and once by a notice at the top of Home: what isn't saved, what is kept about them and for how long. "Got it" closes it for good, on every device of theirs.
 - A deep link to a page the role doesn't open says "You don't have access to this" (§9).
 - **What a viewer may not see** is left out by the server, never shown and then hidden.
 - **Server-wide problems** are shown only to users with a settings area, as a single unobtrusive indicator. Each links to where it's fixed when the role opens that place; otherwise it only says what's wrong.
@@ -277,6 +280,7 @@ Sizes in px; `tokens.css` says what each is for.
 - **Brand:** the shell, the signed-out pages and the browser tab show the server's name with the owner's logo, or TruckBed's mark without one. It links home. A logo is as tall as the mark and never stretched.
 - **TruckBed's mark** is a fox curled up in a truck bed. Below about 48px it is the fox alone on a dark square, because the truck doesn't read.
 - The last name and logo are remembered, so a visit doesn't show TruckBed's first and swap.
+- **On a demo,** a visitor sees a neutral "Demo" badge (§6.9) by the server's name on every page: beside it in the sidebar, under the logo while the sidebar is collapsed, and in a phone's top bar, after the back link too.
 - **Sidebar** (`md`+): Home, Search, each library, Playlists, your smart views, then the pages plugins add. Collapsible to icons, remembered; collapsed by default at `md`. It's for watching only: settings and admin pages are reached from the profile menu. It sits at the screen's edge at every size, in 10-foot mode too, with the page starting beside it: there is no overscan margin on its side, so a TV that crops its picture crops the sidebar first. Its logo and collapse button keep the margin above and below, in line with the top bar. The list keeps room for an entry's whole focus ring.
 - **Phone tab bar** (`xs`/`sm`): max 5 items: Home, Search, Libraries, Profile. Overflow goes in Profile, which covers both settings areas; playlists, smart views and plugin pages are reached through Libraries.
 - **The current tab** has a bar in `--accent` at the tab bar's top edge (`--mark-h`), and its icon and label are `--text-1`; the others are `--text-2`. It stays current on every page reached through it.
@@ -286,7 +290,7 @@ Sizes in px; `tokens.css` says what each is for.
 - **MUST:** Nothing in the top bar or the tab bar moves when a deferred piece arrives, or turns out to be missing. Its place is held from the first paint, or it grows toward the breadcrumb.
 - **MUST:** The account button is there from the first paint. A press before its menu's code has loaded opens the menu once it has, unless the viewer has moved on.
 - **Phone back link:** on every page below a tab's own, the top bar starts with a chevron and the name of the page it leads to, or "Back" on a title with no one page above it. It replaces the logo and the breadcrumb, stays in view, and returns to a page just left at its scroll position.
-- **Profile menu:** My settings, Server settings and Activity for a role that opens them, Switch server only inside a shell that can, then Sign out. Nothing that's already a setting. On phones the Profile tab's page list ends with Server settings and Switch server.
+- **Profile menu:** My settings, Server settings and Activity for a role that opens them, Switch server only inside a shell that can, then Sign out. Nothing that's already a setting. On phones the Profile tab's page list ends with Server settings and Switch server, and for a demo's visitor, who has no Profile page to sign out on, with Sign out.
 - **A plugin's page** (`/plugin/<plugin>/<page>`, [`docs/plugins.md`](docs/plugins.md#pages)) is a destination like Playlists, named by its title and with one icon for all of them (Lucide `Puzzle`), last in every navigation. Its frame fills the screen under the title and scrolls inside itself.
 
 ### 5.2 URLs & state
@@ -406,6 +410,8 @@ Header (title + primary action + view controls) → optional toolbar (filters, s
 - Bottom-left (desktop), bottom-center above the tab bar (phone). Max 3 stacked; one with an Undo is never pushed out.
 - Only for results of a user's own action, events they explicitly subscribed to, or plugin scripts that can't be loaded (§9).
 - Auto-dismiss after 5s; 8s with an action (Undo) or for an error. Pause the timer on hover/focus.
+- **A change a demo doesn't save** is answered by one plain toast, "The demo doesn't save changes", for a whole burst of them. It is the only message: no error in the form, the dialog or the bar, where what was typed stays. The refusal is caught in one place (`src/api/client.ts`), and `errorText` has nothing to add to it.
+- **On a phone** toasts stand above a save bar (§6.5): both are as wide as the page.
 - **MUST NOT:** Toast for things already visible on screen.
 
 ### 6.9 Badges, chips, tags
@@ -473,6 +479,8 @@ Order: backdrop (with scrim) → title/logo → metadata line → **Play / Resum
 - **Scrub bar:** ticks at the chapters. Under the mouse it shows where a click would land, with the time and chapter, before any click.
 - **What comes next** is a single prompt at the bottom right: its countdown can be canceled and follows the user's autoplay setting. In a playlist it is the queue's next entry, never the series' next episode, and leaving goes back to the playlist.
 - **Errors:** keep the last frame, show a plain message mid-screen with one action that can help, Back, and the technical reason behind "Details" (§2.3).
+- **An action that would be refused again isn't offered.** On a server that converts no video, a file this device can't play says so and offers Back alone. When the server already sends all its connection carries, Try again is the one action: a lower quality needs a place too.
+- **A choice the server has no stream for** (a quality, a track or burned-in subtitles, where it converts no video) leaves playback alone: the menu goes back to what plays, a notice says why for 8s, and the choice isn't remembered.
 - **Lost connection:** nothing is shown while the buffer still plays. Once it's empty, or the picture stands still although it should play, numbered retries show, and only after the last the error.
 - **Cast/output** shows only when a device can take this stream.
 - **MUST:** Remember subtitle and audio choice per series and user. A remembered choice wins over the default languages ([decision](docs/decisions.md#default-audio-and-subtitle-languages)).
@@ -556,6 +564,7 @@ The arrows do the same on the scrub bar (on a TV `↑/↓` leave it, §12.4); on
 - One frame for all of them: the server's brand (its logo alone, or TruckBed's whole mark with the server's name), a title, one short form or a result, on the page background (no card).
 - Sign-in stays small because every signed-out device, TVs included, downloads it; the other pages are lazy.
 - **Only what works is offered:** a passkey where the browser can, a code, a reset link or a sign-up where the server allows them. On TVs and very wide screens signing in with a code comes first, because typing a password with a remote is slow.
+- **On a demo server** "Try the demo" comes before every way to sign in, on TVs too, and is never the primary button. Why it didn't open is said under it. A demo closed since the page loaded says so, and the button goes.
 - Errors say what to do next. An expired step or a used link offers the way on.
 - **MUST:** Asking again who is signed in (on coming back to the tab, after a refused request) keeps the page on screen, signed in or out, with what was typed and the focus. The page changes only when the answer does.
 - **MUST:** Asking for a reset link gets the same answer whether or not the account exists.
@@ -794,3 +803,4 @@ A change to a UI rule bumps the version at the top and adds a row: date, what ch
 | 2026-12-27 | v0.72: §4.9.1, §5.1, §12.4 in 10-foot mode the sidebar is a column from the screen's edge, its entries inside the overscan margin | Owner review: as a panel floating inside the margin it looked clunky; flush, as on a desktop |
 | 2026-12-27 | v0.73: §4.9.1 `--nav-row-h`; §5.1, §12.4 a sidebar entry's fill reaches the column's edges in 10-foot mode too and is taller there; the list keeps room for the focus ring | Owner review: entries inset by the margin looked like they were floating in the column; the ring of a focused entry was cut off at its sides at every size |
 | 2026-12-27 | v0.74: §4.9.1, §5.1, §12.4 in 10-foot mode the sidebar sits at the screen's edge with its usual padding, and the page starts beside it | Owner review: the overscan margin inside the sidebar was empty space beside its entries; he prefers the room to the safety margin |
+| 2026-12-27 | v0.75: §2.4 what a demo's visitor sees; §5.1 the Demo badge, and Sign out on the Profile tab; §6.8 one toast for a change a demo doesn't save, and toasts above a phone's save bar; §8 what a server that converts no video, or sends all it can, offers; §11.1 "Try the demo" | A public demo had no way in from the browser, a refused change looked like a fault, and the player offered actions that were refused again |

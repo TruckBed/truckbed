@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { hasCode } from "@/api/client";
+import { hasCode, isApiError } from "@/api/client";
 import { serverAnswers } from "@/api/connection";
 import { errorDetail } from "@/lib/errors";
-import { canKeepPlaying, type PlaybackFailure } from "./decisions";
+import { canKeepPlaying, refusalKind, type PlaybackFailure } from "./decisions";
 import type { Player } from "./types";
 
 /**
@@ -63,7 +63,7 @@ export function useReconnect({
       return;
     }
     setReconnect(null);
-    onFailure({ kind: hasCode(e, "remote_stream_limit") ? "remoteLimit" : "server", detail: errorDetail(e) });
+    onFailure({ kind: refusalKind(isApiError(e) ? e.code : undefined), detail: errorDetail(e) });
   };
 
   // Lost, but the buffer still plays: say nothing, keep asking the engine to carry on, and
