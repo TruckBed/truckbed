@@ -370,6 +370,76 @@ fn outside_kept_range(
         .collect()
 }
 
+/// What every job of a rendition is made from: all of a [`JobSpec`] but where the job starts
+/// and where it writes. ffmpeg's arguments are built from it without a process.
+struct JobSource<'a> {
+    input: &'a Path,
+    decision: &'a Decision,
+    plan: &'a SegmentPlan,
+    keyframes: Keyframes,
+    /// Set where a seek lands between keyframes: the source's keyframes (ms), as far as known.
+    positioned: Option<&'a [i64]>,
+    /// [`TranscodeConfig::segment_secs`].
+    segment_secs: u32,
+    source_width: u32,
+    source_height: u32,
+    source_codec: &'a str,
+    source_bit_depth: u32,
+    source_audio_codec: Option<&'a str>,
+    frame_rate: Option<f64>,
+}
+
+impl JobSource<'_> {
+    /// Its jobs start copying a segment early, see [`lead_in_ms`].
+    fn has_lead_in(&self) -> bool {
+        self.positioned.is_some() && self.decision.video == VideoPlan::Copy
+    }
+
+    /// ffmpeg's arguments for job `id`, which starts at segment `index` and writes into
+    /// `out_dir`.
+    fn args(
+        &self,
+        encoder: &dyn VideoEncoder,
+        id: u32,
+        index: usize,
+        out_dir: &Path,
+    ) -> Vec<String> {
+        let start_ms = self.plan.start_ms(index);
+        let segment_ms = self
+            .plan
+            .grouped_ms()
+            .unwrap_or(i64::from(self.segment_secs) * 1000);
+        JobSpec {
+            input: self.input,
+            decision: self.decision,
+            encoder,
+            job_id: id,
+            start_index: index,
+            segments: self.plan.len() - index,
+            long_end: self.plan.segment_duration_ms(self.plan.len() - 1) > segment_ms,
+            start_ms,
+            preroll_ms: match self.positioned {
+                Some(_) if self.has_lead_in() => lead_in_ms(self.plan, index),
+                Some(keyframes) => preroll_ms(keyframes, start_ms),
+                None => 0,
+            },
+            segment_secs: self
+                .plan
+                .grouped_secs()
+                .unwrap_or(f64::from(self.segment_secs)),
+            source_width: self.source_width,
+            source_height: self.source_height,
+            source_codec: self.source_codec,
+            source_bit_depth: self.source_bit_depth,
+            source_audio_codec: self.source_audio_codec,
+            frame_rate: self.frame_rate,
+            keyframes: self.keyframes,
+            out_dir,
+        }
+        .args()
+    }
+}
+
 #[derive(Default)]
 struct State {
     job: Option<Job>,
@@ -527,7 +597,7 @@ impl Rendition {
 
     /// Its jobs start copying a segment early, see [`lead_in_ms`].
     fn has_lead_in(&self) -> bool {
-        self.positioned.is_some() && self.decision.video == VideoPlan::Copy
+        self.job_source().has_lead_in()
     }
 
     fn touch(&self) {
@@ -731,6 +801,24 @@ impl Rendition {
         }
     }
 
+    /// What this rendition's jobs are made from.
+    fn job_source(&self) -> JobSource<'_> {
+        JobSource {
+            input: &self.input,
+            decision: &self.decision,
+            plan: &self.plan,
+            keyframes: self.keyframes,
+            positioned: self.positioned.as_deref(),
+            segment_secs: self.config.segment_secs,
+            source_width: self.source_width,
+            source_height: self.source_height,
+            source_codec: &self.source_codec,
+            source_bit_depth: self.source_bit_depth,
+            source_audio_codec: self.source_audio_codec.as_deref(),
+            frame_rate: self.frame_rate,
+        }
+    }
+
     fn start_job(self: &Arc<Self>, st: &mut State, index: usize) -> Result<(), SessionError> {
         // Before the old job goes, which runs on when this is refused.
         let (encoder_guard, stopped) = match self.decision.video {
@@ -751,37 +839,9 @@ impl Rendition {
         let id = st.next_job;
         st.next_job += 1;
         let encoder = self.encoder();
-        let start_ms = self.plan.start_ms(index);
-        let fixed_secs = self.config.segment_secs;
-        let segment_ms = self
-            .plan
-            .grouped_ms()
-            .unwrap_or(i64::from(fixed_secs) * 1000);
-        let spec = JobSpec {
-            input: &self.input,
-            decision: &self.decision,
-            encoder: encoder.as_ref(),
-            job_id: id,
-            start_index: index,
-            segments: self.plan.len() - index,
-            long_end: self.plan.segment_duration_ms(self.plan.len() - 1) > segment_ms,
-            start_ms,
-            preroll_ms: match self.positioned.as_deref() {
-                Some(_) if self.has_lead_in() => lead_in_ms(&self.plan, index),
-                Some(keyframes) => preroll_ms(keyframes, start_ms),
-                None => 0,
-            },
-            segment_secs: self.plan.grouped_secs().unwrap_or(f64::from(fixed_secs)),
-            source_width: self.source_width,
-            source_height: self.source_height,
-            source_codec: &self.source_codec,
-            source_bit_depth: self.source_bit_depth,
-            source_audio_codec: self.source_audio_codec.as_deref(),
-            frame_rate: self.frame_rate,
-            keyframes: self.keyframes,
-            out_dir: &self.dir,
-        };
-        let args = spec.args();
+        let args = self
+            .job_source()
+            .args(encoder.as_ref(), id, index, &self.dir);
         tracing::debug!(session = %self.session_id, rendition = %self.id, job = id, index, "ffmpeg {}", args.join(" "));
         let mut child = Command::new(&self.config.ffmpeg_path)
             .args(&args)
@@ -2102,6 +2162,30 @@ mod tests {
             .unwrap();
         let r = session.top().clone();
         (m, r)
+    }
+
+    /// A job's arguments say where it starts and where it writes, and building them starts
+    /// nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_jobs_arguments_are_built_without_a_process() {
+        let work = tempfile::tempdir().unwrap();
+        let (m, r) = idle_rendition(work.path()).await;
+        r.stop_job().await;
+        let encoder = r.encoder();
+        let out = Path::new("/elsewhere");
+        let args = r.job_source().args(encoder.as_ref(), 7, 5, out);
+        let after = |flag: &str| {
+            let at = args.iter().position(|a| a == flag).unwrap();
+            args[at + 1].as_str()
+        };
+        assert_eq!(after("-i"), "/nonexistent/input.mkv");
+        assert_eq!(after("-ss"), "30.000", "segment 5 of 6 s segments");
+        assert_eq!(after("-start_number"), "5");
+        assert_eq!(after("-hls_fmp4_init_filename"), "job7-init.mp4");
+        assert_eq!(args.last().map(PathBuf::from), Some(out.join("job7.m3u8")));
+        assert!(r.state.lock().await.job.is_none(), "nothing was started");
+        m.stop_all().await;
     }
 
     /// A job held far ahead of the player proves an older slow measurement wrong.
