@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<movie>
+  <title>Spring</title>
+  <year>2019</year>
+  <runtime>8</runtime>
+  <mpaa>PG</mpaa>
+  <genre>Animation</genre>
+  <genre>Adventure</genre>
+  <genre>Fantasy</genre>
+  <studio>Blender Studio</studio>
+  <plot>High in the mountains, a shepherd girl and her dog face old spirits so that spring can come. Nobody says a word in this film. Made by Blender Studio, licensed CC BY 4.0.</plot>
+</movie>

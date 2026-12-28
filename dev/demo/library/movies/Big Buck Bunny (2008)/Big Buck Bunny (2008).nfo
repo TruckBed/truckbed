@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<movie>
+  <title>Big Buck Bunny</title>
+  <year>2008</year>
+  <runtime>11</runtime>
+  <genre>Animation</genre>
+  <genre>Comedy</genre>
+  <genre>Family</genre>
+  <studio>Blender Studio</studio>
+  <plot>A very large and very gentle rabbit only wants to enjoy a sunny morning. Three small bullies spoil it once too often, and he plans his revenge. Made by the Blender Foundation, licensed CC BY 3.0.</plot>
+</movie>

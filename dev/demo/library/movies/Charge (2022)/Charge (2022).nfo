@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<movie>
+  <title>Charge</title>
+  <year>2022</year>
+  <premiered>2022-12-15</premiered>
+  <runtime>4</runtime>
+  <genre>Animation</genre>
+  <genre>Action</genre>
+  <genre>Science Fiction</genre>
+  <studio>Blender Studio</studio>
+  <plot>Energy has run short, and an old man with nothing left breaks into a battery factory. The robot that guards it finds him before he finds a way out. Made by Blender Studio, licensed CC BY 4.0.</plot>
+</movie>
