@@ -300,6 +300,7 @@ pub async fn delete_user(
     if !users::delete_as(&state.db, id, actor.user.permissions).await? {
         return Err(ApiError::not_found("user"));
     }
+    crate::playbacks::end_of(&state, id).await;
     state.bus.publish(Event::UserDeleted { user_id: id });
     Ok(StatusCode::NO_CONTENT)
 }

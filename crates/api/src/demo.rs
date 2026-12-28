@@ -12,6 +12,7 @@ use truckbed_core::events::Event;
 use truckbed_db::users::{self, NewVisitor, User};
 
 use crate::error::{ApiError, ApiResult};
+use crate::playbacks;
 use crate::state::AppState;
 
 /// What a visitor may change, as method and route below `/api/v1`: only what is their own.
@@ -139,7 +140,7 @@ pub async fn enter(state: &AppState, limits: &Limits) -> ApiResult<User> {
         state.bus.publish(Event::RoleCreated { role_id });
     }
     if let Some(user_id) = entered.replaced {
-        end_playbacks(state, user_id).await;
+        playbacks::end_of(state, user_id).await;
         state.bus.publish(Event::UserDeleted { user_id });
     }
     tracing::info!(
@@ -159,7 +160,7 @@ pub async fn clean_up(state: &AppState, limits: &Limits) -> truckbed_db::Result<
     // What they play ends first, its history written: a deleted account's id can go to the next
     // one, which would get what is still running in its name.
     for user_id in users::idle_visitors(&state.db, keep_for).await? {
-        end_playbacks(state, user_id).await;
+        playbacks::end_of(state, user_id).await;
     }
     state.playbacks.flush().await;
     let deleted = users::delete_idle_visitors(&state.db, keep_for).await?;
@@ -170,18 +171,6 @@ pub async fn clean_up(state: &AppState, limits: &Limits) -> truckbed_db::Result<
         state.bus.publish(Event::UserDeleted { user_id });
     }
     Ok(())
-}
-
-/// Ends what an account that goes is still playing.
-async fn end_playbacks(state: &AppState, user_id: i64) {
-    for playback in state.playbacks.list() {
-        if playback.user_id == user_id
-            && let Some(ended) = state.playbacks.end(&playback.id)
-        {
-            crate::playbacks::finish(state, ended);
-            state.transcoder.stop(&playback.id).await;
-        }
-    }
 }
 
 fn ms(duration: Duration) -> i64 {

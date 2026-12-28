@@ -65,6 +65,26 @@ async fn a_stream_token_stops_with_a_disabled_and_with_a_deleted_account() {
     is_unauthorized(&h, &url, "the account is deleted").await;
 }
 
+/// A deleted account's id can go to the next account made (SQLite gives the highest one out
+/// again), so nothing goes on running in its name.
+#[tokio::test]
+async fn deleting_an_account_ends_what_it_is_playing() {
+    let h = Harness::new().await;
+    let admin = h.admin().await;
+    let (viewer, url) = token_url(&h, &admin).await;
+    let playing = async || h.get("/api/v1/playback", Some(&admin)).await.json_ok();
+    assert_eq!(playing().await.as_array().unwrap().len(), 1);
+
+    let account = format!("/api/v1/users/{viewer}");
+    let deleted = h.delete(&account, Some(&admin)).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.text());
+    assert_eq!(playing().await, json!([]));
+
+    let (next, _) = user(&h, &admin, "next", json!({})).await;
+    assert_eq!(next, viewer, "the next account has the deleted one's id");
+    is_unauthorized(&h, &url, "the id is another account's").await;
+}
+
 #[tokio::test]
 async fn a_stream_token_needs_an_account_that_has_confirmed_its_email() {
     let h = Harness::new().await;

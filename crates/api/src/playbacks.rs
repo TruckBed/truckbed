@@ -920,6 +920,19 @@ pub fn finish(state: &crate::AppState, playback: Playback) {
     state.bus.publish(stopped);
 }
 
+/// Ends what an account that goes is still playing. A deleted account's id can go to the next
+/// account made, which would get what is still running in its name.
+pub(crate) async fn end_of(state: &crate::AppState, user_id: i64) {
+    for playback in state.playbacks.list() {
+        if playback.user_id == user_id
+            && let Some(ended) = state.playbacks.end(&playback.id)
+        {
+            finish(state, ended);
+            state.transcoder.stop(&playback.id).await;
+        }
+    }
+}
+
 /// Ends every live playback, for a server that is stopping, and waits for their history
 /// entries to be written.
 pub async fn finish_all(state: &crate::AppState) {
