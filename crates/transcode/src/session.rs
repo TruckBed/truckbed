@@ -1577,6 +1577,17 @@ impl TranscodeManager {
         self.0.slots.is_off(self.0.encoder.kind())
     }
 
+    /// Whether a playback of `decision` would be refused because conversion is off: its own
+    /// video is converted. Takes no slot and changes nothing, so it can be asked before the
+    /// playback it would replace ends. The caps hold until a restart: what this allows,
+    /// [`Self::create`] doesn't refuse for that reason either.
+    pub fn check_conversion(&self, decision: &Decision) -> Result<(), SessionError> {
+        if decision.mode == PlayMode::Transcode && self.conversion_is_off() {
+            return Err(SessionError::ConversionOff);
+        }
+        Ok(())
+    }
+
     /// Sets what is told when a playback's conversion fails for good: its encoder failed
     /// (after any fallback), or it couldn't start. Once per session; set once.
     pub fn on_failure(&self, hook: FailureHook) {

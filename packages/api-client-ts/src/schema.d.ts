@@ -7573,7 +7573,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description This client can't play the file; `not_analysed`: the server can't read it */
+            /** @description This client can't play the file; `not_analysed`: the server can't read it; `conversion_off`: the video would have to be converted, which this server doesn't do; the playback named in `replacesSession` goes on */
             422: {
                 headers: {
                     [name: string]: unknown;
