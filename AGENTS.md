@@ -38,6 +38,7 @@ Notes for AI agents (and humans) working in this repo. Read [`docs/decisions.md`
   - **Deferred pieces stay usable.** `Tooltip` and `AccountButton` render their control beside the deferred implementation, so the control stays one element when the code arrives, and the toast store retains early messages.
 - **Platforms:** Linux first (x86_64 + aarch64), Windows must build and pass its tests. Wrap Unix-only code in `#[cfg(unix)]` with a Windows fallback.
 - **Media in tests:** synthetic only (`dev/truckbed gen-media`). Never commit real media.
+- **Demo library:** fetched by `dev/demo/build-library.sh` from `dev/demo/sources.tsv`. Only that list, the NFO files and the generated `dev/demo/CREDITS.md` are tracked; films and artwork never are. After a change to the list, run the script with `--credits`.
 
 ## Environment variables
 

@@ -839,13 +839,13 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 *2026-12-25*
 
-- **Decision** *(planned)*: the demo and the README show freely licensed films only: Blender Studio's open movies (Caminandes as a series) and Netflix Open Content's Meridian and HDR Cosmos Laundromat. All are CC BY.
-- **Only text is committed** *(planned)*: a list gives each file's address, checksum, license, the page that states it and its credit line, and the NFO files sit beside it. A script fetches films and artwork into a folder git ignores.
-- **Stand-ins by default** *(planned)*: without `--films` the script makes a black clip of each film's real length, so screenshots and tests need the artwork only.
-- **Credit where the film is shown** *(planned)*: each title's description ends with who made it and its license. A credits file made from the list is linked from the README.
-- **Titles and artwork come from the NFO files and the studios** *(planned)*. The demo and the screenshot server run with TMDB off.
-- **Left out:** Agent 327 (CC BY-ND: re-encoding it may count as a changed copy), share-alike works (a screenshot may count as an adaptation) and public domain features (free in the United States, not everywhere a server can be reached from).
-- **Netflix's two files are taken from the folders that hold the CC BY text** *(planned)*. An older copy of Meridian in the same store carries a non-commercial, no-derivatives license; the list never points there.
+- **Decision:** the demo library holds freely licensed films only: Blender Studio's open movies (Caminandes as a series) and Netflix Open Content's Meridian and HDR Cosmos Laundromat. All are CC BY. The demo and the README's scripted screenshots *(planned)* show nothing else.
+- **Only text is committed:** a list gives each file's address, checksum, license, the page that states it and its credit line, and the NFO files sit beside it. A script fetches films and artwork into a folder git ignores.
+- **Stand-ins by default:** without `--films` the script makes a black clip of each film's real length, so screenshots and tests need the artwork only.
+- **Credit where the film is shown:** each title's description ends with who made it and its license. A credits file made from the list is linked from the README.
+- **Titles and artwork come from the NFO files and the studios.** The demo's settings turn TMDB off, and the screenshot server *(planned)* runs without it too.
+- **Left out:** Agent 327 (CC BY-ND: re-encoding it may count as a changed copy), share-alike works (a screenshot may count as an adaptation; Singularity is out while the studio's video host labels it so) and public domain features (free in the United States, not everywhere a server can be reached from).
+- **Netflix's two files are taken from the folders that hold the CC BY text.** An older copy of Meridian in the same store carries a non-commercial, no-derivatives license; the list never points there. Both files are 8-bit H.264 with no color tags and no sound, so the server doesn't see them as HDR: the list marks them, and `--films` leaves them out unless `--all` is given.
 - **Why:** CC BY asks for credit, a link to the license and a note of changes, which the credits give. Text the project wrote and files fetched by checksum keep media out of the repository and make every run the same.
 - **Rejected:** TMDB for the demo's metadata (a network dependency, and terms that limit how long its data may be kept); committing the artwork.
 
@@ -871,7 +871,7 @@ Several controls were told apart only by a faint fill or by color, under the con
 - **Qualities are made before the swap** *(planned)*: the update runs `prepare` from the incoming image at low priority while the running server keeps serving. Both images' folders sit side by side; the ones nothing leads to are deleted after the swap.
 - **Proved by a visit** *(planned)*: after the swap the script enters as a visitor, starts a playback and fetches a segment. If that fails, the image before goes back with the database copy made before its migration, and updates stop until the owner clears a `hold` file.
 - **The database is kept** *(planned)*: an update migrates it as any upgrade does. Visitors keep their cookie, watch state and playlists; a stream in progress ends with the container and the player starts it again where it was.
-- **The demo's settings are in the repository** *(planned)*, beside its compose file. What belongs to one machine (its name, public address, proxies, the rate it may send) is in a file beside them that isn't tracked.
+- **The demo's settings are in the repository,** beside its compose file. What belongs to one machine (its name, public address, proxies and, once that setting exists, the rate it may send) is in a file beside them that isn't tracked.
 - **Why:** a demo behind `main` shows bugs that are fixed. Pulling keeps credentials off CI, and preparing with the incoming image means a visitor never meets a quality that isn't there.
 - **Rejected:** CI signing in to the machine to deploy; a third-party updater with access to the Docker socket; preparing in CI (hours of runner time and tens of gigabytes of storage per change); resetting the database on every update.
 - **Consequences** *(planned)*: a change to the encoder's arguments costs the demo machine hours of processor time before that commit is served. Running `prepare` on a faster machine and copying the folder over gives the same names.

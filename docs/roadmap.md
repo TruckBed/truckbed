@@ -26,9 +26,6 @@ What is left of a plan. An audit in December 2026 left medium findings open, of 
 
 A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-visitors), [qualities made ahead of time](decisions.md#qualities-made-ahead-of-time), [a total rate for remote streams](decisions.md#a-total-rate-for-remote-streams) and [conversion turned off](decisions.md#transcode-slots). It [follows `main`](decisions.md#the-demo-follows-main), and the README's images are [made from its library](decisions.md#readme-screenshots-are-made-by-a-script). Those decisions are the spec. Each wave runs in parallel worktrees that share no hand-written file, is merged and checked on `main`, and deletes its lines here. Work that changes the API contract merges before the UI work that reads it.
 
-**Wave 1**
-- **The demo library** (new folders under `dev/` and `docker/`): the list of sources with checksums and licenses, the NFO files, the script that fetches them, the credits made from the list, and the demo's compose file and settings.
-
 **Wave 2**
 - **Demo visitors** (`crates/db`, `crates/api`, `server.demo`): the migration, `POST /auth/demo`, the visitor role, the gate and its closed list, the narrowed user pages and the hourly cleanup. A test walks the API contract as a visitor.
 - **Prepared qualities in a session** (`crates/transcode`): the folder layout, the fingerprint, the lookup when a session is created, and making one rendition to its end. A prepared session serves every segment with an ffmpeg that can't start.
@@ -46,10 +43,10 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 - **The update script** (beside the demo's compose file): the script and its nightly systemd timer, proven against stand-ins for `docker`, `git` and `curl`: nothing to do, updated, and failed and put back.
 
 **CI, by the maintainer** (a workflow is proven only by a push)
-- **The `:edge` image** (`.github/workflows/ci.yml`): any time after wave 1.
+- **The `:edge` image** (`.github/workflows/ci.yml`): any time.
 - **The weekly screenshots job** (a workflow of its own): after the screenshot command.
 
-**A demo can go live without `prepare`,** once the library, visitors, the total rate, the UI and `:edge` are merged. It plays files as they are. A quality pick is refused and says so, and the two HDR titles wait for `prepare`.
+**A demo can go live without `prepare`,** once visitors, the total rate, the UI and `:edge` are merged. It plays files as they are. A quality pick is refused and says so, and Netflix's two titles stay out ([why](#the-demo-library)).
 
 **After each wave:** `dev/truckbed codegen` and the check on the merged tree, the *(planned)* marks removed from the decisions the wave built, and its lines deleted here.
 
@@ -354,6 +351,24 @@ Decisions: [slots](decisions.md#transcode-slots), [local and remote](decisions.m
 - First-run setup hasn't been looked at with the whole mark, and no pixel baseline covers it or the signed-out pages; the branding spec checks the mark's size and shape on one signed-out page.
 - The README's logo is one file for light and dark pages: its name is white letters with a black outline, where the drawing has plain black letters. The letters are outlines made from Adwaita Sans, compared with the drawing by eye.
 
+### The demo library
+
+[Decision](decisions.md#the-demo-library). The list is `dev/demo/sources.tsv`, the script `dev/demo/build-library.sh`, the credits [`dev/demo/CREDITS.md`](../dev/demo/CREDITS.md); the demo's compose file and settings are in `docker/demo/`.
+
+Reported by the agent that built the list. Checked again afterwards: every checksum, the video host's label for the eight films whose license is read there, the license text in Netflix's two folders, the format of Netflix's two files, and one film's end credits.
+
+- The studio's own site, unlike its video host, turns AI agents away in its `robots.txt`. The license pages on it that the list names were read by an agent and want a person's reading; the script fetches 28 artwork files from it.
+- Licenses that wait for the maintainer's reading: Elephants Dream (CC BY 2.5 is from Wikimedia Commons, which is said to point at extra terms for screening and broadcasting), The Daily Dweebs (its version is the studio's terms page's), Glass Half and Sprite Fright (their pages say 3.0 and 1.0, their credits 4.0).
+- Meridian's own credits say all rights reserved, beside the CC BY 4.0 text in its folder. No artwork of it was found under a stated license, so it has no poster or backdrop.
+- Llama Drama comes from a third party's upload at archive.org, which states CC BY 3.0 as the film does: the studio's open hosts don't have the file. Gran Dillama is labeled share-alike on Wikimedia Commons and CC BY 3.0 in its own credits.
+- Singularity is left out: its project page is said to state CC BY 4.0, and the studio's video host labels it share-alike with downloads off.
+- Netflix's two files can't be shown as HDR as they are, and making qualities ahead of time would treat them as ordinary video. They need their color tags set first, or other sources, or they go.
+- No subtitles: Sintel's are on the site that turns agents away, Sprite Fright's captions state no license, and the dev image's ffmpeg reads nothing from Meridian's EBU STL files.
+- The credit lines of Big Buck Bunny, Cosmos Laundromat, Hero, The Daily Dweebs, Meridian and Caminandes were put together from the films' credits, not taken from a wording their makers ask for.
+- Elephants Dream and Hero are 720p, the most the video host offers, and Big Buck Bunny is the 60 fps version: its 24 fps one stops at 720p.
+- The script's failure paths (a wrong checksum, a missing tool, an interrupted run) were tried by hand; no test runs them.
+- No container has been started from the demo's compose file, and the proxy range in `docker/demo/local.env.example` is Docker's usual one, not tried behind a proxy.
+
 ## Open questions
 
 - **Compatibility policy numbers.** Proposed: deprecations last two minor releases or six months, whichever is longer; the UI supports shells one major bridge version old; a header identifies the client's kind and version.
@@ -364,6 +379,7 @@ Decisions: [slots](decisions.md#transcode-slots), [local and remote](decisions.m
 ## Maintainer tasks
 
 - [ ] A better social preview image for the repository (a GitHub setting); one is in place.
+- [ ] **The demo library's licenses:** the questions under [the demo library](#the-demo-library) are the maintainer's to settle before its list is published.
 - [ ] **The demo's first start** *(planned)*: the machine, the reverse proxy, the address and the first sign-in are the maintainer's, once the [demo plan](#demo-server-and-scripted-screenshots-planned) has a demo that can go live.
 
 ## Known issues
