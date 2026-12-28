@@ -30,6 +30,7 @@ pub mod emails;
 pub mod error;
 mod extract;
 mod images;
+pub mod pacing;
 pub mod playbacks;
 pub mod routes;
 pub mod state;

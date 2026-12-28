@@ -13,6 +13,7 @@ publish.workspace = true
 [dependencies]
 axum.workspace = true
 futures.workspace = true
+http-body.workspace = true
 image.workspace = true
 truckbed-auth.workspace = true
 truckbed-core.workspace = true
