@@ -1,63 +1,38 @@
 # Plugins
 
-Plugins add to what a TruckBed server does without changing the server: they can react to what happens on the server (a title was added, someone finished watching something), look up metadata from other sources, run scheduled tasks, answer HTTP requests from people signed in to the server, and name what they add to the app (sections in search, pages, scripts). They're installed and turned on from the dashboard, with no restart.
+The reference for people who write TruckBed plugins; to install and run them on a server, see [Plugins](https://github.com/TruckBed/truckbed/wiki/Plugins) in the wiki.
 
 A plugin is a WebAssembly component that runs in a sandbox inside the server. It can't read files, open sockets or see the environment. It can only use what its manifest asks for and an admin approved: network access to named hosts, a private key-value store, the server events it subscribed to, answering requests at the routes it lists, and adding to the app.
 
-Writing one: see [`plugin-api/`](../plugin-api/README.md) for the interface (`plugin-api/wit/plugin.wit`) and the Rust SDK. The interface and SDK are MIT OR Apache-2.0, so a plugin can use any license.
+Writing one: see [`plugin-api/`](../plugin-api/README.md) for the interface (`plugin-api/wit/plugin.wit`) and the Rust SDK. The interface and SDK are MIT OR Apache-2.0, so a plugin can use any license. The example plugins in [`plugin-api/examples`](../plugin-api/examples) are complete plugins to start from.
 
-## Example plugins
-
-Three plugins come with the source, in [`plugin-api/examples`](../plugin-api/examples); build them with `dev/scripts/plugins.sh` (or `dev/truckbed dev/scripts/plugins.sh` in the dev container).
-
-| Plugin | What it does | Asks for |
-|---|---|---|
-| **Webhook notifier** (`webhook`) | Sends a message when a movie or show is added, someone finishes a title, a scan finishes or an account is created: JSON for scripts and Home Assistant, or a Discord or Slack-style chat message. Task: "Send a test message". | any host (the URL is yours), those four events |
-| **Wikidata** (`wikidata`) | Finds movies and shows on Wikidata by IMDb/TMDB/TVDB id or by title and year, and fills in ids on other sites, genres, studios or network, release date, running time, and posters and logos from Wikimedia Commons. No account needed. | `www.wikidata.org`, `query.wikidata.org`, Commons image hosts |
-| **TheTVDB** (`tvdb`) | Show, season and episode details from TheTVDB: titles and descriptions in your metadata language, air dates, running times, genres, network, age ratings (country of your choice), posters and episode stills. Needs your own API key (and PIN for user-supported keys) from thetvdb.com. | `api4.thetvdb.com`, `artworks.thetvdb.com`, storage (its sign-in token) |
-
-## Installing
-
-- **Upload:** Server → Plugins → Install, then pick the `.wasm` file.
-- **Folder:** copy the `.wasm` file into the plugins folder (`<data>/plugins` unless `plugins.directory` says otherwise) and choose Rescan, or restart the server.
-
-A new plugin starts **off**. Turning it on shows what it asks for (which hosts it may contact, whether it stores data, which events it sees, whether it answers requests and at which addresses, what it adds to the app, and whether it brings scripts, with a warning), and enabling it approves exactly that list. When an update asks for anything beyond what was approved, the plugin stops until an admin approves the new list; an update that asks for nothing new keeps running. An update that starts to answer requests counts as asking for more. Changing the list of routes of a plugin already approved to answer requests doesn't. In the same way, an update that starts to add slots or pages, or starts to bring scripts, waits for approval; one that changes the slots or pages of a plugin already approved to add to the app doesn't.
-
-Installing, updating or removing a plugin leaves the others running, with their state in memory and the events waiting for them. So does Rescan for every plugin whose file is the same.
-
-Removing a plugin deletes its file, its stored data and its approval. Its settings stay in `truckbed.toml` until removed there.
-
-A plugin that crashes (a panic, running out of time or memory) is restarted on its next call. After three crashes in a row it's turned off, and the dashboard shows the last error.
-
-Turning a plugin off, changing its settings, updating it and removing it stop the call it's in the middle of; nothing waits for a task to finish. That isn't counted as a crash. An event it was in the middle of isn't sent again.
-
-### States
+## States
 
 | State | Meaning |
 |---|---|
-| Off | Installed, not running. |
+| Off | Installed, not running. A new plugin starts here. |
 | On | Running. |
 | Needs approval | On, but this version asks for capabilities that weren't approved. |
 | Needs settings | On, but its settings are invalid; the error says which one. |
-| Stopped after crashing | Turned off after three crashes in a row; the error shows the last one. Turn it on again to retry. |
+| Stopped after crashing | Turned off after three crashes in a row; the error shows the last one. |
+
+**Approval.** Turning a plugin on approves exactly what its manifest asks for. When an update asks for anything beyond what was approved, the plugin stops until an admin approves the new list; an update that asks for nothing new keeps running.
+
+- An update that starts to answer requests counts as asking for more. Changing the list of routes of a plugin already approved to answer requests doesn't.
+- In the same way, an update that starts to add slots or pages, or starts to bring scripts, waits for approval; one that changes the slots or pages of a plugin already approved to add to the app doesn't.
+
+**Crashes and stops.**
+
+- A plugin that crashes (a panic, running out of time or memory) is restarted on its next call. After three crashes in a row it's turned off.
+- Turning a plugin off, changing its settings, updating it and removing it stop the call it's in the middle of; nothing waits for a task to finish. That isn't counted as a crash. An event it was in the middle of isn't sent again.
+- Installing, updating or removing a plugin leaves the others running, with their state in memory and the events waiting for them. So does a rescan of the plugins folder for every plugin whose file is the same.
+- Removing a plugin deletes its file, its stored data and its approval. Its settings stay in `truckbed.toml`.
 
 ## Settings
 
-A plugin's settings are part of the server's settings: they appear on its page under Server → Plugins, are stored in `truckbed.toml` under `[plugin.<id>]`, and can be set from the environment like every other setting:
+A plugin declares its settings in the manifest ([settings schema](#settings-schema)). They're part of the server's settings: the dashboard draws them on the plugin's page, they are stored in `truckbed.toml` under `[plugin.<id>]`, and each can be set from the environment as `TRUCKBED__PLUGIN__<ID>__<KEY>`. Changing them restarts the plugin with the new values.
 
-```toml
-[plugin.webhook]
-url = "https://example.com/hooks/truckbed"
-events = ["item_added"]
-```
-
-```sh
-TRUCKBED__PLUGIN__WEBHOOK__URL=https://example.com/hooks/truckbed
-```
-
-Changing them restarts the plugin with the new values.
-
-A saved key stays when another setting changes, the address it is sent to included, and a plugin installed under the same id is given the settings saved for it. Whoever may manage plugins can therefore reach every key a plugin was given: grant `manage_plugins` with that in mind.
+A saved key stays when another setting changes, the address it is sent to included, and a plugin installed under the same id is given the settings saved for it. Whoever may manage plugins (`manage_plugins`) can therefore reach every key a plugin was given.
 
 ## The manifest
 
