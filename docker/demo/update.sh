@@ -20,7 +20,8 @@
 #      docker/demo/state/swapping is there until this step or the next is done. A run that finds it
 #      pulls nothing: it finishes the update that a power cut or kill -9 ended there.
 #   6. After a failure in step 5, keep the failed server's log in docker/demo/state/update-failed.log,
-#      put back the database, the commit and the image, and write docker/demo/state/hold.
+#      put back the database, the commit and the image, and write docker/demo/state/hold. The library stays
+#      as the new list has it: hold says how to bring the other films back.
 #   7. After a visit that passed, remove the qualities nothing asks for any more and the image before
 #      last. The one just replaced stays; docker/demo/state/previous-image names it.
 #
@@ -536,11 +537,13 @@ keep_log() {
     (umask 077 && compose logs --no-color --tail 5000 "$SERVICE" >"$file" 2>&1)
 }
 
-# Writes docker/demo/state/hold, which stops every later run, with the lines on stdin in it.
+# Writes docker/demo/state/hold, which stops every later run, with the lines on stdin in it. Nothing here
+# fetches the films an update removed: a run that puts things back doesn't depend on other hosts.
 write_hold() {
     {
         echo "Updates of the demo are held since $(date '+%Y-%m-%d %H:%M:%S %z')."
         cat
+        echo "The library folder may hold only the new list's films: dev/demo/build-library.sh docker/demo/state/media --films, run at the commit checked out now, brings back the films of that commit's list, and a scan from the dashboard shows them again."
         echo "docker/demo/update.sh does nothing while this file is here. Delete it to let updates go on."
     } >"$STATE/hold" || { say "failed: docker/demo/state/hold couldn't be written, so the next run tries again" >&2; return 1; }
     say "updates are held until docker/demo/state/hold is deleted"

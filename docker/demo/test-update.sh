@@ -396,10 +396,12 @@ says() { # says <text>...: in the output
     local text
     for text in "$@"; do grep -qF -- "$text" "$T/output" || wrong+=("it doesn't say \"$text\""); done
 }
-held_with() { # held_with <text>...: in state/hold, beside the two images and the failed server's log
+# How to get back the films the update removed: in every hold.
+REBUILD="dev/demo/build-library.sh docker/demo/state/media --films"
+held_with() { # held_with <text>...: in state/hold, beside the two images, the failed server's log and REBUILD
     local text
     [ -e "$STATE/hold" ] || { wrong+=("docker/demo/state/hold isn't there"); return 0; }
-    for text in "$OLD" "$NEW" "$(date +%Y-)" docker/demo/state/update-failed.log "$@"; do
+    for text in "$OLD" "$NEW" "$(date +%Y-)" docker/demo/state/update-failed.log "$REBUILD" "$@"; do
         grep -qF -- "$text" "$STATE/hold" || wrong+=("docker/demo/state/hold doesn't say \"$text\"")
     done
     none "$STATE/swapping"
@@ -857,7 +859,7 @@ for marker in "is empty" "names no image" "can't be read"; do
 flock -n 9'
     holds "$SET/running" "$NEW"
     holds "$DATABASE" "before the update"
-    for text in "The demo needs a look" docker/demo/state/swapping "$(date +%Y-)"; do
+    for text in "The demo needs a look" docker/demo/state/swapping "$(date +%Y-)" "$REBUILD"; do
         grep -qsF -- "$text" "$STATE/hold" || wrong+=("docker/demo/state/hold doesn't say \"$text\"")
     done
     none "$STATE/swapping"
