@@ -205,6 +205,8 @@ async fn serve(
     let started = truckbed_server::startup::start(dirs, settings, logs, problems).await?;
     tracing::info!(addr = %listener.local_addr()?, "listening");
     let app = truckbed_server::app(started.state.clone(), &server);
+    // Queued before the first connection is taken, so no answer comes before it.
+    truckbed_server::startup::scan_on_start(settings, &started.state.library).await;
     let (lifecycle, draining) = (started.state.clone(), started.state.clone());
     let result = truckbed_server::serve(
         listener,

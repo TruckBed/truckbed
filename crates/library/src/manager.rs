@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -111,6 +111,7 @@ pub struct TaskStatus {
     pub library_id: i64,
     pub phase: Phase,
     pub done: u64,
+    /// 0 until the scan has read what its library consists of.
     pub total: u64,
 }
 
@@ -119,6 +120,15 @@ pub struct TaskStatus {
 struct Job {
     library_id: i64,
     refresh_all: bool,
+}
+
+/// The scan that runs and the ones that wait. They share a lock, so whoever looks finds a scan
+/// in one of the two from when it is queued until it is over.
+#[derive(Debug, Default)]
+struct ScanList {
+    /// Written only by whoever holds [`Inner::scan_lock`].
+    running: Option<TaskStatus>,
+    queue: VecDeque<Job>,
 }
 
 /// An analysis of a file, shared by everyone who asks for it while it runs.
@@ -146,13 +156,12 @@ struct Inner {
     analyses: Mutex<HashMap<FileState, Weak<Analysis>>>,
     options: ScanOptions,
     refresher: Arc<dyn MetadataRefresher>,
-    queue: Mutex<VecDeque<Job>>,
+    scan_list: Mutex<ScanList>,
     wake: Notify,
     /// The items of each refresh somebody asked for. They have a worker of their own, so that
     /// nobody who waits for a title waits for a scan.
     refreshes: Mutex<VecDeque<Vec<i64>>>,
     refresh_wake: Notify,
-    status: RwLock<Option<TaskStatus>>,
     /// One scan at a time, whoever calls [`LibraryManager::scan`].
     scan_lock: tokio::sync::Mutex<()>,
     /// Whether the index worker is paused.
@@ -300,11 +309,10 @@ impl LibraryManager {
                 analyses: Mutex::default(),
                 options,
                 refresher,
-                queue: Mutex::new(VecDeque::new()),
+                scan_list: Mutex::default(),
                 wake: Notify::new(),
                 refreshes: Mutex::default(),
                 refresh_wake: Notify::new(),
-                status: RwLock::new(None),
                 scan_lock: tokio::sync::Mutex::new(()),
                 index_paused: watch::Sender::new(false),
                 index_state: RwLock::new(Ok(None)),
@@ -321,13 +329,14 @@ impl LibraryManager {
 
     /// Queues a scan. `refresh_all` re-fetches metadata for every item, not just new ones.
     pub fn queue_scan(&self, library_id: i64, refresh_all: bool) {
-        let mut queue = self.inner.queue.lock().expect("queue lock");
+        let mut scans = self.scan_list();
         // A queued full refresh covers a plain scan of the same library, and vice versa.
-        let duplicate = queue
+        let duplicate = scans
+            .queue
             .iter()
             .any(|queued| queued.library_id == library_id && (queued.refresh_all || !refresh_all));
         if !duplicate {
-            queue.push_back(Job {
+            scans.queue.push_back(Job {
                 library_id,
                 refresh_all,
             });
@@ -359,40 +368,46 @@ impl LibraryManager {
     /// The scan that's running now, and the libraries waiting to be scanned. Refreshes somebody
     /// asked for ([`Self::queue_refresh`]) are in neither.
     pub fn status(&self) -> (Option<TaskStatus>, Vec<i64>) {
-        let running = self.inner.status.read().expect("status lock").clone();
-        let queued = self
-            .inner
-            .queue
-            .lock()
-            .expect("queue lock")
-            .iter()
-            .map(|job| job.library_id)
-            .collect();
-        (running, queued)
+        let scans = self.scan_list();
+        let queued = scans.queue.iter().map(|job| job.library_id).collect();
+        (scans.running.clone(), queued)
+    }
+
+    fn scan_list(&self) -> MutexGuard<'_, ScanList> {
+        self.inner.scan_list.lock().expect("scan list lock")
     }
 
     fn set_status(&self, status: Option<TaskStatus>) {
-        *self.inner.status.write().expect("status lock") = status;
+        self.scan_list().running = status;
     }
 
-    fn queue_is_empty(&self) -> bool {
-        self.inner.queue.lock().expect("queue lock").is_empty()
+    /// Takes the next scan off the queue. It is the running one from then on.
+    fn next_job(&self) -> Option<Job> {
+        let mut scans = self.scan_list();
+        let job = scans.queue.pop_front()?;
+        scans.running = Some(TaskStatus {
+            library_id: job.library_id,
+            phase: Phase::Scanning,
+            done: 0,
+            total: 0,
+        });
+        Some(job)
     }
 
     async fn run(&self) {
         loop {
-            let job = self.inner.queue.lock().expect("queue lock").pop_front();
-            let Some(job) = job else {
-                if self.queue_is_empty() {
-                    self.inner.wake.notified().await;
-                }
+            // The turn first: a scan that waits for it is still queued.
+            let turn = self.inner.scan_lock.lock().await;
+            let Some(job) = self.next_job() else {
+                drop(turn);
+                // One that was queued since is not missed: it left a wake-up behind.
+                self.inner.wake.notified().await;
                 continue;
             };
             let library_id = job.library_id;
-            if let Err(e) = self.scan(library_id, job.refresh_all).await {
+            if let Err(e) = self.scan_in_turn(library_id, job.refresh_all).await {
                 tracing::error!(library_id, "library scan failed: {e}");
             }
-            self.set_status(None);
         }
     }
 
@@ -417,8 +432,17 @@ impl LibraryManager {
     /// A scan that stops on an error, or finds some of the library's folders unavailable,
     /// also publishes `library_scan_failed`.
     pub async fn scan(&self, library_id: i64, refresh_all: bool) -> Result<ScanReport, DbError> {
-        let _guard = self.inner.scan_lock.lock().await;
-        let result = self.scan_locked(library_id, refresh_all).await;
+        let _turn = self.inner.scan_lock.lock().await;
+        self.scan_in_turn(library_id, refresh_all).await
+    }
+
+    /// [`Self::scan`], with the scan lock held.
+    async fn scan_in_turn(
+        &self,
+        library_id: i64,
+        refresh_all: bool,
+    ) -> Result<ScanReport, DbError> {
+        let result = self.scan_library(library_id, refresh_all).await;
         if let Err(e) = &result {
             self.inner.bus.publish(Event::LibraryScanFailed {
                 library_id,
@@ -426,11 +450,16 @@ impl LibraryManager {
                 error: Some(e.to_string()),
             });
         }
+        self.set_status(None);
         result
     }
 
-    /// [`Self::scan`], with the scan lock held.
-    async fn scan_locked(&self, library_id: i64, refresh_all: bool) -> Result<ScanReport, DbError> {
+    /// The steps of [`Self::scan_in_turn`], up to the first that fails.
+    async fn scan_library(
+        &self,
+        library_id: i64,
+        refresh_all: bool,
+    ) -> Result<ScanReport, DbError> {
         let db = &self.inner.db;
         let bus = &self.inner.bus;
         let Some(library) = libraries::get(db, library_id).await? else {
@@ -1041,6 +1070,78 @@ mod tests {
         finish_scan.send(()).unwrap();
     }
 
+    /// A database with one library, over `dir`.
+    async fn one_library(dir: &std::path::Path) -> (Db, i64) {
+        let db = Db::in_memory().await.unwrap();
+        let root = [dir.to_string_lossy().into_owned()];
+        let library = libraries::create(&db, "Movies", LibraryKind::Movies, &root)
+            .await
+            .unwrap();
+        (db, library)
+    }
+
+    /// Whoever waits for the status to say that no scan runs or waits finds the scans done.
+    /// Here another scan has the turn when one is queued.
+    #[tokio::test]
+    async fn a_scan_is_queued_until_it_is_its_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, library) = one_library(dir.path()).await;
+        let (started, mut starts) = tokio::sync::mpsc::unbounded_channel();
+        let refresher = Arc::new(HeldRefresher {
+            started,
+            running: Mutex::default(),
+        });
+        let options = ScanOptions::default();
+        let manager = LibraryManager::start(db.clone(), EventBus::default(), options, refresher);
+        let turn = manager.inner.scan_lock.lock().await;
+        manager.queue_scan(library, false);
+        // The refresh worker is woken after the scan worker, which has looked at its queue by
+        // the time a refresh starts.
+        manager.queue_refresh(vec![901]);
+        tokio::time::timeout(Duration::from_secs(10), starts.recv())
+            .await
+            .expect("no refresh started")
+            .unwrap();
+        assert_eq!(manager.status(), (None, vec![library]));
+
+        drop(turn);
+        until("no scan runs or waits", async || {
+            manager.status() == (None, vec![])
+        })
+        .await;
+        let scanned = libraries::get(&db, library).await.unwrap().unwrap();
+        assert!(scanned.last_scan_at.is_some());
+    }
+
+    /// The same between the queue and the scan's first step: it has yet to read its library,
+    /// which it can't while the test has the database's only connection.
+    #[tokio::test]
+    async fn a_scan_that_left_the_queue_is_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, library) = one_library(dir.path()).await;
+        let options = ScanOptions::default();
+        let none = Arc::new(NoMetadata);
+        let manager = LibraryManager::start(db.clone(), EventBus::default(), options, none);
+        let connection = db.pool().acquire().await.unwrap();
+        manager.queue_scan(library, false);
+        until("the scan leaves the queue", async || {
+            manager.status().1.is_empty()
+        })
+        .await;
+        let scan = TaskStatus {
+            library_id: library,
+            phase: Phase::Scanning,
+            done: 0,
+            total: 0,
+        };
+        assert_eq!(manager.status(), (Some(scan), vec![]));
+
+        drop(connection);
+        until("the scan is over", async || manager.status().0.is_none()).await;
+        let scanned = libraries::get(&db, library).await.unwrap().unwrap();
+        assert!(scanned.last_scan_at.is_some());
+    }
+
     /// Every event a receiver has waiting, oldest first.
     fn drain(rx: &mut truckbed_events::Receiver) -> Vec<Event> {
         std::iter::from_fn(|| rx.try_recv().ok())
@@ -1307,7 +1408,6 @@ mod tests {
     }
 
     /// Waits until `done` says so, for up to 10 s.
-    #[cfg(unix)]
     async fn until(what: &str, mut done: impl AsyncFnMut() -> bool) {
         tokio::time::timeout(Duration::from_secs(10), async {
             while !done().await {

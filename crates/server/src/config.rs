@@ -507,6 +507,12 @@ pub struct LibrarySettings {
         range(max = 525600)
     )]
     pub scan_interval_minutes: u64,
+    /// Scan when the server starts
+    ///
+    /// Scan every library each time the server starts. For folders that change while it is
+    /// stopped, or that it neither watches nor scans regularly.
+    #[schemars(extend("x-restart" = true, "x-docs" = "settings.md#watch-folders-for-changes"))]
+    pub scan_on_start: bool,
     /// Files analyzed at once
     ///
     /// How many files the library index analyzes in parallel. Raise it for fast local
@@ -535,6 +541,7 @@ impl Default for LibrarySettings {
         Self {
             watch_files: true,
             scan_interval_minutes: 360,
+            scan_on_start: false,
             probe_concurrency: 2,
             extract_keyframes: true,
             ffprobe_path: "ffprobe".into(),

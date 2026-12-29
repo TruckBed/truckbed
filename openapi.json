@@ -9900,7 +9900,7 @@
         "tags": [
           "system"
         ],
-        "summary": "Server-wide problems to act on, worst first. Empty when all is well. Needs a settings area,\nwhichever it is.",
+        "summary": "Server-wide problems to act on, worst first. Empty when all is well. Needs a settings area,\nwhichever it is. A demo visitor isn't told about missing titles (`library_titles_missing`).",
         "operationId": "problems",
         "responses": {
           "200": {

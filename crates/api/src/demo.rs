@@ -11,6 +11,7 @@ use rand::RngExt;
 use truckbed_core::events::Event;
 use truckbed_db::users::{self, NewVisitor, User};
 
+use crate::dto::Problem;
 use crate::error::{ApiError, ApiResult};
 use crate::playbacks;
 use crate::state::AppState;
@@ -53,6 +54,15 @@ pub const HIDDEN_READS: &[&str] = &[
     "/system/directories",
     "/system/logs",
 ];
+
+/// The problems of the server no visitor is told about, by their codes: on a demo a title is
+/// missing because the owner took the film away, and no visitor can act on it.
+const UNTOLD_PROBLEMS: &[&str] = &["library_titles_missing"];
+
+/// Whether an account that may read the server's problems is told about this one.
+pub(crate) fn is_told(user: &User, problem: &Problem) -> bool {
+    !(user.visitor && UNTOLD_PROBLEMS.contains(&problem.code.as_str()))
+}
 
 /// The gate every signed-in request goes through: what a demo visitor may ask for at all. The
 /// routes' own checks come after it, by the visitor's role. Other accounts pass.

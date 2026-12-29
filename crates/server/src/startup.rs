@@ -343,6 +343,20 @@ pub async fn start(
     Ok(Started { state, db })
 }
 
+/// Queues a scan of every library when `library.scan_on_start` asks for it. The scans run in
+/// the background, one after the other.
+///
+/// Call it between [`crate::app`] and [`crate::serve`]. Notifications listen for what a scan
+/// finds from when the app is built, and no request is answered before it is served: from the
+/// first answer on, the library activity shows these scans as queued or running until they are
+/// over.
+pub async fn scan_on_start(settings: &Settings, library: &LibraryManager) {
+    if settings.get::<LibrarySettings>().scan_on_start {
+        tracing::info!("scanning every library, as at each start (library.scan_on_start)");
+        library.queue_scan_all(false).await;
+    }
+}
+
 /// Reads a plugin's `[plugin.<id>]` settings from the config file each time the plugin host
 /// asks (when the plugin starts or its settings change). The read blocks: the host makes it
 /// on a blocking thread ([`truckbed_plugin_host::read_settings`]).

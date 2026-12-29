@@ -2324,7 +2324,7 @@ export interface paths {
         };
         /**
          * Server-wide problems to act on, worst first. Empty when all is well. Needs a settings area,
-         *     whichever it is.
+         *     whichever it is. A demo visitor isn't told about missing titles (`library_titles_missing`).
          */
         get: operations["problems"];
         put?: never;
