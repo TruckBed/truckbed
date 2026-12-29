@@ -51,7 +51,7 @@ pub async fn logs(
 }
 
 /// Server-wide problems to act on, worst first. Empty when all is well. Needs a settings area,
-/// whichever it is.
+/// whichever it is. A demo visitor isn't told about missing titles (`library_titles_missing`).
 #[utoipa::path(get, path = "/system/problems", tag = "system",
     responses(
         (status = 200, body = [Problem]),
@@ -60,7 +60,7 @@ pub async fn logs(
     ))]
 pub async fn problems(
     State(state): State<AppState>,
-    _manager: AnyArea,
+    AnyArea(current): AnyArea,
 ) -> ApiResult<Json<Vec<Problem>>> {
     let mut out = state.startup_problems.clone();
 
@@ -202,6 +202,7 @@ pub async fn problems(
         );
     }
 
+    out.retain(|p| crate::demo::is_told(&current.user, p));
     out.sort_by_key(|p| p.severity != Severity::Error);
     Ok(Json(out))
 }

@@ -15,9 +15,9 @@ use truckbed_api::accounts::{AccountPolicy, MfaRequirement};
 use truckbed_api::demo::{self, HIDDEN_READS, Limits, OWN_WRITES};
 use truckbed_api::playbacks::PlaybackPolicy;
 use truckbed_core::events::Event;
-use truckbed_core::model::SettingsArea;
+use truckbed_core::model::{LibraryKind, SettingsArea};
 use truckbed_db::users::{self, User};
-use truckbed_db::{accounts, now_ms, sqlx};
+use truckbed_db::{accounts, libraries, now_ms, sqlx};
 use truckbed_settings::{Settings, SettingsRegistry, SettingsSection};
 
 use crate::accounts::confirmed_address;
@@ -313,6 +313,41 @@ async fn a_visitor_gets_from_every_route_what_its_class_says() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// On a demo a title is missing because the owner took the film away. The admin is told, and a
+/// visitor is told everything but that.
+#[tokio::test]
+async fn a_visitor_is_not_told_about_missing_titles() {
+    let (h, admin) = a_demo().await;
+    let (_, token) = visitor(&h).await;
+    let films = h.media.path();
+    for name in ["Alien (1979).mkv", "Brazil (1985).mkv"] {
+        std::fs::write(films.join(name), b"x").unwrap();
+    }
+    let add = async |name: &str, folder: &str| {
+        let folder = [folder.to_owned()];
+        libraries::create(&h.state.db, name, LibraryKind::Movies, &folder)
+            .await
+            .unwrap()
+    };
+    add("Away", "/definitely/not/here").await;
+    let library = add("Films", films.to_str().unwrap()).await;
+    h.state.library.scan(library, false).await.unwrap();
+    std::fs::remove_file(films.join("Alien (1979).mkv")).unwrap();
+    h.state.library.scan(library, false).await.unwrap();
+
+    // What the index finds out meanwhile about the files is left out.
+    let codes = async |token: &str| -> Vec<String> {
+        let problems = h.get("/api/v1/system/problems", Some(token)).await;
+        let problems = problems.json_ok();
+        let codes = problems.as_array().unwrap().iter();
+        let codes = codes.map(|p| p["code"].as_str().unwrap().to_owned());
+        codes.filter(|code| code.starts_with("library_")).collect()
+    };
+    let (missing, away) = ("library_titles_missing", "library_folder_missing");
+    assert_eq!(codes(&admin).await, [away, missing]);
+    assert_eq!(codes(&token).await, [away]);
 }
 
 /// Everything on the list of a visitor's own changes works for them, on what is theirs: a
