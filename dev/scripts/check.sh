@@ -78,6 +78,19 @@ full_check() {
     fi
     echo "Rust $rust, Node $node"
 
+    step "a version tag is held to the workspace's version (dev/scripts/ci-tag-version.sh)"
+    # CI runs the script only for a version tag, so here it is held to the version cargo gives the
+    # server: that version's tag passes, and a tag one step off doesn't.
+    local version
+    version="$(cargo metadata --no-deps --locked --format-version 1 \
+        | jq -r '.packages[] | select(.name == "truckbed-server") | .version')"
+    [ -n "$version" ] || { echo "cargo metadata names no version for truckbed-server" >&2; exit 1; }
+    dev/scripts/ci-tag-version.sh "v$version"
+    if dev/scripts/ci-tag-version.sh "v$version.1" 2>/dev/null; then
+        echo "ci-tag-version.sh took v$version.1 for the tag of version $version" >&2
+        exit 1
+    fi
+
     spelling
 
     step "rustfmt"

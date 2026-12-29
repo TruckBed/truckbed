@@ -10,7 +10,9 @@ name: CI
 # - a push to main that ran the full jobs and passed them all also publishes the image as :edge
 #   (amd64): the image a demo server follows (docker/demo/update.sh);
 # - the release image is published (amd64 + arm64, the arm64 half compiled under emulation) only
-#   for version tags (v*) and on demand, and only when every job above has passed.
+#   for version tags (v*) and on demand, and only when every job above has passed;
+# - a version tag that doesn't name the code's version fails its own small job, and nothing is
+#   published for it.
 # The check is `dev/truckbed check push`, the command that must pass locally before every push. It
 # runs in the dev image; only its lint for the Windows target is left out here, since the Windows
 # job lints on Windows. The aarch64 and Windows jobs are plain cargo steps on the runner's own
@@ -335,10 +337,27 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=image-build
 
+  # A version tag names the version the code carries (v0.1.0 for 0.1.0 in Cargo.toml), or an image
+  # would go out under one version while its server reports another. `image` needs this job, and
+  # a need that is skipped skips it, so the job also runs for a run on demand: of a branch it has
+  # no tag to hold to anything, and passes.
+  version:
+    name: version (the tag names the code's)
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: dev/scripts/ci-tag-version.sh "$TAG"
+
   image:
     # Everything that can reject a release. A job listed here that a trigger skips would skip this
     # one too, so each of them runs on version tags and on demand.
-    needs: [check, aarch64, windows, advisories, image-build]
+    needs: [version, check, aarch64, windows, advisories, image-build]
     if: >-
       startsWith(github.ref, 'refs/tags/v')
       || (github.event_name == 'workflow_dispatch' && inputs.image)
