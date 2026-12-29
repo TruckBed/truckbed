@@ -7,7 +7,6 @@
 #                     (dev/truckbed check docs): CI runs it for a change that touches only docs.
 # `dev/truckbed check` must pass before work is merged, `dev/truckbed check push` before a push: the
 # same steps, with the browser tests in a hosted CI runner's shape (dev/scripts/ui-e2e.sh).
-# In CI (`CI` is set) the Windows lint is left to the Windows job, which lints on Windows itself.
 # A check that passes ends by deleting build output no build has used for a week
 # (dev/scripts/prune-target.sh), so the build folder doesn't keep every old version of every crate.
 set -euo pipefail
@@ -108,15 +107,6 @@ full_check() {
 
     step "clippy"
     cargo clippy --workspace --all-targets --locked -- -D warnings
-
-    # Lints the cfg(windows) code the Linux build never compiles, and flags what only cfg(unix) code
-    # uses. CI's Windows job builds the workspace there and runs its tests.
-    if [ -z "${CI:-}" ]; then
-        step "clippy (Windows target, x86_64-pc-windows-gnu)"
-        cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
-    else
-        step "skipped in CI: clippy for the Windows target (the Windows job lints on Windows)"
-    fi
 
     step "plugins (SDK, examples, test plugin for wasm32-wasip2)"
     dev/scripts/plugins.sh check

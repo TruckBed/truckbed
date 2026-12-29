@@ -574,7 +574,7 @@ pub enum IndexPhase {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct DirectoryParams {
-    /// Folder to list. Empty: the file-system roots.
+    /// Folder to list. Empty: `/`.
     pub path: Option<String>,
 }
 

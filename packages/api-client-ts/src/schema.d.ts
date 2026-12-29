@@ -4934,7 +4934,7 @@ export interface components {
             logoUrl?: string | null;
             /** @description Display name chosen by the server owner. */
             name: string;
-            /** @description Operating system the server runs on (`linux`, `windows`, ...). */
+            /** @description Operating system the server runs on (`linux`). */
             os: string;
             /** @description Server version (semver). */
             version: string;
@@ -13244,7 +13244,7 @@ export interface operations {
     directories: {
         parameters: {
             query?: {
-                /** @description Folder to list. Empty: the file-system roots. */
+                /** @description Folder to list. Empty: `/`. */
                 path?: string;
             };
             header?: never;

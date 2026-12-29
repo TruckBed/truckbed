@@ -1,6 +1,5 @@
 //! Failed conversions are reported once per session, with ffmpeg's last line. A script that
 //! fails at once stands in for ffmpeg, so no media is needed.
-#![cfg(unix)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

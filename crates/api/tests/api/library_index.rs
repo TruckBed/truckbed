@@ -63,7 +63,6 @@ async fn activity_says_why_the_index_stopped() {
 }
 
 /// The same when ffprobe runs, but the files can't be read for now.
-#[cfg(unix)]
 #[tokio::test]
 async fn activity_says_that_files_cannot_be_read_for_now() {
     // `kill` with this shell's own process id stands in for an ffprobe that is stopped.

@@ -235,7 +235,6 @@ fn packet_pts(stream: &str, init: &Path, segment: &Path) -> Vec<f64> {
 }
 
 /// How many video frames a served segment holds.
-#[cfg(unix)]
 fn frames(init: &Path, segment: &Path) -> usize {
     video_pts(init, segment).len()
 }
@@ -638,7 +637,6 @@ async fn the_last_segment_listed_is_the_last_one_made() {
 
 /// The same file when reading where its video ends takes too long, as on a disk that has to
 /// spin up: the playlist still lists only what is made.
-#[cfg(unix)]
 #[tokio::test]
 #[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
 async fn the_last_segment_exists_when_the_videos_end_is_unknown() {
@@ -1523,7 +1521,6 @@ async fn deleting_manager_with(
 }
 
 /// An ffmpeg that notes each of its runs, and the answer to how many there were.
-#[cfg(unix)]
 fn counting_ffmpeg(dir: &Path) -> (String, impl Fn() -> usize) {
     let runs = dir.join("runs");
     let script = format!(
@@ -1536,7 +1533,6 @@ fn counting_ffmpeg(dir: &Path) -> (String, impl Fn() -> usize) {
 }
 
 /// Writes a script that can be run.
-#[cfg(unix)]
 fn executable(path: PathBuf, script: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     std::fs::write(&path, script).unwrap();
@@ -1546,7 +1542,6 @@ fn executable(path: PathBuf, script: &str) -> PathBuf {
 
 /// An ffmpeg that dies after 5 s of video each of its first `times` runs, written to `dir`:
 /// in the middle of the third 2 s segment, which it still closes and lists.
-#[cfg(unix)]
 fn dying_ffmpeg(dir: &Path, times: u32) -> PathBuf {
     let runs = dir.join("runs");
     let script = format!(
@@ -1563,7 +1558,6 @@ fn dying_ffmpeg(dir: &Path, times: u32) -> PathBuf {
 
 /// An ffmpeg that fails in the middle of a video is started again where the player is, with
 /// the segments on the same timeline; one that keeps failing ends the conversion.
-#[cfg(unix)]
 #[tokio::test]
 #[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
 async fn a_failure_after_the_first_segment_is_retried() {
@@ -1631,7 +1625,6 @@ async fn a_failure_after_the_first_segment_is_retried() {
 }
 
 /// A manager whose ffmpeg counts its runs.
-#[cfg(unix)]
 async fn counting_manager(dir: &Path) -> (TranscodeManager, impl Fn() -> usize) {
     let (ffmpeg_path, runs) = counting_ffmpeg(dir);
     let config = TranscodeConfig {
@@ -1646,7 +1639,6 @@ async fn counting_manager(dir: &Path) -> (TranscodeManager, impl Fn() -> usize) 
 
 /// A file in which every frame is a keyframe is copied by one ffmpeg from start to end, in
 /// segments worth a request each, and they fit those of a job started by a seek.
-#[cfg(unix)]
 #[tokio::test]
 #[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
 async fn close_keyframes_are_played_by_one_job() {
@@ -1797,7 +1789,6 @@ async fn close_keyframes_are_cut_alike_by_every_job() {
 }
 
 /// Two keyframes a frame apart where a job starts: each starts a segment, as listed.
-#[cfg(unix)]
 #[tokio::test]
 #[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
 async fn a_pair_of_close_keyframes_starts_two_segments() {
@@ -1827,7 +1818,6 @@ async fn a_pair_of_close_keyframes_starts_two_segments() {
 }
 
 /// Two requests far apart in one quality at the same moment are both answered.
-#[cfg(unix)]
 #[tokio::test]
 #[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
 async fn requests_far_apart_are_both_answered() {
@@ -2065,7 +2055,6 @@ async fn a_lower_quality_keeps_its_slot_while_it_is_played() {
 
 /// A session a paused player holds outlives the idle time without an encoder. When the player
 /// goes on, one encoder makes the rest, on the same timeline, however its requests arrive.
-#[cfg(unix)]
 #[tokio::test]
 #[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
 async fn a_paused_session_goes_on_with_one_encoder() {

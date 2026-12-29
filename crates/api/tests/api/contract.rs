@@ -385,7 +385,6 @@ pub async fn file_answers(h: &Harness, token: &str, uri: &str) {
 }
 
 /// A file that is there and can't be opened is the server's trouble, said like any other.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_file_that_cannot_be_opened_is_an_internal_error() {
     let h = Harness::new().await;

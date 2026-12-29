@@ -9466,7 +9466,7 @@
           {
             "name": "path",
             "in": "query",
-            "description": "Folder to list. Empty: the file-system roots.",
+            "description": "Folder to list. Empty: `/`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -17054,7 +17054,7 @@
           },
           "os": {
             "type": "string",
-            "description": "Operating system the server runs on (`linux`, `windows`, ...)."
+            "description": "Operating system the server runs on (`linux`)."
           },
           "version": {
             "type": "string",

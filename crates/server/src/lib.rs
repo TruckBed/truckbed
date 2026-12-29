@@ -207,7 +207,6 @@ async fn shutdown_signal() {
             std::future::pending::<()>().await;
         }
     };
-    #[cfg(unix)]
     let terminate = async {
         use tokio::signal::unix::{SignalKind, signal};
         match signal(SignalKind::terminate()) {
@@ -220,8 +219,6 @@ async fn shutdown_signal() {
             }
         }
     };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
 
     tokio::select! {
         () = ctrl_c => {},
@@ -230,27 +227,17 @@ async fn shutdown_signal() {
 }
 
 /// Replaces this process with a fresh copy of the server, same arguments and environment
-/// (the dashboard's "Restart now"). On Unix the process id stays the same, so containers and
-/// service managers don't notice. Only returns on failure.
+/// (the dashboard's "Restart now"). The process id stays the same, so containers and service
+/// managers don't notice. Only returns on failure.
 pub fn restart_process() -> anyhow::Error {
+    use std::os::unix::process::CommandExt;
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(e) => return anyhow::anyhow!("cannot find the server executable: {e}"),
     };
     let mut command = std::process::Command::new(&exe);
     command.args(std::env::args_os().skip(1));
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        anyhow::anyhow!("cannot restart {}: {}", exe.display(), command.exec())
-    }
-    #[cfg(not(unix))]
-    {
-        match command.spawn() {
-            Ok(_) => std::process::exit(0),
-            Err(e) => anyhow::anyhow!("cannot restart {}: {e}", exe.display()),
-        }
-    }
+    anyhow::anyhow!("cannot restart {}: {}", exe.display(), command.exec())
 }
 
 /// Sets up the global tracing subscriber. `RUST_LOG` overrides the configured level. Every

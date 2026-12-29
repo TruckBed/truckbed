@@ -1,11 +1,8 @@
 //! Scans of a real folder into an in-memory database: what happens to titles, and to
 //! everyone's watch state, when files go, come back or change.
 
-#[cfg(unix)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-#[cfg(unix)]
 use std::time::Duration;
 
 use truckbed_core::events::Event;
@@ -40,7 +37,6 @@ pub(crate) fn refusing_ffprobe() -> String {
 /// Writes a shell script to stand in for ffprobe. A shell of its own writes it: a file this
 /// process had open for writing could still be open in a child another test is starting, and
 /// can't be run until it isn't.
-#[cfg(unix)]
 pub(crate) fn ffprobe_script(dir: &Path, script: &str) -> String {
     let path = dir.join("ffprobe");
     let status = std::process::Command::new("sh")
@@ -330,7 +326,6 @@ async fn a_deleted_file_hides_its_title_until_it_returns() {
 
 /// A folder the scan can't read says nothing about the files in it. Here it is a link to
 /// the folder above it, which a walk refuses to follow.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_folder_that_cannot_be_read_hides_nothing() {
     let mut f = Fixture::new(LibraryKind::Movies).await;
@@ -662,19 +657,16 @@ async fn an_ffprobe_that_does_not_start_stores_nothing() {
     assert_eq!(f.analysis().await, (2, 0), "both still wait");
 
     // Fixed, it reads what waited.
-    #[cfg(unix)]
-    {
-        let bin = tempfile::tempdir().unwrap();
-        let working = ffprobe_script(
-            bin.path(),
-            r#"echo '{"streams":[{"index":0,"codec_type":"video","codec_name":"h264"}],"format":{"format_name":"matroska","duration":"60.0"}}'"#,
-        );
-        f.with_ffprobe(working).analyse_pending().await.unwrap();
-        assert_eq!(f.analysis().await, (0, 0));
-        let alien = f.item_of(ALIEN).await;
-        let files = media::files_for_item(&f.db, alien).await.unwrap();
-        assert_eq!(files[0].duration_ms, Some(60_000));
-    }
+    let bin = tempfile::tempdir().unwrap();
+    let working = ffprobe_script(
+        bin.path(),
+        r#"echo '{"streams":[{"index":0,"codec_type":"video","codec_name":"h264"}],"format":{"format_name":"matroska","duration":"60.0"}}'"#,
+    );
+    f.with_ffprobe(working).analyse_pending().await.unwrap();
+    assert_eq!(f.analysis().await, (0, 0));
+    let alien = f.item_of(ALIEN).await;
+    let files = media::files_for_item(&f.db, alien).await.unwrap();
+    assert_eq!(files[0].duration_ms, Some(60_000));
 }
 
 #[tokio::test]
@@ -708,7 +700,6 @@ async fn a_file_that_cannot_be_opened_is_not_refused() {
 }
 
 /// The index worker tries a file that fails for now once per scan, and is idle in between.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_file_that_fails_for_now_is_tried_once_per_scan() {
     let mut f = Fixture::new(LibraryKind::Movies).await;
@@ -1265,7 +1256,6 @@ async fn pieces_become_one_movie_when_they_are_complete() {
 
 /// Playing files the index hasn't reached: ffprobe runs once for everyone who waits for one
 /// file, and at most `probe_concurrency` times at once, the index's own runs included.
-#[cfg(unix)]
 #[tokio::test]
 async fn analyses_share_their_runs_and_a_limit() {
     let mut f = Fixture::new(LibraryKind::Movies).await;

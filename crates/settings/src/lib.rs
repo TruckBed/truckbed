@@ -1377,8 +1377,8 @@ fn fingerprint(value: &Value) -> String {
 }
 
 /// Replaces `path` with `text` in one step, so a crash never leaves half a file. The file
-/// can hold secrets (passwords, API keys): on Unix a new file is only readable by its
-/// owner, and a rewrite keeps the mode the file had.
+/// can hold secrets (passwords, API keys): a new file is only readable by its owner, and a
+/// rewrite keeps the mode the file had.
 fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1393,7 +1393,6 @@ fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Writes a new file `tmp` with the mode of `like`, or 0600 when that doesn't exist.
-#[cfg(unix)]
 fn write_like(tmp: &Path, text: &str, like: &Path) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -1410,11 +1409,6 @@ fn write_like(tmp: &Path, text: &str, like: &Path) -> std::io::Result<()> {
     // Explicitly, because the umask doesn't apply here and may have narrowed the mode above.
     file.set_permissions(std::fs::Permissions::from_mode(mode))?;
     file.sync_all()
-}
-
-#[cfg(not(unix))]
-fn write_like(tmp: &Path, text: &str, _like: &Path) -> std::io::Result<()> {
-    std::fs::write(tmp, text)
 }
 
 #[cfg(test)]
@@ -2416,7 +2410,6 @@ mod tests {
         ));
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_settings_file_is_private_and_keeps_its_mode() {
         use std::os::unix::fs::PermissionsExt;

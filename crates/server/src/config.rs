@@ -909,8 +909,8 @@ pub fn log_filter(level: &str) -> Result<EnvFilter, String> {
 }
 
 /// Where the server keeps its files. Set by CLI flags or `TRUCKBED_{CONFIG,DATA,CACHE}_DIR`;
-/// otherwise the platform defaults (XDG on Linux, `%APPDATA%` on Windows). The container
-/// image points config and data both at `/config` (one volume) and cache at `/cache`.
+/// otherwise the XDG folders. The container image points config and data both at `/config`
+/// (one volume) and cache at `/cache`.
 #[derive(Debug, Clone)]
 pub struct Dirs {
     /// `truckbed.toml` lives here.
@@ -944,13 +944,12 @@ impl Dirs {
         self.config.join("truckbed.toml")
     }
 
-    /// Creates the folders that don't exist. The config and data folders hold secrets, so on
-    /// Unix new ones are only open to their owner.
+    /// Creates the folders that don't exist. The config and data folders hold secrets, so
+    /// new ones are only open to their owner.
     pub fn create_all(&self) -> std::io::Result<()> {
         for dir in [&self.config, &self.data] {
             let mut builder = std::fs::DirBuilder::new();
             builder.recursive(true);
-            #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
             builder.create(dir)?;
         }
@@ -1541,6 +1540,7 @@ mod tests {
     /// there and listable, and writes nothing into it.
     #[test]
     fn the_prepared_folder_is_checked_when_saved_and_never_written() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("truckbed.toml");
         let save = |folder: &Path| {
@@ -1568,14 +1568,10 @@ mod tests {
         assert_eq!(std::fs::read_dir(&there).unwrap().count(), 0);
 
         // A read-only mount is the usual way to give the server this folder.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let read_only = dir.path().join("read-only");
-            std::fs::create_dir(&read_only).unwrap();
-            std::fs::set_permissions(&read_only, std::fs::Permissions::from_mode(0o555)).unwrap();
-            save(&read_only).unwrap();
-        }
+        let read_only = dir.path().join("read-only");
+        std::fs::create_dir(&read_only).unwrap();
+        std::fs::set_permissions(&read_only, std::fs::Permissions::from_mode(0o555)).unwrap();
+        save(&read_only).unwrap();
 
         // None by default, and cleared the way the dashboard clears a folder.
         let defaults = registry().load(None).unwrap().settings.to_json();

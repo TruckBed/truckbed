@@ -560,9 +560,8 @@ pub(crate) fn new_id() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Pauses (SIGSTOP) or resumes (SIGCONT) ffmpeg. A no-op where that isn't possible.
+/// Pauses (SIGSTOP) or resumes (SIGCONT) ffmpeg.
 fn signal(pid: Option<u32>, pause: bool) {
-    #[cfg(unix)]
     if let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) {
         use nix::sys::signal::{Signal, kill};
         let sig = if pause {
@@ -574,12 +573,7 @@ fn signal(pid: Option<u32>, pause: bool) {
             tracing::debug!(pid, "cannot signal ffmpeg: {e}");
         }
     }
-    #[cfg(not(unix))]
-    let _ = (pid, pause);
 }
-
-/// Whether ffmpeg can be paused here, see [`signal`].
-const CAN_PAUSE: bool = cfg!(unix);
 
 /// How long the making of a rendition for the store waits for each segment: a machine that
 /// converts far slower than a video plays still gets there, and an ffmpeg that hangs is given
@@ -595,13 +589,9 @@ const MAKINGS_AT_ONCE: usize = 1;
 pub const PREPARED_ENCODER: &str = "prepared";
 
 /// What to do with an encoder that is `ahead_ms` ahead of its player: pause it (`Some(true)`)
-/// beyond `limit_ms`, let it go on (`Some(false)`) once less than half of that is left. One that
-/// can't be paused always runs, and doesn't count as paused: its speed is measured without a
-/// break, so that says whether it keeps up.
-fn pause_change(can_pause: bool, paused: bool, ahead_ms: i64, limit_ms: i64) -> Option<bool> {
-    if !can_pause {
-        None
-    } else if !paused && ahead_ms > limit_ms {
+/// beyond `limit_ms`, let it go on (`Some(false)`) once less than half of that is left.
+fn pause_change(paused: bool, ahead_ms: i64, limit_ms: i64) -> Option<bool> {
+    if !paused && ahead_ms > limit_ms {
         Some(true)
     } else if paused && ahead_ms < limit_ms / 2 {
         Some(false)
@@ -832,7 +822,7 @@ impl Rendition {
         };
         let ahead_ms = self.plan.start_ms(job.frontier()) - requested_ms;
         let limit_ms = self.config.throttle_ahead.as_millis() as i64;
-        let Some(pause) = pause_change(CAN_PAUSE, job.paused, ahead_ms, limit_ms) else {
+        let Some(pause) = pause_change(job.paused, ahead_ms, limit_ms) else {
             return;
         };
         signal(job.pid, pause);
@@ -1144,8 +1134,8 @@ impl Rendition {
     /// name that is still to be deleted. Lock order: `files`, then `state`; no file is touched
     /// with `state` held, and segment requests take only `state`.
     ///
-    /// A file that can't be deleted (Windows can refuse while it is being read) is still
-    /// whole, so its index goes back into `ready` and the next pass tries again.
+    /// A file that can't be deleted is still whole, so its index goes back into `ready` and the
+    /// next pass tries again.
     ///
     /// A prepared rendition's folder is the store's: nothing in it is deleted. Nor is
     /// anything of one that is being made for the store.
@@ -1161,8 +1151,7 @@ impl Rendition {
                 return;
             }
             // The job's frontier counts after it has finished too: what it wrote up to the end
-            // of the video is kept, not deleted and made again as the player gets near. (An
-            // encoder that can't be paused, as on Windows, always runs to the end.)
+            // of the video is kept, not deleted and made again as the player gets near.
             let frontier = st.job.as_ref().map(Job::frontier);
             let stale = outside_kept_range(
                 &self.plan,
@@ -2438,16 +2427,13 @@ mod tests {
     }
 
     #[test]
-    fn an_encoder_far_ahead_is_paused_where_that_is_possible() {
+    fn an_encoder_far_ahead_is_paused() {
         let limit = 90_000;
-        assert_eq!(pause_change(true, false, 90_000, limit), None);
-        assert_eq!(pause_change(true, false, 90_001, limit), Some(true));
-        assert_eq!(pause_change(true, true, 90_001, limit), None);
-        assert_eq!(pause_change(true, true, 45_000, limit), None);
-        assert_eq!(pause_change(true, true, 44_999, limit), Some(false));
-
-        // On Windows: it runs on, so it isn't throttled, and a slow one is still slow.
-        assert_eq!(pause_change(false, false, 600_000, limit), None);
+        assert_eq!(pause_change(false, 90_000, limit), None);
+        assert_eq!(pause_change(false, 90_001, limit), Some(true));
+        assert_eq!(pause_change(true, 90_001, limit), None);
+        assert_eq!(pause_change(true, 45_000, limit), None);
+        assert_eq!(pause_change(true, 44_999, limit), Some(false));
     }
 
     /// What is left of `ready` with 180 s kept behind the position and 90 s ahead of it.
@@ -2665,7 +2651,6 @@ mod tests {
     }
 
     /// The one rendition of a ten-minute session whose ffmpeg writes nothing.
-    #[cfg(unix)]
     async fn idle_rendition(work: &Path) -> (TranscodeManager, Arc<Rendition>) {
         let m = TranscodeManager::start(
             TranscodeConfig {
@@ -2690,7 +2675,6 @@ mod tests {
 
     /// A job's arguments say where it starts and where it writes, and building them starts
     /// nothing.
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_jobs_arguments_are_built_without_a_process() {
         let work = tempfile::tempdir().unwrap();
@@ -2713,7 +2697,6 @@ mod tests {
     }
 
     /// A job held far ahead of the player proves an older slow measurement wrong.
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_throttled_job_clears_a_slow_measurement() {
         let work = tempfile::tempdir().unwrap();
@@ -2733,7 +2716,6 @@ mod tests {
     }
 
     /// The last figure of a job that has ended doesn't count as a measurement.
-    #[cfg(unix)]
     #[tokio::test]
     async fn an_ended_jobs_last_speed_flags_nothing() {
         let work = tempfile::tempdir().unwrap();
@@ -2749,7 +2731,6 @@ mod tests {
     }
 
     /// `prune` on a session whose ffmpeg writes nothing; the test puts the files there.
-    #[cfg(unix)]
     #[tokio::test]
     async fn pruning_deletes_files_and_retries_the_ones_it_cannot() {
         let work = tempfile::tempdir().unwrap();
@@ -2887,7 +2868,6 @@ mod tests {
 
     /// The recipe a rendition is looked up by is the one of the job that would make it from
     /// its first segment on, in whatever folder.
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_recipe_is_that_of_the_renditions_first_job() {
         let work = tempfile::tempdir().unwrap();

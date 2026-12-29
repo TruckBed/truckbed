@@ -91,9 +91,9 @@ fn is_of_root(e: &walkdir::Error) -> bool {
 /// Walks `root` (following symlinks; loops are detected) and collects video files with their
 /// sidecar subtitles. Blocking: call from `spawn_blocking`.
 ///
-/// Paths are stored as text, so a folder, video or subtitle whose name isn't valid Unicode
-/// (UTF-8 on Unix, UTF-16 on Windows) is skipped with an error saying so: stored with its
-/// invalid bytes replaced, it couldn't be opened again.
+/// Paths are stored as text, so a folder, video or subtitle whose name isn't valid UTF-8 is
+/// skipped with an error saying so: stored with its invalid bytes replaced, it couldn't be
+/// opened again.
 pub fn walk(root: &Path) -> Walk {
     let mut walk = Walk::default();
     if !root.is_dir() {
@@ -817,9 +817,7 @@ mod tests {
             ]
         );
         assert_eq!(movies[1].identity, "movie:/m/Alien (1979)");
-        // Built with the platform's separator, like the scanner (`\` on Windows).
-        let rocky = Path::new("/m/Collection").join("Rocky (1976)");
-        assert_eq!(movies[2].identity, format!("movie:{}", rocky.display()));
+        assert_eq!(movies[2].identity, "movie:/m/Collection/Rocky (1976)");
     }
 
     /// `Part N` is a piece of a split movie only when the pieces are complete.
@@ -1087,15 +1085,12 @@ mod tests {
         assert!(first_error(dir.path()).is_none());
         let gone = first_error(&dir.path().join("gone")).unwrap();
         assert!(is_of_root(&gone), "{gone}");
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink("nowhere", dir.path().join("dangling")).unwrap();
-            let inside = first_error(dir.path()).unwrap();
-            assert!(!is_of_root(&inside), "{inside}");
-            let walk = walk(dir.path());
-            assert!(!walk.unreadable);
-            assert_eq!(walk.errors.len(), 1, "{:?}", walk.errors);
-        }
+        std::os::unix::fs::symlink("nowhere", dir.path().join("dangling")).unwrap();
+        let inside = first_error(dir.path()).unwrap();
+        assert!(!is_of_root(&inside), "{inside}");
+        let walk = walk(dir.path());
+        assert!(!walk.unreadable);
+        assert_eq!(walk.errors.len(), 1, "{:?}", walk.errors);
     }
 
     /// Writes a small file at each of `names` below `root`, in that order.
@@ -1188,7 +1183,6 @@ mod tests {
     }
 
     /// A link into a folder it lies below is one error, and nothing is found through it.
-    #[cfg(unix)]
     #[test]
     fn a_link_to_a_folder_above_it_is_reported_and_not_followed() {
         let dir = tempfile::tempdir().unwrap();
@@ -1225,7 +1219,6 @@ mod tests {
         assert!(folder_available(&root, true, Duration::from_secs(60)));
     }
 
-    #[cfg(unix)]
     #[test]
     fn two_folders_that_link_to_each_other_are_walked_once_each_way() {
         let dir = tempfile::tempdir().unwrap();
@@ -1249,7 +1242,6 @@ mod tests {
     }
 
     /// Videos keep the path they have below the library's folder, whatever it leads through.
-    #[cfg(unix)]
     #[test]
     fn links_are_followed_and_a_dangling_one_costs_only_itself() {
         use std::os::unix::fs::symlink;
@@ -1300,7 +1292,6 @@ mod tests {
 
     /// What `check` returns while none of `folders` can be read. `None` for root, whom a
     /// folder's mode doesn't keep out.
-    #[cfg(unix)]
     fn while_locked<T>(folders: &[PathBuf], check: impl FnOnce() -> T) -> Option<T> {
         use std::os::unix::fs::PermissionsExt;
 
@@ -1319,7 +1310,6 @@ mod tests {
         result
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_folder_inside_that_cannot_be_read_costs_only_itself() {
         let dir = tempfile::tempdir().unwrap();
@@ -1355,7 +1345,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_library_folder_that_cannot_be_read_is_not_available() {
         let dir = tempfile::tempdir().unwrap();
@@ -1461,7 +1450,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn walk_skips_names_that_are_not_unicode() {
         use std::ffi::OsStr;

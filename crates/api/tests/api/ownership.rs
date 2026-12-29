@@ -160,7 +160,6 @@ async fn a_direct_playback_is_its_accounts_own() {
 
 /// A harness whose ffmpeg needs no media: it starts, writes nothing and runs until its
 /// session kills it. Playlists don't wait for it.
-#[cfg(unix)]
 pub async fn with_idle_ffmpeg() -> Harness {
     Harness::builder()
         .ffmpeg(concat!(
@@ -172,7 +171,6 @@ pub async fn with_idle_ffmpeg() -> Harness {
 }
 
 /// Starts converting `item` (taking over from `replaces`) and returns the session.
-#[cfg(unix)]
 pub async fn convert(h: &Harness, token: &str, item: i64, replaces: Option<&str>) -> String {
     let mut body = crate::common::direct();
     body["forceTranscode"] = json!(true);
@@ -185,7 +183,6 @@ pub async fn convert(h: &Harness, token: &str, item: i64, replaces: Option<&str>
     info["sessionId"].as_str().unwrap().to_owned()
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn an_hls_playback_is_its_accounts_own() {
     let h = with_idle_ffmpeg().await;

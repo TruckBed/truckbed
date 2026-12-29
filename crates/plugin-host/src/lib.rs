@@ -191,18 +191,15 @@ struct Stamp {
     modified: Option<std::time::SystemTime>,
     /// When the file's inode last changed: a copy that keeps the size and the modification
     /// time still shows here.
-    #[cfg(unix)]
     changed: (i64, i64),
 }
 
 impl Stamp {
     fn of(meta: &std::fs::Metadata) -> Self {
-        #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         Self {
             size: meta.len(),
             modified: meta.modified().ok(),
-            #[cfg(unix)]
             changed: (meta.ctime(), meta.ctime_nsec()),
         }
     }

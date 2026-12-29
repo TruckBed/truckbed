@@ -447,69 +447,7 @@ fn a_second_server_on_the_same_folders_is_refused_and_touches_nothing() {
     assert!(healthy(dir.path(), again.addr));
 }
 
-/// Windows gives a program's first thread a stack of 1 MiB, an eighth of what Linux gives. The
-/// same limit is set here, so the server is known to start and to print its contract with it.
-#[cfg(unix)]
-#[test]
-fn the_server_runs_on_a_first_thread_as_small_as_windows_gives() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("truckbed.toml"),
-        "server.bind = \"127.0.0.1:0\"\nlogging.format = \"json\"\n",
-    )
-    .unwrap();
-    let small = |args: &[&str]| {
-        let mut command = Command::new("sh");
-        command
-            .arg("-c")
-            .arg("ulimit -s 1024 && exec \"$0\" \"$@\"")
-            .arg(env!("CARGO_BIN_EXE_truckbed-server"))
-            .arg("--config-dir")
-            .arg(dir.path())
-            .arg("--data-dir")
-            .arg(dir.path().join("data"))
-            .arg("--cache-dir")
-            .arg(dir.path().join("cache"))
-            .args(args)
-            .env_remove("RUST_LOG")
-            .env_remove("TRUCKBED__LOGGING__LEVEL")
-            .env("TRUCKBED__TRANSCODING__HARDWARE_ACCELERATION", "none");
-        command
-    };
-
-    let contract = small(&["openapi"]).output().unwrap();
-    assert!(
-        contract.status.success(),
-        "{}",
-        String::from_utf8_lossy(&contract.stderr)
-    );
-
-    let mut child = small(&[])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let stdout = BufReader::new(child.stdout.take().unwrap());
-    let (sender, lines) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in stdout.lines().map_while(Result::ok) {
-            let _ = sender.send(line);
-        }
-    });
-    let mut server = Running {
-        child,
-        addr: SocketAddr::from(([127, 0, 0, 1], 0)),
-        log: Vec::new(),
-        lines,
-        token: String::new(),
-    };
-    server.wait_until_listening();
-    server.set_up(dir.path());
-    assert!(server.fallbacks().is_empty());
-}
-
-/// On Unix the restarted server is the same process, so the test can follow it.
-#[cfg(unix)]
+/// The restarted server is the same process, so the test can follow it.
 #[test]
 fn a_restart_takes_the_folders_again() {
     let dir = tempfile::tempdir().unwrap();
@@ -524,7 +462,6 @@ fn a_restart_takes_the_folders_again() {
 /// Docker kills a container 10 seconds after asking it to stop. A connection that never
 /// finishes, like a paused video's, uses up the whole grace period, and the server still has
 /// watch history, conversions and the database to close after it.
-#[cfg(unix)]
 #[test]
 fn a_stop_with_a_connection_open_ends_before_docker_kills_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -908,7 +845,6 @@ fn unusable_values_are_refused_when_saved_or_imported() {
 }
 
 /// The folders the server creates are its owner's alone; one that exists keeps its mode.
-#[cfg(unix)]
 #[test]
 fn new_folders_and_the_database_are_private() {
     use std::os::unix::fs::PermissionsExt;
@@ -924,7 +860,6 @@ fn new_folders_and_the_database_are_private() {
 }
 
 /// A folder that exists but can't be written, e.g. one owned by another user in a container.
-#[cfg(unix)]
 #[test]
 fn a_read_only_conversion_folder_is_refused() {
     use std::os::unix::fs::PermissionsExt;
@@ -995,7 +930,6 @@ fn a_server_scans_its_libraries_when_it_starts_if_told_to() {
 /// The first answer such a server gives shows its scan as queued or running, and so does every
 /// one until the scan is over. The test holds the scan open: the new film's description is a
 /// pipe, which nobody has written to yet.
-#[cfg(unix)]
 #[test]
 fn the_first_answer_shows_the_scan_of_the_start() {
     let dir = tempfile::tempdir().unwrap();

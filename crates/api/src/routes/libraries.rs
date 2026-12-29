@@ -66,8 +66,8 @@ pub async fn get_library(
 }
 
 /// Checks a library's folders and normalizes them: absolute, existing, each listed once, and
-/// without trailing separators (a root such as `/` or `C:\` stays whole). Reads the disk, so
-/// handlers call it through [`checked_paths`].
+/// without trailing slashes (`/` itself stays whole). Reads the disk, so handlers call it through
+/// [`checked_paths`].
 fn validate_paths(paths: &[String]) -> ApiResult<Vec<String>> {
     let refused = |why: String| ApiError::new(StatusCode::BAD_REQUEST, "invalid_folder", why);
     if paths.is_empty() {
@@ -84,8 +84,8 @@ fn validate_paths(paths: &[String]) -> ApiResult<Vec<String>> {
                 "`{p}` is not a folder the server can read (inside a container, use the container path)"
             )));
         }
-        // Rebuilt from its components, a path loses trailing and doubled separators but
-        // keeps its root.
+        // Rebuilt from its components, a path loses trailing and doubled slashes but keeps its
+        // root.
         let s = path
             .components()
             .collect::<PathBuf>()
@@ -371,22 +371,6 @@ pub async fn directories(
 }
 
 fn list_dirs(path: Option<&str>) -> ApiResult<DirectoryListing> {
-    #[cfg(windows)]
-    if path.is_none() {
-        let directories = ('A'..='Z')
-            .map(|d| format!("{d}:\\"))
-            .filter(|p| std::path::Path::new(p).is_dir())
-            .map(|p| DirectoryEntry {
-                name: p.clone(),
-                path: p,
-            })
-            .collect();
-        return Ok(DirectoryListing {
-            path: String::new(),
-            parent: None,
-            directories,
-        });
-    }
     let path = PathBuf::from(path.unwrap_or("/"));
     if !path.is_absolute() {
         return Err(ApiError::bad_request("path must be absolute"));
@@ -418,14 +402,7 @@ mod tests {
 
     #[test]
     fn a_root_folder_stays_a_root() {
-        // `/` on Unix, the drive root (`C:\`) on Windows.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().ancestors().last().unwrap();
-        let p = root.to_string_lossy().into_owned();
-        let cleaned = validate_paths(std::slice::from_ref(&p)).unwrap();
-        assert_eq!(cleaned, vec![p]);
-        assert!(std::path::Path::new(&cleaned[0]).is_absolute());
-        assert_eq!(std::path::Path::new(&cleaned[0]), root);
+        assert_eq!(validate_paths(&["/".into()]).unwrap(), ["/"]);
     }
 
     #[test]

@@ -465,7 +465,6 @@ mod tests {
     }
 
     /// The database holds password hashes, sign-in secrets and tokens.
-    #[cfg(unix)]
     #[tokio::test]
     async fn the_database_is_private_to_its_owner() {
         use std::os::unix::fs::PermissionsExt;
@@ -648,6 +647,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_upgrade_keeps_a_copy_of_the_old_database() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("truckbed.db");
         let versions = versions();
@@ -680,15 +680,11 @@ mod tests {
             schema_and_libraries(&path).await,
             (new_version, films.clone())
         );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(dir.path().join(&copy))
-                .unwrap()
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o600, "as private as the database");
-        }
+        let mode = std::fs::metadata(dir.path().join(&copy))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "as private as the database");
 
         // Going back: the copy takes the database's place, and can be upgraded again.
         std::fs::rename(dir.path().join(&copy), &path).unwrap();
@@ -772,7 +768,6 @@ mod tests {
         Db::open(&path).await.unwrap().close().await;
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_folder_that_cant_be_written_ends_the_upgrade() {
         use std::os::unix::fs::PermissionsExt;
