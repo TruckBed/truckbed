@@ -13,7 +13,7 @@
 </div>
 
 > [!WARNING]
-> **Pre-alpha.** TruckBed is under active development and probably isn't ready to hold your library yet: there are no releases or published images, and the database schema still changes. Build it from source to try it, and feel free to contribute! If you do point it at your own library, make sure to mount the library readonly.
+> **Pre-alpha.** TruckBed is under active development and probably isn't ready to hold your library yet: there are no releases, the only published image is `:edge` (the newest `main` that passed CI, which the demo follows), and the database schema still changes. Build it from source to try it, and feel free to contribute! If you do point it at your own library, make sure to mount the library readonly.
 
 ## What is it? (or at least, what are we building?)
 TruckBed is a media server built to be fast, intuitive, and powerful for every type of server admin. Whether you have an enormous library full of thousands of movies, or just a few TV shows you like binging on the go, TruckBed is built to handle it all like a breeze. It includes modern transcoding features such as HLS, giving you a YouTube-like experience on slow networks, as well as powerful administration features allowing you to control every aspect of your server. TruckBed is designed to integrate cleanly with the rest of your current media stack, delivering a better, well-refined experience to both you and your users.
