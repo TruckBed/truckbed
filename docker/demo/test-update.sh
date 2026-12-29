@@ -280,6 +280,21 @@ case "$method $address" in
 esac
 EOF
 
+# build-library.sh: it is run by its path in the clone, so begin puts it there.
+stand_in build-library.sh <<'EOF'
+echo "build-library.sh $*" >>"$LOG"
+cut_off "build-library.sh $*"
+case "$*" in
+    'docker/demo/state/media --films') [ ! -e "$SET/fail-library" ] ;;
+    'docker/demo/state/media --films --offline --prune')
+        [ ! -e "$CLONE/docker/demo/state/swapping" ] || echo "    AFTER THE SWAP WAS MARKED" >>"$LOG"
+        [ ! -e "$SET/fail-library-prune" ]
+        ;;
+    *) echo "    NO STAND-IN KNOWS THIS CALL" >>"$LOG"; exit 98 ;;
+esac
+EOF
+mv "$T/bin/build-library.sh" "$T/"
+
 # ---- the cases --------------------------------------------------------------------------------
 
 begun=0 failed=0 name='' wrong=()
@@ -293,9 +308,7 @@ begin() { # begin <the case's name>
     cp "$HERE/update.sh" "$T/update.sh"
     cp "$HERE/update.sh" "$HERE/compose.yaml" "$DEMO/"
     cp "$ROOT/crates/server/src/prepare-shapes.json" "$CLONE/crates/server/src/"
-    # shellcheck disable=SC2016 # expanded when it runs
-    printf '#!/usr/bin/env bash\necho "build-library.sh $*" >>"$LOG"\n[ ! -e "$SET/fail-library" ]\n' >"$CLONE/dev/demo/build-library.sh"
-    chmod +x "$CLONE/dev/demo/build-library.sh"
+    cp "$T/build-library.sh" "$CLONE/dev/demo/"
     printf 'TRUCKBED__SERVER__NAME=TruckBed demo\n# DEMO_PREPARE_CPUS=9\nDEMO_PREPARE_CPUS=1.5\n' >"$DEMO/local.env"
     echo "$OLD" >"$SET/running"
     echo "$OLD" >"$SET/tag"
@@ -412,7 +425,9 @@ build-library.sh docker/demo/state/media --films"
 PREPARED="$TAKEN
 docker compose --profile prepare run --rm -T prepare
     held to 1.5 processors, from NEW-IMAGE"
-SWAPPED="$PREPARED
+FOLLOWED="$PREPARED
+build-library.sh docker/demo/state/media --films --offline --prune"
+SWAPPED="$FOLLOWED
 docker compose up -d --wait --wait-timeout 300
     the database: before the update"
 STARTED="$SWAPPED
@@ -672,11 +687,19 @@ holds "$SET/running" "$OLD"
 none "$STATE/hold"
 end
 
+begin "what the list dropped can't be removed: nothing swapped, the clone and the image's name go back"
+touch "$SET/fail-library-prune"
+run 1 <<<"$FOLLOWED
+$WENT_BACK"
+says "may be gone" "next run goes on"
+nothing_swapped
+end
+
 begin "the swap can't be marked: nothing swapped"
 mkdir "$STATE/swapping.new"
-run 1 <<<"$PREPARED
+run 1 <<<"$FOLLOWED
 $WENT_BACK"
-says "docker/demo/state/swapping"
+says "docker/demo/state/swapping" "may be gone" "next run goes on"
 nothing_swapped
 end
 
@@ -726,9 +749,25 @@ holds "$SET/running" "$OLD"
 held_with "the film's first segment answered 500"
 end
 
+begin "cut off while what the list dropped is removed: nothing is marked, and the next run updates from the start"
+echo 'build-library.sh docker/demo/state/media --films --offline --prune' >"$SET/cut-at"
+run 137 <<<"$FOLLOWED"
+none "$STATE/swapping" "$STATE/hold"
+holds "$SET/running" "$OLD"
+run 0 <<<"update.sh of NEW-COMMIT
+$ENTERED
+$PLAYED
+curl DELETE /api/v1/playback/session-1
+$SUBTITLES
+$PRUNED"
+holds "$SET/running" "$NEW"
+holds "$STATE/previous-image" "$OLD"
+none "$STATE/hold" "$STATE/swapping"
+end
+
 begin "cut off as the new image starts: the next run starts and visits it"
 echo 'compose up -d --wait --wait-timeout 300' >"$SET/cut-at"
-run 137 <<<"$PREPARED
+run 137 <<<"$FOLLOWED
 docker compose up -d --wait --wait-timeout 300"
 marked
 holds "$SET/running" "$OLD"

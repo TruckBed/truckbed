@@ -10,9 +10,11 @@
 #   1. Nothing happens while docker/demo/state/hold is there, or while another run is at work.
 #   2. Pull the image. When it is the one the server runs from, that was all.
 #   3. Check the image's commit out in this clone and go on with that commit's update.sh.
-#   4. Bring the library up to date, and make the qualities the new image asks for, with that image.
-#      The old server keeps serving. A failure up to here checks its commit out again, gives its image
-#      the name in compose.yaml again and ends.
+#   4. Add to the library what the new list (dev/demo/sources.tsv) names, make the qualities the new image
+#      asks for, with that image, and remove from the library what the list doesn't name. The old server
+#      keeps serving, and lists a removed film until step 5: that is why the removal comes last. A failure
+#      up to here checks its commit out again, gives its image the name in compose.yaml again and ends.
+#      Films may be gone from the folder by then, and the next run goes on.
 #   5. Start the new image and visit it: enter, play the first film, fetch every subtitle track.
 #      docker/demo/state/swapping is there until this step or the next is done. A run that finds it
 #      pulls nothing: it finishes the update that a power cut or kill -9 ended there.
@@ -187,6 +189,7 @@ update() {
     NEW_IMAGE="$ID" NEW_COMMIT="$COMMIT"
     # Made here, so that a full disk shows before the swap.
     WORK="$(mktemp -d)" || fail "there is no room for temporary files"
+    local gone="Films the new list doesn't name may be gone from docker/demo/state/media already, and the next run goes on from there"
 
     step "bringing the library up to date"
     dev/demo/build-library.sh docker/demo/state/media --films || fail "the library couldn't be brought up to date"
@@ -194,8 +197,13 @@ update() {
     step "making the qualities the new image asks for"
     prepare || fail "not every quality could be made"
 
+    # Nothing slow after this and before the swap: until then the old server lists what is gone.
+    step "removing from the library what the new list doesn't name"
+    dev/demo/build-library.sh docker/demo/state/media --films --offline --prune \
+        || fail "what the new list doesn't name couldn't be removed from the library. $gone"
+
     step "starting the new image"
-    mark_swap || fail "docker/demo/state/swapping couldn't be written, so a cut-off swap would go unnoticed"
+    mark_swap || fail "docker/demo/state/swapping couldn't be written, so a cut-off swap would go unnoticed. $gone"
     PHASE=swapped
     prove
 }
