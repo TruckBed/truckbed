@@ -1,3 +1,4 @@
+import type { User } from "@truckbed/api-client";
 import { expect, type Page } from "@playwright/test";
 import { audit, signIn, signInAs, trackErrors } from "./fixtures";
 import { test } from "./test";
@@ -55,12 +56,30 @@ for (const screen of PUBLIC_SCREENS) {
   });
 }
 
+/** The accounts every run begins with (dev/scripts/ui-e2e.sh): the admin and a viewer per tier. */
+const FIRST_ACCOUNTS = /^(admin|viewer-(xs|md|lg|tv))$/;
+
+/**
+ * Leaves the Users page the accounts every run begins with. The server's own answer names every
+ * account the run has made by then, a few hundred by the last tier, and the page took longer to
+ * audit and photograph the later its test happened to run.
+ */
+async function firstAccountsOnly(page: Page) {
+  await page.route(/\/api\/v1\/users(\?.*)?$/, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const users = (await response.json()) as User[];
+    return route.fulfill({ response, json: users.filter((u) => FIRST_ACCOUNTS.test(u.username)) });
+  });
+}
+
 /**
  * `own`: the screen is opened by an account of its own, one per tier. The shared admin gains a
  * signed-in device with every test of the run, and a page that lists them all takes longer to
- * audit and photograph the later its test happens to run.
+ * audit and photograph the later its test happens to run. `before`: what is set up before the
+ * screen is opened.
  */
-const SCREENS: { name: string; path: string; ready: (page: Page) => Promise<void>; account?: boolean; own?: boolean }[] = [
+const SCREENS: { name: string; path: string; ready: (page: Page) => Promise<void>; account?: boolean; own?: boolean; before?: (page: Page) => Promise<void> }[] = [
   { name: "home", path: "/", ready: (p) => expect(p.getByRole("heading", { name: /Recently added/ }).first()).toBeVisible() },
   { name: "library", path: "/library/1", ready: (p) => expect(p.locator("main a[href^='/item/']").first()).toBeVisible() },
   { name: "item", path: "/item/1", ready: (p) => expect(p.getByRole("heading", { level: 1 })).toBeVisible() },
@@ -78,7 +97,17 @@ const SCREENS: { name: string; path: string; ready: (page: Page) => Promise<void
   { name: "admin", path: "/admin", ready: (p) => expect(p.getByRole("heading", { level: 1 })).toBeVisible() },
   { name: "admin-general", path: "/admin/general", ready: (p) => expect(p.getByLabel("Server name")).toBeVisible() },
   { name: "admin-libraries", path: "/admin/libraries", ready: (p) => expect(p.getByRole("heading", { name: "Movies" })).toBeVisible() },
-  { name: "admin-users", path: "/admin/users", ready: (p) => expect(p.getByText(/^@admin/)).toBeVisible(), account: true },
+  {
+    name: "admin-users",
+    path: "/admin/users",
+    before: firstAccountsOnly,
+    ready: async (p) => {
+      await expect(p.getByText(/^@admin/)).toBeVisible();
+      // One row each for the admin and the four viewers: the page shows the narrowed answer.
+      await expect(p.getByRole("main").getByRole("button", { name: "Edit", exact: true })).toHaveCount(5);
+    },
+    account: true,
+  },
   { name: "admin-roles", path: "/admin/roles", ready: (p) => expect(p.getByText("Default for new users")).toBeVisible(), account: true },
   { name: "admin-transcoding", path: "/admin/transcoding", ready: (p) => expect(p.getByRole("heading", { name: "Transcoding hardware" })).toBeVisible() },
   { name: "admin-networking", path: "/admin/networking", ready: (p) => expect(p.getByLabel("Listen address")).toBeVisible(), account: true },
@@ -105,6 +134,7 @@ for (const screen of SCREENS) {
     const errors = trackErrors(page);
     if (screen.own) await signInAs(page, `screen-${screen.name}-${info.project.name}`);
     else await signIn(page);
+    await screen.before?.(page);
     await page.goto(screen.path);
     await screen.ready(page);
     await auditScreen(page, screen.name, info.project.name, screen.account);
