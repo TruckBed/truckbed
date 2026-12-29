@@ -30,7 +30,7 @@ export function Row({
     const el = list.current;
     if (!el) return;
     const update = () => {
-      // RTL scrollLeft runs 0 → negative (Chromium 85+), so measure distance from the start.
+      // RTL scrollLeft runs 0 → negative, so measure distance from the start.
       const from = Math.abs(el.scrollLeft);
       const prev = from > 1;
       const next = from + el.clientWidth < el.scrollWidth - 1;

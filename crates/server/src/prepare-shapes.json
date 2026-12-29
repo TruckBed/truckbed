@@ -29,23 +29,6 @@
       }
     },
     {
-      "name": "chromium-85",
-      "source": "captured",
-      "from": "The playback request of the web player in Chromium 85.0.4183.0, headless, in the dev image: a build without H.264, HEVC and AAC, which a television with this engine has.",
-      "capabilities": {
-        "containers": ["mp4", "webm"],
-        "videoCodecs": ["av1", "vp9"],
-        "audioCodecs": ["mp3", "opus", "flac"],
-        "hls": true,
-        "hdr": false,
-        "maxHeight": null,
-        "maxBitrate": null,
-        "maxAudioChannels": 2,
-        "codecSwitch": true,
-        "subtitleFormats": []
-      }
-    },
-    {
       "name": "firefox",
       "source": "read",
       "from": "apps/ui/src/platform/capabilities.ts, answered for Firefox on a desktop without HEVC: Media Source Extensions with SourceBuffer.changeType, no AC-3, a display without HDR. Not captured.",

@@ -334,8 +334,7 @@ html[data-tv] {
  * The contrast modes a device can ask for (DESIGN.md §13): what the page wears gets other values
  * here, and the few things a token can't say are in the components' own `forced-colors` rules.
  * `!important`, because a custom theme sets its colors on <html> itself (lib/theme.ts). A
- * picture of a theme sets its own tokens (`themeProps`), so it keeps that theme's colors. Both
- * queries are newer than Chromium 85, which ignores them.
+ * picture of a theme sets its own tokens (`themeProps`), so it keeps that theme's colors.
  */
 
 /* More contrast: edges and secondary text are as strong as the main text. */

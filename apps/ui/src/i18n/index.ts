@@ -21,7 +21,7 @@ void i18n.use(initReactI18next).init({
 });
 
 // `lang` and `dir` on <html>: screen readers pick the voice from `lang`, and RTL styles
-// key off `[dir="rtl"]` (Chromium 85 has no `:dir()`).
+// key off `[dir="rtl"]` (Chromium before 120 has no `:dir()`).
 const applyLanguage = (lng: string) => {
   document.documentElement.lang = lng;
   document.documentElement.dir = i18n.dir(lng);

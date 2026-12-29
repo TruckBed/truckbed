@@ -103,10 +103,4 @@ export default tseslint.config(
     files: ["tests/dpad.spec.ts", "tests/touch.spec.ts"],
     rules: { "playwright/no-wait-for-timeout": "off" },
   },
-  {
-    // CommonJS: puppeteer-core 5 (the Chromium 85 driver) predates ESM.
-    files: ["**/*.cjs"],
-    languageOptions: { sourceType: "commonjs" },
-    rules: { "@typescript-eslint/no-require-imports": "off" },
-  },
 );

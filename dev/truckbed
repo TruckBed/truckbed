@@ -11,7 +11,7 @@
 #                                       runner's shape (4 workers, on 4 CPUs). Before a push
 #   dev/truckbed check docs          -> on the host: the two checks that read the docs (spelling, the
 #                                       settings' help links), as CI runs them for a docs-only change
-#   dev/truckbed ui-e2e [args]       -> UI end-to-end only: Chromium 85 smoke + Playwright (needs the UI built);
+#   dev/truckbed ui-e2e [args]       -> UI end-to-end only: the Playwright suite (needs the UI built);
 #                                       Playwright arguments narrow it, e.g. tests/player.spec.ts
 #   dev/truckbed codegen             -> regenerate openapi.json, settings.schema.json and the TS API client
 #   dev/truckbed ui                  -> build the web UI (apps/ui/dist), with the third-party license notices

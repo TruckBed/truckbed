@@ -159,7 +159,7 @@ html[data-theme="aurora"] body::after {
   }
 }
 
-/* Still on TVs (2022 TV engines can't afford it) and with reduced motion. */
+/* Still on TVs (weak hardware) and with reduced motion. */
 html[data-tv] body::before,
 html[data-tv] body::after {
   animation: none;

@@ -15,11 +15,11 @@ RUN ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack 
 
 # IPv6 from build containers is unreliable on this host; force IPv4 for apt.
 # VAAPI drivers (AMD: Mesa; Intel: iHD, which Debian builds for amd64 only) and vainfo: only
-# used when a GPU is passed in (TRUCKBED_DEV_VAAPI=1). The X/GTK/NSS libraries are what headless Chromium
-# needs: the UI's Chromium 85 smoke test (dev/scripts/chromium85.sh) and Playwright.
+# used when a GPU is passed in (TRUCKBED_DEV_VAAPI=1). The X/GTK/NSS libraries are what Playwright's
+# headless Chromium needs.
 RUN echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4 \
     && apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg jq unzip \
+    && apt-get install -y --no-install-recommends ffmpeg jq \
         mesa-va-drivers vainfo \
         libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libxcomposite1 libxdamage1 libxtst6 \
         libxrandr2 libxkbcommon0 libcups2t64 libatspi2.0-0t64 libgtk-3-0t64 libgbm1 \

@@ -3,8 +3,9 @@ import type { components } from "@truckbed/api-client";
 /**
  * WebAuthn (passkeys) for the server's JSON options (DESIGN.md §11). The
  * server sends `{publicKey: {...}}` with binary fields as base64url and expects the browser's
- * credential back in the same form. Chromium 85 (2022 TVs) has neither
- * `PublicKeyCredential.parseCreationOptionsFromJSON` nor `toJSON`, so the conversion is by hand.
+ * credential back in the same form. The conversion is by hand: Chromium before 129, Firefox before
+ * 119 and Safari before 18.4 have neither `PublicKeyCredential.parseCreationOptionsFromJSON` nor
+ * `toJSON`.
  * Loaded lazily: only when a passkey button is pressed or the Security page opens.
  */
 
