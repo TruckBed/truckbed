@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the demo library: freely licensed films, for the public demo and the README's screenshots.
 #
-#   dev/demo/build-library.sh <folder> [--films [--all]] [--only <prefix>] [--offline]
+#   dev/demo/build-library.sh <folder> [--films [--all] [--prune]] [--only <prefix>] [--offline]
 #   dev/demo/build-library.sh --credits [--check]
 #
 # dev/demo/sources.tsv lists every file with its address, checksum and license; dev/demo/library/
@@ -14,6 +14,10 @@
 #   --all              with --films: also the films marked `prepared` in the list, which browsers
 #                      can't show properly as they are. Without it they are left out, and a
 #                      stand-in of one is removed
+#   --prune            with --films: at the end, remove every file in <folder>/movies and <folder>/shows
+#                      that this run doesn't keep there, and the folders left empty. It keeps what the
+#                      list and dev/demo/library/ name, so a film taken off the list goes, and so does
+#                      a film marked `prepared` without --all. Not with --only
 #   --only <prefix>    only the files whose path in the list starts with this
 #   --offline          fail instead of fetching anything
 #   --credits          write dev/demo/CREDITS.md from the list
@@ -22,6 +26,11 @@
 # Every fetched file is checked against its SHA-256 and moved into place afterward, so what a run puts
 # at a final path is whole and the listed file. A run that failed is run again: it goes on with what
 # is missing. Without --films a file in a film's place that isn't a stand-in is left alone.
+#
+# --prune takes the two folders for this script's own: a file somebody else put there goes too. A folder
+# that holds other files and none of the listed ones was never built by this script. It is refused before
+# anything is written to it. A run that fails before its last step has removed nothing. A link is removed
+# as a link, and what it points at stays.
 #
 # Needs bash, sha256sum, curl to fetch and ffmpeg to make stand-ins. Runs on the host and in the dev
 # image.
@@ -37,17 +46,18 @@ AGENT="truckbed-demo-library (+https://github.com/ForeverFreed/truckbed)"
 
 die() { echo "build-library: $*" >&2; exit 1; }
 usage() {
-    echo "usage: dev/demo/build-library.sh <folder> [--films [--all]] [--only <prefix>] [--offline]" >&2
+    echo "usage: dev/demo/build-library.sh <folder> [--films [--all] [--prune]] [--only <prefix>] [--offline]" >&2
     echo "       dev/demo/build-library.sh --credits [--check]" >&2
     exit 2
 }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is needed to $2, and it isn't installed"; }
 
-OUT='' ONLY='' FILMS='' ALL='' OFFLINE='' WRITE_CREDITS='' CHECK=''
+OUT='' ONLY='' FILMS='' ALL='' PRUNE='' OFFLINE='' WRITE_CREDITS='' CHECK=''
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --films) FILMS=1 ;;
         --all) ALL=1 ;;
+        --prune) PRUNE=1 ;;
         --offline) OFFLINE=1 ;;
         --only) [ -n "${2:-}" ] || usage; ONLY="$2"; shift ;;
         --credits) WRITE_CREDITS=1 ;;
@@ -58,10 +68,11 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 if [ -n "$WRITE_CREDITS" ]; then
-    [ -z "$OUT$ONLY$FILMS$ALL$OFFLINE" ] || usage
+    [ -z "$OUT$ONLY$FILMS$ALL$PRUNE$OFFLINE" ] || usage
 else
     [ -n "$OUT" ] && [ -z "$CHECK" ] || usage
-    [ -z "$ALL" ] || [ -n "$FILMS" ] || usage
+    [ -z "$ALL$PRUNE" ] || [ -n "$FILMS" ] || usage
+    [ -z "$PRUNE" ] || [ -z "$ONLY" ] || usage
 fi
 
 # ---- the list ---------------------------------------------------------------------------------
@@ -88,6 +99,8 @@ read_sources() {
         IFS=$'\t' read -r -a fields <<<"$line"
         [ "${#fields[@]}" -eq 10 ] && [[ "$line" != *$'\t\t'* ]] || die "$bad needs 10 columns, none of them empty"
         [[ "${fields[0]}" =~ ^(movies|shows)/ && "/${fields[0]}/" != */../* ]] || die "$bad the path has to be in movies/ or shows/"
+        # One spelling for one file: --prune compares paths.
+        [[ "/${fields[0]}/" != *//* && "/${fields[0]}/" != */./* ]] || die "$bad the path has an empty part or a dot for one"
         [[ "${fields[0]}" > "$last" ]] || die "$bad the rows aren't sorted by path"
         [[ "${fields[1]}" == https://* ]] || die "$bad the address isn't https"
         [[ "${fields[2]}" =~ ^[0-9a-f]{64}$ ]] || die "$bad the checksum isn't a SHA-256"
@@ -222,6 +235,83 @@ size() { # size <bytes>, rounded, in the units download pages use
     fi
 }
 
+# Whether row $1 is a film that --films leaves out unless --all is given.
+is_left_out() { [ "${KINDS[$1]}" = film ] && [ "${NEEDS[$1]}" = prepared ] && [ -z "$ALL" ]; }
+# Whether the library holds the NFO file $1 as it is beside this script.
+is_our_nfo() { [ -f "$OUT/$1" ] && [ "$(sum_of "$NFOS/$1")" = "$(sum_of "$OUT/$1")" ]; }
+
+# ---- what this run doesn't keep ---------------------------------------------------------------
+
+# The paths this run keeps, as keys, and the files in movies/ and shows/ that aren't among them.
+declare -A KEEP=()
+EXTRA=()
+
+keep() { # keep <path>
+    local folder="$1"
+    KEEP["$1"]=1
+    while [[ "$folder" == */* ]]; do
+        folder="${folder%/*}"
+        no_link "$folder"
+    done
+}
+no_link() { [ ! -L "$OUT/$1" ] || die "--prune: $OUT/$1 is a link, and --prune doesn't look behind one, so nothing was removed"; }
+
+# Puts everything that isn't a folder and isn't kept into EXTRA. find lists a link and doesn't follow it.
+find_extra() {
+    local top path paths
+    EXTRA=()
+    for top in movies shows; do
+        [ -e "$OUT/$top" ] || continue
+        mapfile -d '' -t paths < <(find "$OUT/$top" -mindepth 1 ! -type d -printf "$top/%P\0")
+        # Half a listing says nothing about the rest.
+        wait "$!" || die "--prune: $OUT/$top can't be read whole, so nothing was removed"
+        for path in "${paths[@]}"; do
+            [ -n "${KEEP["$path"]:-}" ] || EXTRA+=("$path")
+        done
+    done
+}
+
+# Runs before anything is written: a refused run that had put its files among somebody's own films would
+# find them there the next time, and take the folder for one it built.
+check_prune() {
+    local i path
+    no_link movies
+    no_link shows
+    for path in "${NFO_PATHS[@]}"; do keep "$path"; done
+    for i in "${!PATHS[@]}"; do is_left_out "$i" || keep "${PATHS[$i]}"; done
+    find_extra
+    [ "${#EXTRA[@]}" -gt 0 ] || return 0
+    for path in "${NFO_PATHS[@]}"; do ! is_our_nfo "$path" || return 0; done
+    for i in "${!PATHS[@]}"; do is_left_out "$i" || ! is_listed "$OUT/${PATHS[$i]}" "$i" || return 0; done
+    die "--prune: this script never built $OUT. It holds none of the files a run keeps and ${#EXTRA[@]} others, such as $(shown "${EXTRA[0]}"), so nothing was removed"
+}
+
+# A path in one line, whatever is in it.
+shown() { echo "${1//[[:cntrl:]]/?}"; }
+
+# The last step of a run.
+prune() {
+    local top path folders
+    find_extra
+    for path in "${EXTRA[@]}"; do
+        rm -f -- "$OUT/$path" || die "$(shown "$path") couldn't be removed. The next run with --prune goes on"
+        echo "removed $(shown "$path")"
+        removed=$((removed + 1))
+    done
+    for top in movies shows; do
+        [ -d "$OUT/$top" ] || continue
+        # Deepest first. movies/ and shows/ themselves stay: they are a server's library folders.
+        mapfile -d '' -t folders < <(find "$OUT/$top" -mindepth 1 -depth -type d -printf "$top/%P\0")
+        wait "$!" || die "--prune: $OUT/$top can't be read whole, so its empty folders stay"
+        for path in "${folders[@]}"; do
+            [ -z "$(find "$OUT/$path" -mindepth 1 -maxdepth 1 -print -quit)" ] || continue
+            rmdir -- "$OUT/$path" || die "the folder $(shown "$path") couldn't be removed. The next run with --prune goes on"
+            echo "removed the empty folder $(shown "$path")"
+            emptied=$((emptied + 1))
+        done
+    done
+}
+
 # ---- the run ----------------------------------------------------------------------------------
 
 need sha256sum "check files"
@@ -241,19 +331,21 @@ if [ -n "$WRITE_CREDITS" ]; then
     exit 0
 fi
 
-fetched=0 made=0 copied=0 films=() missing=() missing_bytes=0 films_bytes=0 rows=0
+fetched=0 made=0 copied=0 removed=0 emptied=0 films=() missing=() missing_bytes=0 films_bytes=0 rows=0
+mapfile -d '' -t NFO_PATHS < <(find "$NFOS" -type f -name '*.nfo' -printf '%P\0' | sort -z)
+wait "$!" || die "the NFO files in $NFOS can't be read"
+[ -z "$PRUNE" ] || check_prune
 mkdir -p -- "$OUT"
 
-while IFS= read -r -d '' nfo; do
-    path="${nfo#"$NFOS"/}"
+for path in "${NFO_PATHS[@]}"; do
     [[ "$path" == "$ONLY"* ]] || continue
-    if [ ! -f "$OUT/$path" ] || [ "$(sum_of "$nfo")" != "$(sum_of "$OUT/$path")" ]; then
+    if ! is_our_nfo "$path"; then
         new_temp "$OUT/$path"
-        cat -- "$nfo" >"$TMP"
+        cat -- "$NFOS/$path" >"$TMP"
         put "$OUT/$path"
         copied=$((copied + 1))
     fi
-done < <(find "$NFOS" -type f -name '*.nfo' -print0 | sort -z)
+done
 
 for i in "${!PATHS[@]}"; do
     [[ "${PATHS[$i]}" == "$ONLY"* ]] || continue
@@ -265,9 +357,9 @@ for i in "${!PATHS[@]}"; do
         if [ ! -f "$file" ] || { is_stand_in "$file" '' && ! is_stand_in "$file" ": ${SECONDS_[$i]} s"; }; then
             make_stand_in "$i" "$file"
         fi
-    elif [ "${NEEDS[$i]}" = prepared ] && [ -z "$ALL" ]; then
-        # Nobody should find a black clip among films.
-        if is_stand_in "$file" ''; then
+    elif is_left_out "$i"; then
+        # Nobody should find a black clip among films. --prune removes whatever is there, at the end.
+        if [ -z "$PRUNE" ] && is_stand_in "$file" ''; then
             rm -f -- "$file"
             echo "removed the stand-in ${PATHS[$i]}: with --films it comes with --all"
         fi
@@ -282,4 +374,10 @@ if [ -n "$FILMS" ]; then
     echo "films: ${#films[@]}, $(size "$films_bytes"); to fetch: ${#missing[@]}, $(size "$missing_bytes")"
     for i in "${missing[@]}"; do fetch "$i" "$OUT/${PATHS[$i]}"; done
 fi
-echo "done: $rows files listed, $fetched fetched, $made stand-ins made, $copied NFO files copied"
+pruned=''
+if [ -n "$PRUNE" ]; then
+    prune
+    pruned=', nothing to remove'
+    [ "$((removed + emptied))" = 0 ] || pruned=", $removed files and $emptied folders removed"
+fi
+echo "done: $rows files listed, $fetched fetched, $made stand-ins made, $copied NFO files copied$pruned"

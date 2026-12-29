@@ -29,17 +29,22 @@
 #
 # After the library or a transcoding setting changes, run step 4 again: it makes what is missing
 # and leaves the rest. The server may be running. `prepare --prune` with the same folders then
-# removes what nothing asks for any more. For a new image the update below does both.
+# removes what nothing asks for any more. For a new image the update below does both. The server scans
+# its libraries when it starts: what a run of step 3 by hand changed shows after a restart, or after a
+# scan from the dashboard.
 #
 # Updating: docker/demo/update.sh follows the image CI publishes from `main`. It pulls the image,
 # checks out the commit it was built from, and runs steps 3 and 4 while the old server keeps
-# serving. Then it starts the new image and visits it: it enters, plays the start of a film and
-# fetches the subtitles. If that fails, it puts the image and the database from before back and
-# writes docker/demo/state/hold. No update runs while that file is there: it says what failed, and
-# deleting it lets updates go on. docker/demo/state/update-failed.log is the log of the last server
-# that failed. docker/demo/state/swapping is there from the start of the new image until its visit has
-# passed or the one before is back: the next run finishes an update that was cut off in between. A film
-# that an update added shows once the library is scanned from the dashboard.
+# serving. Last, it removes from ./state/media/movies and ./state/media/shows every file that step 3
+# with that commit's list wouldn't put there. So a film taken off the list goes, and so does a film of
+# your own: keep none there. Then it starts the new image. The new server scans its libraries as it
+# starts, and visitors are shown what the list names once that is done. The update waits for it and
+# visits the server: it enters, plays the start of a film and fetches the subtitles. If that fails, it
+# puts the image and the database from before back and writes docker/demo/state/hold. No update runs
+# while that file is there: it says what failed and how to bring removed films back, and deleting it
+# lets updates go on. docker/demo/state/update-failed.log is the log of the last server that failed.
+# docker/demo/state/swapping is there from the start of the new image until its visit has passed or the
+# one before is back: the next run finishes an update that was cut off in between.
 #
 # A timer runs it every night. To install the timer, as the user who owns the clone, who has to be
 # allowed to use Docker and to have the PUID below as user id:

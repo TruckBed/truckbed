@@ -10,14 +10,18 @@
 #   1. Nothing happens while docker/demo/state/hold is there, or while another run is at work.
 #   2. Pull the image. When it is the one the server runs from, that was all.
 #   3. Check the image's commit out in this clone and go on with that commit's update.sh.
-#   4. Bring the library up to date, and make the qualities the new image asks for, with that image.
-#      The old server keeps serving. A failure up to here checks its commit out again, gives its image
-#      the name in compose.yaml again and ends.
-#   5. Start the new image and visit it: enter, play the first film, fetch every subtitle track.
+#   4. Add to the library what the new list (dev/demo/sources.tsv) names, make the qualities the new image
+#      asks for, with that image, and remove from the library what the list doesn't name. The old server
+#      keeps serving, and lists a removed film until step 5: that is why the removal comes last. A failure
+#      up to here checks its commit out again, gives its image the name in compose.yaml again and ends.
+#      Films may be gone from the folder by then, and the next run goes on.
+#   5. Start the new image and visit it: enter, wait until the server has scanned its libraries, as it does
+#      when it starts, play the first film, fetch every subtitle track.
 #      docker/demo/state/swapping is there until this step or the next is done. A run that finds it
 #      pulls nothing: it finishes the update that a power cut or kill -9 ended there.
 #   6. After a failure in step 5, keep the failed server's log in docker/demo/state/update-failed.log,
-#      put back the database, the commit and the image, and write docker/demo/state/hold.
+#      put back the database, the commit and the image, and write docker/demo/state/hold. The library stays
+#      as the new list has it: hold says how to bring the other films back.
 #   7. After a visit that passed, remove the qualities nothing asks for any more and the image before
 #      last. The one just replaced stays; docker/demo/state/previous-image names it.
 #
@@ -40,6 +44,10 @@ HEALTHY_LIMIT=300
 MEDIA_LIMIT=180
 # How long the visit waits for a place on a busy server, in all.
 BUSY_LIMIT=300
+# How long it waits for the end of the scan a server starts with, and between two looks at it. The demo's
+# library takes seconds. A limit that is too short puts a good image back, and holds updates.
+SCAN_LIMIT=600
+SCAN_PAUSE=5
 
 # What on_exit has to undo: nothing (idle), the image's new name (pulled), that and the checkout
 # (checked-out) or the swap (swapped).
@@ -187,6 +195,7 @@ update() {
     NEW_IMAGE="$ID" NEW_COMMIT="$COMMIT"
     # Made here, so that a full disk shows before the swap.
     WORK="$(mktemp -d)" || fail "there is no room for temporary files"
+    local gone="Films the new list doesn't name may be gone from docker/demo/state/media already, and the next run goes on from there"
 
     step "bringing the library up to date"
     dev/demo/build-library.sh docker/demo/state/media --films || fail "the library couldn't be brought up to date"
@@ -194,8 +203,13 @@ update() {
     step "making the qualities the new image asks for"
     prepare || fail "not every quality could be made"
 
+    # Nothing slow after this and before the swap: until then the old server lists what is gone.
+    step "removing from the library what the new list doesn't name"
+    dev/demo/build-library.sh docker/demo/state/media --films --offline --prune \
+        || fail "what the new list doesn't name couldn't be removed from the library. $gone"
+
     step "starting the new image"
-    mark_swap || fail "docker/demo/state/swapping couldn't be written, so a cut-off swap would go unnoticed"
+    mark_swap || fail "docker/demo/state/swapping couldn't be written, so a cut-off swap would go unnoticed. $gone"
     PHASE=swapped
     prove
 }
@@ -348,10 +362,27 @@ visit() {
     # A bearer token: the demo's cookie is for HTTPS only.
     read_answer '.token // error("no token")'
     TOKEN="$ANSWER"
+    wait_for_scan
     find_titles
     [ "${#TITLES[@]}" -gt 0 ] || fail "a visitor is shown no title that can be played"
     play_first
     fetch_subtitles
+}
+
+# Waits for the scan the server starts with (docker/demo/demo.env). Until it is done, the server's lists
+# can hold a film that is gone and lack one that is new.
+wait_for_scan() {
+    local waited=0
+    while true; do
+        ask "whether the server scans its libraries" 30 GET /api/v1/libraries/activity
+        expect 200
+        read_answer 'if has("running") and (.queued | type) == "array" then .running == null and .queued == [] else error("no scans") end'
+        [ "$ANSWER" != true ] || return 0
+        [ $((waited + SCAN_PAUSE)) -le "$SCAN_LIMIT" ] || fail "the server was still scanning after $waited s"
+        [ "$waited" != 0 ] || say "the server scans its libraries: waiting until it is done"
+        sleep "$SCAN_PAUSE"
+        waited=$((waited + SCAN_PAUSE))
+    done
 }
 
 # Puts the ids of the titles that can be played into TITLES, in the order a visitor is shown them.
@@ -506,11 +537,13 @@ keep_log() {
     (umask 077 && compose logs --no-color --tail 5000 "$SERVICE" >"$file" 2>&1)
 }
 
-# Writes docker/demo/state/hold, which stops every later run, with the lines on stdin in it.
+# Writes docker/demo/state/hold, which stops every later run, with the lines on stdin in it. Nothing here
+# fetches the films an update removed: a run that puts things back doesn't depend on other hosts.
 write_hold() {
     {
         echo "Updates of the demo are held since $(date '+%Y-%m-%d %H:%M:%S %z')."
         cat
+        echo "The library folder may hold only the new list's films: dev/demo/build-library.sh docker/demo/state/media --films, run at the commit checked out now, brings back the films of that commit's list, and a scan from the dashboard shows them again."
         echo "docker/demo/update.sh does nothing while this file is here. Delete it to let updates go on."
     } >"$STATE/hold" || { say "failed: docker/demo/state/hold couldn't be written, so the next run tries again" >&2; return 1; }
     say "updates are held until docker/demo/state/hold is deleted"

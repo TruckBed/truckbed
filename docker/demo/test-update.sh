@@ -181,8 +181,10 @@ echo "flock $*" >>"$LOG"
 exec "$REAL_FLOCK" "$@"
 EOF
 
+# sleep: at once. A wait that has no limit ends here.
 stand_in sleep <<'EOF'
 echo "sleep $*" >>"$LOG"
+[ "$(grep -c '^sleep' "$LOG")" -le 200 ] || { echo "    WAITED FOR TOO LONG" >>"$LOG"; exit 98; }
 EOF
 
 # curl: the new server. $SET/<name> with a status in it answers that call with it; $SET/busy-<call>
@@ -225,6 +227,16 @@ busy() { # busy <call> <seconds>: whether the server has no place, this time
     after="$2" answer "$(cat "$SET/busy-status" 2>/dev/null || echo 503)" "{\"code\":\"$(cat "$SET/busy-code")\",\"message\":\"no place\"}"
 }
 status() { cat "$SET/status-$1" 2>/dev/null || echo "$2"; }
+# What the library workers do: the first line of $SET/activity, which goes unless it is the last. Without
+# the file no scan is queued or running. Files are still read for their tracks either way.
+activity() {
+    local now='{"running":null,"queued":[],"index":{"state":"running","files":4,"analyzed":1}}'
+    if [ -e "$SET/activity" ]; then
+        now="$(head -n 1 "$SET/activity")"
+        [ "$(wc -l <"$SET/activity")" = 1 ] || sed -i 1d "$SET/activity"
+    fi
+    echo "$now"
+}
 
 film=/api/v1/playback/session-1
 case "$method $address" in
@@ -233,6 +245,7 @@ case "$method $address" in
         busy enter 60
         answer "$(status enter 200)" '{"token":"visitor-token","user":{"id":7}}'
         ;;
+    'GET /api/v1/libraries/activity') answer "$(status activity 200)" "$(activity)" ;;
     'GET /api/v1/libraries') answer 200 "$(cat "$SET/libraries")" ;;
     'GET /api/v1/libraries/1/items?limit=500&offset=0')
         answer 200 '{"total":3,"offset":0,"limit":500,"items":[{"id":11,"kind":"movie"},{"id":12,"kind":"movie"}]}' ;;
@@ -280,6 +293,21 @@ case "$method $address" in
 esac
 EOF
 
+# build-library.sh: it is run by its path in the clone, so begin puts it there.
+stand_in build-library.sh <<'EOF'
+echo "build-library.sh $*" >>"$LOG"
+cut_off "build-library.sh $*"
+case "$*" in
+    'docker/demo/state/media --films') [ ! -e "$SET/fail-library" ] ;;
+    'docker/demo/state/media --films --offline --prune')
+        [ ! -e "$CLONE/docker/demo/state/swapping" ] || echo "    AFTER THE SWAP WAS MARKED" >>"$LOG"
+        [ ! -e "$SET/fail-library-prune" ]
+        ;;
+    *) echo "    NO STAND-IN KNOWS THIS CALL" >>"$LOG"; exit 98 ;;
+esac
+EOF
+mv "$T/bin/build-library.sh" "$T/"
+
 # ---- the cases --------------------------------------------------------------------------------
 
 begun=0 failed=0 name='' wrong=()
@@ -293,9 +321,7 @@ begin() { # begin <the case's name>
     cp "$HERE/update.sh" "$T/update.sh"
     cp "$HERE/update.sh" "$HERE/compose.yaml" "$DEMO/"
     cp "$ROOT/crates/server/src/prepare-shapes.json" "$CLONE/crates/server/src/"
-    # shellcheck disable=SC2016 # expanded when it runs
-    printf '#!/usr/bin/env bash\necho "build-library.sh $*" >>"$LOG"\n[ ! -e "$SET/fail-library" ]\n' >"$CLONE/dev/demo/build-library.sh"
-    chmod +x "$CLONE/dev/demo/build-library.sh"
+    cp "$T/build-library.sh" "$CLONE/dev/demo/"
     printf 'TRUCKBED__SERVER__NAME=TruckBed demo\n# DEMO_PREPARE_CPUS=9\nDEMO_PREPARE_CPUS=1.5\n' >"$DEMO/local.env"
     echo "$OLD" >"$SET/running"
     echo "$OLD" >"$SET/tag"
@@ -370,10 +396,12 @@ says() { # says <text>...: in the output
     local text
     for text in "$@"; do grep -qF -- "$text" "$T/output" || wrong+=("it doesn't say \"$text\""); done
 }
-held_with() { # held_with <text>...: in state/hold, beside the two images and the failed server's log
+# How to get back the films the update removed: in every hold.
+REBUILD="dev/demo/build-library.sh docker/demo/state/media --films"
+held_with() { # held_with <text>...: in state/hold, beside the two images, the failed server's log and REBUILD
     local text
     [ -e "$STATE/hold" ] || { wrong+=("docker/demo/state/hold isn't there"); return 0; }
-    for text in "$OLD" "$NEW" "$(date +%Y-)" docker/demo/state/update-failed.log "$@"; do
+    for text in "$OLD" "$NEW" "$(date +%Y-)" docker/demo/state/update-failed.log "$REBUILD" "$@"; do
         grep -qF -- "$text" "$STATE/hold" || wrong+=("docker/demo/state/hold doesn't say \"$text\"")
     done
     none "$STATE/swapping"
@@ -412,20 +440,24 @@ build-library.sh docker/demo/state/media --films"
 PREPARED="$TAKEN
 docker compose --profile prepare run --rm -T prepare
     held to 1.5 processors, from NEW-IMAGE"
-SWAPPED="$PREPARED
+FOLLOWED="$PREPARED
+build-library.sh docker/demo/state/media --films --offline --prune"
+SWAPPED="$FOLLOWED
 docker compose up -d --wait --wait-timeout 300
     the database: before the update"
 STARTED="$SWAPPED
 docker compose ps --quiet truckbed
 docker inspect --format {{.Image}} demo-container
 docker image inspect NEW-IMAGE"
-SHOWN='curl POST /api/v1/auth/demo
-curl GET /api/v1/libraries
+LISTED='curl GET /api/v1/libraries
 curl GET /api/v1/libraries/1/items?limit=500&offset=0
 curl GET /api/v1/libraries/1/items?limit=500&offset=2
 curl GET /api/v1/libraries/2/items?limit=500&offset=0
 curl GET /api/v1/items/20/children
 curl GET /api/v1/items/21/children'
+SHOWN="curl POST /api/v1/auth/demo
+curl GET /api/v1/libraries/activity
+$LISTED"
 ENTERED="$STARTED
 $SHOWN"
 PLAYED='curl POST /api/v1/items/11/playback
@@ -442,6 +474,20 @@ curl GET /api/v1/items/13
 curl GET /api/v1/items/22
 curl GET /api/v1/items/22/files/220/subtitles/s2.vtt'
 PRUNED='docker compose --profile prepare run --rm -T prepare truckbed-server prepare /films /series --prune'
+# The server scans both libraries as it starts: asked three times, it isn't done yet.
+SCANNING='{"running":null,"queued":[1,2],"index":{"state":"done"}}
+{"running":{"libraryId":1,"phase":"metadata","done":0,"total":3},"queued":[2],"index":{"state":"done"}}
+{"running":{"libraryId":2,"phase":"scanning","done":0,"total":1},"queued":[],"index":{"state":"done"}}
+{"running":null,"queued":[],"index":{"state":"running"}}'
+SCANNED="curl POST /api/v1/auth/demo
+curl GET /api/v1/libraries/activity
+sleep 5
+curl GET /api/v1/libraries/activity
+sleep 5
+curl GET /api/v1/libraries/activity
+sleep 5
+curl GET /api/v1/libraries/activity
+$LISTED"
 # The calls after a pull that led to no swap: before the checkout, and after it.
 NAMED_BACK='docker tag OLD-IMAGE registry.example.org/demo:edge'
 WENT_BACK="git checkout --quiet --detach OLD-COMMIT
@@ -672,11 +718,19 @@ holds "$SET/running" "$OLD"
 none "$STATE/hold"
 end
 
+begin "what the list dropped can't be removed: nothing swapped, the clone and the image's name go back"
+touch "$SET/fail-library-prune"
+run 1 <<<"$FOLLOWED
+$WENT_BACK"
+says "may be gone" "next run goes on"
+nothing_swapped
+end
+
 begin "the swap can't be marked: nothing swapped"
 mkdir "$STATE/swapping.new"
-run 1 <<<"$PREPARED
+run 1 <<<"$FOLLOWED
 $WENT_BACK"
-says "docker/demo/state/swapping"
+says "docker/demo/state/swapping" "may be gone" "next run goes on"
 nothing_swapped
 end
 
@@ -687,11 +741,12 @@ echo 'POST /api/v1/auth/demo' >"$SET/cut-at"
 run 137 <<<"$STARTED
 curl POST /api/v1/auth/demo"
 marked
+echo "$SCANNING" >"$SET/activity"
 run 0 <<<"$RESUMED
 docker compose up -d --wait --wait-timeout 300
     the database: changed by the new server, past 33, and a -wal file
 ${STARTED#"$SWAPPED"$'\n'}
-$SHOWN
+$SCANNED
 $PLAYED
 curl DELETE /api/v1/playback/session-1
 $SUBTITLES
@@ -726,9 +781,25 @@ holds "$SET/running" "$OLD"
 held_with "the film's first segment answered 500"
 end
 
+begin "cut off while what the list dropped is removed: nothing is marked, and the next run updates from the start"
+echo 'build-library.sh docker/demo/state/media --films --offline --prune' >"$SET/cut-at"
+run 137 <<<"$FOLLOWED"
+none "$STATE/swapping" "$STATE/hold"
+holds "$SET/running" "$OLD"
+run 0 <<<"update.sh of NEW-COMMIT
+$ENTERED
+$PLAYED
+curl DELETE /api/v1/playback/session-1
+$SUBTITLES
+$PRUNED"
+holds "$SET/running" "$NEW"
+holds "$STATE/previous-image" "$OLD"
+none "$STATE/hold" "$STATE/swapping"
+end
+
 begin "cut off as the new image starts: the next run starts and visits it"
 echo 'compose up -d --wait --wait-timeout 300' >"$SET/cut-at"
-run 137 <<<"$PREPARED
+run 137 <<<"$FOLLOWED
 docker compose up -d --wait --wait-timeout 300"
 marked
 holds "$SET/running" "$OLD"
@@ -788,7 +859,7 @@ for marker in "is empty" "names no image" "can't be read"; do
 flock -n 9'
     holds "$SET/running" "$NEW"
     holds "$DATABASE" "before the update"
-    for text in "The demo needs a look" docker/demo/state/swapping "$(date +%Y-)"; do
+    for text in "The demo needs a look" docker/demo/state/swapping "$(date +%Y-)" "$REBUILD"; do
         grep -qsF -- "$text" "$STATE/hold" || wrong+=("docker/demo/state/hold doesn't say \"$text\"")
     done
     none "$STATE/swapping"
@@ -895,9 +966,54 @@ begin "a visitor is shown no title: put back"
 echo '[]' >"$SET/libraries"
 run 1 <<<"$STARTED
 curl POST /api/v1/auth/demo
+curl GET /api/v1/libraries/activity
 curl GET /api/v1/libraries
 $(put_back_with "before the update, and a -wal file")"
 held_with "no title"
+end
+
+begin "the server still scans its libraries at first: waited, and the titles are listed once it is done"
+echo "$SCANNING" >"$SET/activity"
+run 0 <<<"$STARTED
+$SCANNED
+$PLAYED
+curl DELETE /api/v1/playback/session-1
+$SUBTITLES
+$PRUNED"
+holds "$SET/running" "$NEW"
+none "$STATE/hold"
+end
+
+begin "the scan never ends: the visit fails at its limit, put back"
+echo '{"running":{"libraryId":1,"phase":"scanning","done":0,"total":1},"queued":[],"index":{"state":"done"}}' >"$SET/activity"
+echo 33 >"$SET/copies"
+tries=''
+for _ in {1..120}; do tries+=$'curl GET /api/v1/libraries/activity\nsleep 5\n'; done
+run 1 <<<"$STARTED
+curl POST /api/v1/auth/demo
+${tries}curl GET /api/v1/libraries/activity
+$(put_back_with "before the update")"
+holds "$DATABASE" "before the update"
+holds "$SET/running" "$OLD"
+held_with "still scanning after 600 s"
+end
+
+begin "a visitor can't read whether the server scans: put back"
+echo 403 >"$SET/status-activity"
+run 1 <<<"$STARTED
+curl POST /api/v1/auth/demo
+curl GET /api/v1/libraries/activity
+$(put_back_with "before the update, and a -wal file")"
+held_with "answered 403"
+end
+
+begin "the answer doesn't say whether the server scans: put back"
+echo '{"index":{"state":"done"}}' >"$SET/activity"
+run 1 <<<"$STARTED
+curl POST /api/v1/auth/demo
+curl GET /api/v1/libraries/activity
+$(put_back_with "before the update, and a -wal file")"
+held_with "something else than the API describes"
 end
 
 begin "stopped from outside during the visit: put back"

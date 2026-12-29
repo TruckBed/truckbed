@@ -143,6 +143,7 @@ full_check() {
     # The demo library's credits are made from its list.
     dev/demo/build-library.sh --credits --check
     docker/demo/test-update.sh
+    dev/demo/test-build-library.sh
 
     step "third-party license notices (the server's crates)"
     dev/scripts/notices.sh
