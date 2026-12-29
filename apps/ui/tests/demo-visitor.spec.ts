@@ -165,8 +165,11 @@ test("accounts as a visitor sees them: no address, nothing about how they sign i
   await expect(row(page, "Visitor").getByText("You", { exact: true })).toBeVisible();
   await expect(page.getByRole("main")).not.toContainText("Two-step sign-in");
   await expect(page.getByRole("main")).not.toContainText("can do more than yours");
-  // Every row keeps its controls: what they would change, the server refuses.
-  for (const edit of await page.getByRole("main").getByRole("button", { name: "Edit", exact: true }).all()) await expect(edit).toBeEnabled();
+  // Every row keeps its controls: what they would change, the server refuses. Asked of the whole
+  // page at once, not row by row: the list holds every account the run has made by then.
+  const edits = page.getByRole("main").getByRole("button", { name: "Edit", exact: true });
+  await expect(edits.first()).toBeVisible();
+  await expect(page.getByRole("main").getByRole("button", { name: "Edit", exact: true, disabled: true })).toHaveCount(0);
   // Statistics of an account: the visitor's own open, nobody else's do, by the list or by address.
   await page.route(/\/api\/v1\/statistics\/users/, (route) =>
     route.fulfill({
