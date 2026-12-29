@@ -12,7 +12,7 @@
           "title": "Anyone can create an account",
           "type": "boolean",
           "x-category": "users",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#anyone-can-create-an-account",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#anyone-can-create-an-account",
           "x-env": "TRUCKBED__AUTH__OPEN_SIGNUP"
         },
         "password_reset": {
@@ -56,7 +56,7 @@
           ],
           "title": "Require two-step sign-in",
           "x-category": "users",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#require-two-step-sign-in",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#require-two-step-sign-in",
           "x-env": "TRUCKBED__AUTH__REQUIRE_MFA"
         },
         "secure_cookies": {
@@ -66,7 +66,7 @@
           "type": "boolean",
           "x-advanced": true,
           "x-category": "networking",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#https-only-sign-in-cookie",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#https-only-sign-in-cookie",
           "x-env": "TRUCKBED__AUTH__SECURE_COOKIES",
           "x-restart": true
         },
@@ -127,7 +127,7 @@
             "null"
           ],
           "x-category": "users",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#email",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#email",
           "x-env": "TRUCKBED__EMAIL__SMTP_HOST"
         },
         "smtp_password": {
@@ -212,7 +212,7 @@
           "type": "boolean",
           "x-advanced": true,
           "x-category": "libraries",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#index-for-fast-seeking",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#index-for-fast-seeking",
           "x-env": "TRUCKBED__LIBRARY__EXTRACT_KEYFRAMES",
           "x-restart": true
         },
@@ -248,7 +248,7 @@
           "title": "Scan every",
           "type": "integer",
           "x-category": "libraries",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#watch-folders-for-changes",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#watch-folders-for-changes",
           "x-env": "TRUCKBED__LIBRARY__SCAN_INTERVAL_MINUTES",
           "x-restart": true
         },
@@ -258,7 +258,7 @@
           "title": "Scan when the server starts",
           "type": "boolean",
           "x-category": "libraries",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#watch-folders-for-changes",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#watch-folders-for-changes",
           "x-env": "TRUCKBED__LIBRARY__SCAN_ON_START",
           "x-restart": true
         },
@@ -268,7 +268,7 @@
           "title": "Watch folders for changes",
           "type": "boolean",
           "x-category": "libraries",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#watch-folders-for-changes",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#watch-folders-for-changes",
           "x-env": "TRUCKBED__LIBRARY__WATCH_FILES",
           "x-restart": true
         }
@@ -310,7 +310,7 @@
           "title": "Log detail",
           "type": "string",
           "x-category": "logs",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#log-detail",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#log-detail",
           "x-env": "TRUCKBED__LOGGING__LEVEL",
           "x-restart": true
         }
@@ -329,7 +329,7 @@
           "title": "Download artwork",
           "type": "boolean",
           "x-category": "libraries",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#metadata-settings-and-existing-titles",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#metadata-settings-and-existing-titles",
           "x-env": "TRUCKBED__METADATA__DOWNLOAD_IMAGES",
           "x-rescan": true,
           "x-restart": true
@@ -340,7 +340,7 @@
           "title": "Metadata language",
           "type": "string",
           "x-category": "libraries",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#metadata-settings-and-existing-titles",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#metadata-settings-and-existing-titles",
           "x-env": "TRUCKBED__METADATA__LANGUAGE",
           "x-rescan": true,
           "x-restart": true
@@ -355,7 +355,7 @@
           ],
           "x-advanced": true,
           "x-category": "libraries",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#your-tmdb-api-key",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#your-tmdb-api-key",
           "x-env": "TRUCKBED__METADATA__TMDB_API_KEY",
           "x-restart": true,
           "x-secret": true
@@ -366,7 +366,7 @@
           "title": "Fetch details from TMDB",
           "type": "boolean",
           "x-category": "libraries",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#metadata-settings-and-existing-titles",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#metadata-settings-and-existing-titles",
           "x-env": "TRUCKBED__METADATA__TMDB_ENABLED",
           "x-rescan": true,
           "x-restart": true
@@ -386,7 +386,7 @@
           "title": "Record system metrics",
           "type": "boolean",
           "x-category": "metrics",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#system-metrics",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#system-metrics",
           "x-env": "TRUCKBED__METRICS__ENABLED",
           "x-restart": true
         },
@@ -461,7 +461,7 @@
           "title": "Bitrate limit for remote streams",
           "type": "integer",
           "x-category": "playback",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#bitrate-limit-for-remote-streams",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#bitrate-limit-for-remote-streams",
           "x-env": "TRUCKBED__PLAYBACK__REMOTE_MAX_BITRATE_MBPS"
         },
         "remote_total_bitrate_mbps": {
@@ -472,7 +472,7 @@
           "title": "Total rate for remote streams",
           "type": "integer",
           "x-category": "playback",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#total-rate-for-remote-streams",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#total-rate-for-remote-streams",
           "x-env": "TRUCKBED__PLAYBACK__REMOTE_TOTAL_BITRATE_MBPS"
         },
         "shutdown_message": {
@@ -501,7 +501,7 @@
           "title": "Allow plugin scripts",
           "type": "boolean",
           "x-category": "plugins",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/plugins.md#scripts",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/plugins.md#scripts",
           "x-env": "TRUCKBED__PLUGINS__ALLOW_SCRIPTS"
         },
         "directory": {
@@ -523,7 +523,7 @@
           "title": "Run plugins",
           "type": "boolean",
           "x-category": "plugins",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/plugins.md",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/plugins.md",
           "x-env": "TRUCKBED__PLUGINS__ENABLED",
           "x-restart": true
         }
@@ -542,7 +542,7 @@
           "title": "Listen address",
           "type": "string",
           "x-category": "networking",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#listen-address",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#listen-address",
           "x-env": "TRUCKBED__SERVER__BIND",
           "x-restart": true
         },
@@ -553,7 +553,7 @@
           "type": "boolean",
           "x-advanced": true,
           "x-category": "general",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#demo-mode",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#demo-mode",
           "x-env": "TRUCKBED__SERVER__DEMO"
         },
         "frame_ancestors": {
@@ -566,7 +566,7 @@
           "type": "array",
           "x-advanced": true,
           "x-category": "networking",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#sites-that-may-embed-truckbed",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#sites-that-may-embed-truckbed",
           "x-env": "TRUCKBED__SERVER__FRAME_ANCESTORS",
           "x-restart": true
         },
@@ -589,7 +589,7 @@
           "type": "array",
           "x-advanced": true,
           "x-category": "networking",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#local-networks",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#local-networks",
           "x-env": "TRUCKBED__SERVER__LOCAL_NETWORKS"
         },
         "name": {
@@ -610,7 +610,7 @@
             "null"
           ],
           "x-category": "networking",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#public-address",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#public-address",
           "x-env": "TRUCKBED__SERVER__PUBLIC_URL"
         },
         "shutdown_grace_secs": {
@@ -622,7 +622,7 @@
           "type": "integer",
           "x-advanced": true,
           "x-category": "general",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#shutdown-grace-period",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#shutdown-grace-period",
           "x-env": "TRUCKBED__SERVER__SHUTDOWN_GRACE_SECS",
           "x-restart": true
         },
@@ -639,7 +639,7 @@
           "type": "array",
           "x-advanced": true,
           "x-category": "networking",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#trusted-proxies",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#trusted-proxies",
           "x-env": "TRUCKBED__SERVER__TRUSTED_PROXIES"
         },
         "web_dir": {
@@ -674,7 +674,7 @@
           "type": "integer",
           "x-advanced": true,
           "x-category": "transcoding",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#qualities-per-playback",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#qualities-per-playback",
           "x-env": "TRUCKBED__TRANSCODING__ABR_RENDITIONS",
           "x-restart": true
         },
@@ -719,7 +719,7 @@
           ],
           "title": "Graphics card",
           "x-category": "transcoding",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#graphics-card",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#graphics-card",
           "x-env": "TRUCKBED__TRANSCODING__HARDWARE_ACCELERATION",
           "x-restart": true
         },
@@ -732,7 +732,7 @@
           "title": "Decode on the graphics card",
           "type": "array",
           "x-category": "transcoding",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#codecs-on-the-graphics-card",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#codecs-on-the-graphics-card",
           "x-env": "TRUCKBED__TRANSCODING__HARDWARE_DECODE_OFF",
           "x-restart": true
         },
@@ -744,7 +744,7 @@
           "title": "Conversions at once on the processor",
           "type": "integer",
           "x-category": "transcoding",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#conversions-at-once",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#conversions-at-once",
           "x-env": "TRUCKBED__TRANSCODING__MAX_CPU_TRANSCODES",
           "x-restart": true
         },
@@ -756,7 +756,7 @@
           "title": "Conversions at once on the graphics card",
           "type": "integer",
           "x-category": "transcoding",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#conversions-at-once",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#conversions-at-once",
           "x-env": "TRUCKBED__TRANSCODING__MAX_GPU_TRANSCODES",
           "x-restart": true
         },
@@ -782,7 +782,7 @@
           "title": "Conversions per person",
           "type": "integer",
           "x-category": "transcoding",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#conversions-at-once",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#conversions-at-once",
           "x-env": "TRUCKBED__TRANSCODING__MAX_TRANSCODES_PER_USER",
           "x-restart": true
         },
@@ -796,7 +796,7 @@
           ],
           "x-advanced": true,
           "x-category": "transcoding",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#qualities-made-ahead-of-time",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#qualities-made-ahead-of-time",
           "x-env": "TRUCKBED__TRANSCODING__PREPARED_DIR",
           "x-restart": true
         },
@@ -853,7 +853,7 @@
           "title": "Processor encoding speed",
           "x-advanced": true,
           "x-category": "transcoding",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#processor-encoding-speed",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#processor-encoding-speed",
           "x-env": "TRUCKBED__TRANSCODING__SOFTWARE_PRESET",
           "x-restart": true
         },
@@ -867,7 +867,7 @@
           ],
           "x-advanced": true,
           "x-category": "transcoding",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#conversion-folder",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#conversion-folder",
           "x-env": "TRUCKBED__TRANSCODING__TRANSCODE_DIR",
           "x-restart": true
         },
@@ -880,7 +880,7 @@
             "null"
           ],
           "x-category": "transcoding",
-          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#graphics-card-device",
+          "x-docs": "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#graphics-card-device",
           "x-env": "TRUCKBED__TRANSCODING__VAAPI_DEVICE",
           "x-picker": "graphics-card",
           "x-restart": true

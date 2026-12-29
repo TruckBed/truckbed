@@ -323,7 +323,7 @@ jobs:
         if: steps.turn.outputs.publish == 'true'
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/foreverfreed/truckbed
+          images: ghcr.io/truckbed/truckbed
           flavor: latest=false
           tags: type=raw,value=edge
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -382,7 +382,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/foreverfreed/truckbed
+          images: ghcr.io/truckbed/truckbed
           flavor: latest=false
           tags: |
             type=ref,event=tag

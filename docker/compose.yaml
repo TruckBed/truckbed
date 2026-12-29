@@ -4,7 +4,7 @@
 # GPU: uncomment the VAAPI block (AMD/Intel), or also use compose.nvidia.yaml (NVIDIA).
 services:
   truckbed:
-    image: ghcr.io/foreverfreed/truckbed:dev
+    image: ghcr.io/truckbed/truckbed:dev
     container_name: truckbed
     restart: unless-stopped
     # Time to finish what is playing and close the database before Docker kills the server.

@@ -4,9 +4,9 @@ TruckBed is pre-alpha: there are no releases yet, and it's built from source. Ex
 
 | You have | Go to |
 |---|---|
-| A question, or trouble getting it running | [Discussions](https://github.com/ForeverFreed/truckbed/discussions) |
-| A bug | [A new issue](https://github.com/ForeverFreed/truckbed/issues/new/choose), with the bug form |
-| An idea for a feature | [A new issue](https://github.com/ForeverFreed/truckbed/issues/new/choose), with the feature form |
+| A question, or trouble getting it running | [Discussions](https://github.com/TruckBed/truckbed/discussions) |
+| A bug | [A new issue](https://github.com/TruckBed/truckbed/issues/new/choose), with the bug form |
+| An idea for a feature | [A new issue](https://github.com/TruckBed/truckbed/issues/new/choose), with the feature form |
 | A change you've made | A pull request, with no issue needed first: see [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 | A security problem | [`SECURITY.md`](SECURITY.md): report it privately, not in an issue |
 | A problem with someone's behavior | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) |

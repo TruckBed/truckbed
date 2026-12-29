@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # TruckBed server image. Build from the repo root:
-#   docker build -f docker/Dockerfile -t ghcr.io/foreverfreed/truckbed:dev .
+#   docker build -f docker/Dockerfile -t ghcr.io/truckbed/truckbed:dev .
 # Multi-arch (CI): docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile .
 
 # ---- web UI -------------------------------------------------------------------------------
@@ -109,7 +109,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 LABEL org.opencontainers.image.title="TruckBed" \
       org.opencontainers.image.description="Open-source media server" \
       org.opencontainers.image.licenses="GPL-3.0-or-later" \
-      org.opencontainers.image.source="https://github.com/ForeverFreed/truckbed"
+      org.opencontainers.image.source="https://github.com/TruckBed/truckbed"
 
 ENTRYPOINT ["tini", "--", "entrypoint.sh"]
 CMD ["truckbed-server"]

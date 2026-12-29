@@ -65,7 +65,7 @@ pub const ENV_PREFIX: &str = "TRUCKBED__";
 /// Separator between section and key in environment variable names.
 pub const ENV_SEPARATOR: &str = "__";
 /// Relative `x-docs` links are resolved against this.
-pub const DOCS_BASE: &str = "https://github.com/ForeverFreed/truckbed/blob/main/docs/";
+pub const DOCS_BASE: &str = "https://github.com/TruckBed/truckbed/blob/main/docs/";
 /// What secret values are replaced with when shown or exported.
 pub const MASK: &str = "********";
 

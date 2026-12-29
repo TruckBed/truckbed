@@ -35,7 +35,7 @@ import s from "./Ops.module.css";
 
 const EXPORT_URL = "/api/v1/settings/export";
 const TMDB_URL = "https://www.themoviedb.org/";
-const SOURCE_URL = "https://github.com/ForeverFreed/truckbed";
+const SOURCE_URL = "https://github.com/TruckBed/truckbed";
 /** Written into the UI build: by Vite (`scripts/third-party-notices.ts`), by `dev/scripts/notices.sh`, and from `public/licenses/`. */
 const LICENSE_FILES = [
   { key: "licensesUi", href: "/licenses/third-party-ui.html" },

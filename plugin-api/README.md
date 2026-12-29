@@ -86,7 +86,7 @@ The SDK isn't on crates.io yet, so depend on it from git. A plugin is a `cdylib`
 crate-type = ["cdylib"]
 
 [dependencies]
-truckbed-plugin-sdk = { git = "https://github.com/ForeverFreed/truckbed" }
+truckbed-plugin-sdk = { git = "https://github.com/TruckBed/truckbed" }
 ```
 
 Add `rev = "<commit>"` to stay on one version of the interface; there are no release tags yet. Build with `cargo build --release --target wasm32-wasip2` (`rustup target add wasm32-wasip2` once). The crates in `examples/` are complete plugins to start from.

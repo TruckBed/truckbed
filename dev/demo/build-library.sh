@@ -42,7 +42,7 @@ SOURCES="$HERE/sources.tsv"
 NFOS="$HERE/library"
 CREDITS="$HERE/CREDITS.md"
 COLUMNS_LINE=$'path\turl\tsha256\tbytes\tseconds\tkind\tlicense\tlicense_url\tcredit\tneeds'
-AGENT="truckbed-demo-library (+https://github.com/ForeverFreed/truckbed)"
+AGENT="truckbed-demo-library (+https://github.com/TruckBed/truckbed)"
 
 die() { echo "build-library: $*" >&2; exit 1; }
 usage() {

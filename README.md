@@ -4,7 +4,7 @@
 
 **A self-hosted media server designed to be exceptionally good at being a media server. Expandable via plugins, and built for the future. Built in Rust.**
 
-[![CI](https://github.com/ForeverFreed/truckbed/actions/workflows/ci.yml/badge.svg)](https://github.com/ForeverFreed/truckbed/actions/workflows/ci.yml) [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![CI](https://github.com/TruckBed/truckbed/actions/workflows/ci.yml/badge.svg)](https://github.com/TruckBed/truckbed/actions/workflows/ci.yml) [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 
 [Screenshots](#screenshots) · [Features](#features) · [Running it](#running-it) · [Development](#development) · [Roadmap](#roadmap) · [Docs](#documentation)
 
@@ -89,13 +89,13 @@ Not yet: Intel QSV conversion, packaged TV/mobile/desktop apps, music and books.
 There are no releases yet, so build the image yourself. Docker is all the host needs:
 
 ```sh
-git clone https://github.com/ForeverFreed/truckbed.git && cd truckbed
-docker build -f docker/Dockerfile -t ghcr.io/foreverfreed/truckbed:dev .
+git clone https://github.com/TruckBed/truckbed.git && cd truckbed
+docker build -f docker/Dockerfile -t ghcr.io/truckbed/truckbed:dev .
 docker run -d --name truckbed -p 8420:8420 \
     -v ./config:/config \
     -v /path/to/media:/media:ro \
     --tmpfs /cache \
-    ghcr.io/foreverfreed/truckbed:dev
+    ghcr.io/truckbed/truckbed:dev
 ```
 
 If the build stalls while downloading packages, add `--network host` to `docker build`; it only helps when downloads stall on Docker's build network.

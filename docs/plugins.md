@@ -70,7 +70,7 @@ The plugin returns its manifest from the `manifest` export, as JSON (with the Ru
   "version": "1.0.0",
   "description": "Posts server events to a URL.",
   "author": "TruckBed",
-  "homepage": "https://github.com/ForeverFreed/truckbed",
+  "homepage": "https://github.com/TruckBed/truckbed",
   "minServerVersion": "0.1.0",
   "provides": ["events", "tasks"],
   "capabilities": {

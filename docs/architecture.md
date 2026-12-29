@@ -49,7 +49,7 @@ From the original brief ([`IDEA.md`](IDEA.md)):
 
 ### Deployment
 
-- **Tier 1:** Linux x86_64 and aarch64, and a multi-arch OCI image (`ghcr.io/foreverfreed/truckbed`). See [CI](#tooling-and-ci) for what's checked when.
+- **Tier 1:** Linux x86_64 and aarch64, and a multi-arch OCI image (`ghcr.io/truckbed/truckbed`). See [CI](#tooling-and-ci) for what's checked when.
 - **Tier 2:** Windows x86_64. It builds and runs its tests; there's no hardware transcoding on Windows yet (NVENC, QSV or AMF through D3D11 *(planned)*). No Windows-only features.
 - **Container:**
   - One volume, `/config`, for all state (settings, database, images, plugins); `/cache` for transcodes (disposable, not a volume, tmpfs recommended); read-only media mounts.

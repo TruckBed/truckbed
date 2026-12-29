@@ -795,7 +795,7 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 *2026-11-29*
 
-- **Decision:** the image is `ghcr.io/foreverfreed/truckbed`, from the repo `ForeverFreed/truckbed`.
+- **Decision:** the image is `ghcr.io/truckbed/truckbed`, from the repo `TruckBed/truckbed`.
 
 ### The container keeps all state in /config
 
@@ -871,7 +871,7 @@ Several controls were told apart only by a faint fill or by color, under the con
 *2026-12-25*
 
 - **Decision:** a demo server updates itself every night to the latest `main` that passed CI, with no command. One command does it at once.
-- **CI publishes `:edge`:** every push to `main` that isn't docs-only and passes every job pushes `ghcr.io/foreverfreed/truckbed:edge` for amd64, labeled with its commit. A run started again later publishes only while its commit is still `main`'s, so `:edge` never goes back. Version tags publish the release image for both architectures.
+- **CI publishes `:edge`:** every push to `main` that isn't docs-only and passes every job pushes `ghcr.io/truckbed/truckbed:edge` for amd64, labeled with its commit. A run started again later publishes only while its commit is still `main`'s, so `:edge` never goes back. Version tags publish the release image for both architectures.
 - **The machine pulls, every night:** a systemd timer runs the update script (`docker/demo/update.sh`) from a clone of the repository. Nothing outside the machine holds a key to it. An update that ends before the swap gives the running image its name back.
 - **The scripts match the image:** the update checks out the image's commit, so the compose file, the demo's settings and the library list are that commit's.
 - **Qualities are made before the swap:** the update runs `prepare` from the incoming image, held to the processors `DEMO_PREPARE_CPUS` allows, while the running server keeps serving. Both images' folders sit side by side; the ones nothing leads to are deleted after the swap.

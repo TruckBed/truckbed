@@ -6,7 +6,7 @@
 # "Try the demo". An app enters with POST /api/v1/auth/demo.
 #
 # First start, on the machine that will serve it:
-#   1. git clone https://github.com/ForeverFreed/truckbed.git && cd truckbed
+#   1. git clone https://github.com/TruckBed/truckbed.git && cd truckbed
 #   2. cp docker/demo/local.env.example docker/demo/local.env, and fill it in.
 #   3. dev/demo/build-library.sh docker/demo/state/media --films
 #      It prints the films' size before it fetches them. The two HDR films are left out: they need
@@ -57,8 +57,8 @@ services:
   truckbed:
     # CI publishes this tag, for amd64, from each push to `main` that passes. Without it (another
     # architecture, a build of your own), build the image and give it the name:
-    #   docker build -f docker/Dockerfile -t ghcr.io/foreverfreed/truckbed:edge .
-    image: ghcr.io/foreverfreed/truckbed:edge
+    #   docker build -f docker/Dockerfile -t ghcr.io/truckbed/truckbed:edge .
+    image: ghcr.io/truckbed/truckbed:edge
     container_name: truckbed-demo
     restart: unless-stopped
     # Time to finish what is playing and close the database before Docker kills the server.
@@ -87,7 +87,7 @@ services:
   # make a quality the same way, the same two env files and the same settings file.
   prepare:
     profiles: ["prepare"]
-    image: ghcr.io/foreverfreed/truckbed:edge
+    image: ghcr.io/truckbed/truckbed:edge
     # The processors it may take, so that a running server keeps serving. 0 is no limit. An update
     # sets it from local.env.
     cpus: ${DEMO_PREPARE_CPUS:-0}

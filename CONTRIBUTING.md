@@ -4,7 +4,7 @@ TruckBed welcomes contributions to its development, and we're always looking for
 
 TruckBed is still in early development, so please open a pull request for anything you'd like to change: new features, bug fixes, documentation edits. Pull requests make it easy for us to follow what changed, and they run the automated checks.
 
-For questions, use [Discussions](https://github.com/ForeverFreed/truckbed/discussions); [`SUPPORT.md`](SUPPORT.md) says what goes where. Security problems are reported privately: see [`SECURITY.md`](SECURITY.md). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+For questions, use [Discussions](https://github.com/TruckBed/truckbed/discussions); [`SUPPORT.md`](SUPPORT.md) says what goes where. Security problems are reported privately: see [`SECURITY.md`](SECURITY.md). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Before you start
 

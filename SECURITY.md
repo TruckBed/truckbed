@@ -8,7 +8,7 @@ TruckBed is pre-alpha and has no releases yet. Only the latest commit on `main` 
 
 Please don't open a public issue for a security problem.
 
-Report it privately through GitHub: [Report a vulnerability](https://github.com/ForeverFreed/truckbed/security/advisories/new) (the repository's **Security** tab). The report is visible only to you and the maintainer.
+Report it privately through GitHub: [Report a vulnerability](https://github.com/TruckBed/truckbed/security/advisories/new) (the repository's **Security** tab). The report is visible only to you and the maintainer.
 
 A useful report says:
 

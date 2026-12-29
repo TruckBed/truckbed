@@ -256,7 +256,7 @@ pub fn http_client(allowed: Capabilities) -> reqwest::Result<reqwest::Client> {
         .user_agent(concat!(
             "TruckBed/",
             env!("CARGO_PKG_VERSION"),
-            " (https://github.com/ForeverFreed/truckbed; plugin)"
+            " (https://github.com/TruckBed/truckbed; plugin)"
         ))
         .timeout(HTTP_TIMEOUT)
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
