@@ -119,7 +119,7 @@ function PlayerSetup({ item, onBack }: { item: ItemDetail; onBack: () => void })
   return <PlayerView item={item} onBack={onBack} initialPreferences={prefs.data?.preferences ?? null} />;
 }
 
-/** How often the player asks the server which renditions it can't encode in time. */
+/** How often the player asks the server what the stream's renditions are, and which of them it can't encode in time. */
 const SPEED_CHECK_MS = 3000;
 
 function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; onBack: () => void; initialPreferences: SeriesTrackPreferences | null }) {
@@ -133,8 +133,6 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
   /** Renditions to choose between: a single one is nothing to switch to. */
   const ladder = levels.length > 1 ? levels : NO_LEVELS;
   const [session, setSession] = useState<SessionInfo | null>(null);
-  /** How fast the server converts the rendition that's playing, once it has measured it. */
-  const encoderSpeed = session?.renditions.find((r) => r.height === levelHeight)?.speed;
   const [showPlaybackInfo, setShowPlaybackInfo] = useState(false);
   const sessionRef = useRef<string | null>(null);
   /** The height cap the current session was started with (a quality pick), if any. */
@@ -218,6 +216,8 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
   });
   const [startAt, setStartAt] = useState(initialMs);
   const [info, setInfo] = useState<PlaybackInfo | null>(null);
+  /** The rendition that's playing, as the server describes it: how it is made, and how fast. */
+  const rendition = session && session.id === info?.sessionId ? session.renditions.find((r) => r.height === levelHeight) : undefined;
   const [failure, setFailure] = useState<PlaybackFailure | null>(null);
   const [ended, setEnded] = useState(false);
   const [idle, setIdle] = useState(false);
@@ -392,8 +392,8 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [player, item.id, file?.id, choice.audio, choice.quality, choice.forceTranscode, choice.adaptive, burnKey, burnKey ? burnOffsetMs : 0, attempt]);
 
-  // Encoder feedback: keep Auto off renditions the server can't encode in
-  // realtime. Engines pick by bandwidth only; this caps them below the slow ones.
+  // What the stream's renditions are, and encoder feedback: keep Auto off renditions the server
+  // can't encode in realtime. Engines pick by bandwidth only; this caps them below the slow ones.
   useEffect(() => {
     const id = info?.sessionId;
     if (!id || !player) return;
@@ -401,11 +401,12 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
       // A session that has ended has nothing to say. The engine needs the manifest first; the
       // next check catches it.
       if (goneSession.current === id) return;
-      if (player.level !== -1 || player.levels.length === 0 || document.visibilityState === "hidden") return;
+      if (player.levels.length === 0 || document.visibilityState === "hidden") return;
       void sessionInfo(id).then((s) => {
         if (!s || sessionRef.current !== id) return;
         setSession(s);
-        player.setLevelCap(levelCap(player.levels, s.renditions));
+        // A picked rendition is the viewer's: the cap is for Auto.
+        if (player.level === -1) player.setLevelCap(levelCap(player.levels, s.renditions));
       });
     };
     // At once: speeds measured in earlier sessions already rule renditions out, so the
@@ -921,6 +922,7 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
       quality={choice.quality}
       levelHeight={levelHeight}
       info={info}
+      rendition={rendition}
       sourceHeight={videoStream?.height}
       onLevel={(index) => player?.setLevel(index)}
       onRestart={(quality) => restart({ quality })}
@@ -998,7 +1000,7 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
             engine={stream.engine}
             levels={levels}
             levelHeight={levelHeight}
-            encoderSpeed={encoderSpeed}
+            rendition={rendition}
           />
         )}
         {failure && (

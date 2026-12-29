@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { codecName, containerName, formatBitrate, formatBytes, joinMeta } from "@/lib/format";
 import { platform } from "@/platform";
 import type { Player, PlayerLevel, PlayerStats } from "@/player";
-import { modeText } from "@/player/labels";
+import { modeText, type Rendition } from "@/player/labels";
 import s from "./PlaybackInfoOverlay.module.css";
 
 /** What the engine measures, and the seconds buffered ahead. */
@@ -27,11 +27,15 @@ export function PlaybackInfoOverlay(props: {
   levels: readonly PlayerLevel[];
   /** The height playing now, where the engine says. */
   levelHeight: number | null;
-  /** How fast the server converts the rendition playing, once it has measured it. */
-  encoderSpeed: number | null | undefined;
+  /** The rendition playing, once the server has said what the stream holds. */
+  rendition: Rendition | undefined;
 }) {
   const { t } = useTranslation();
-  const { player, info, file, videoStream, levelHeight } = props;
+  const { player, info, file, videoStream, levelHeight, rendition } = props;
+  /** The picture on screen is converted, whatever the stream's best rendition is. */
+  const converted = rendition ? rendition.mode === "transcode" : info.mode === "transcode";
+  /** Converted only for being a lower quality: the file's own picture is the stream's best. */
+  const lowerQuality = converted && info.mode !== "transcode";
   const [stats, setStats] = useState(() => measure(player));
   useEffect(() => {
     const timer = window.setInterval(() => setStats(measure(player)), 1000);
@@ -43,11 +47,12 @@ export function PlaybackInfoOverlay(props: {
       <h2>{t("player.playbackInfo")}</h2>
       <dl>
         <dt>{t("player.infoMode")}</dt>
-        <dd>{modeText(info)}</dd>
-        {info.reasons.length > 0 && (
+        <dd>{modeText(info, rendition)}</dd>
+        {(lowerQuality || info.reasons.length > 0) && (
           <>
             <dt>{t("player.infoWhy")}</dt>
             <dd>
+              {lowerQuality && <div>{t("player.infoWhyLowerQuality")}</div>}
               {info.reasons.map((r) => (
                 <div key={r}>{t(`player.reason.${r}`)}</div>
               ))}
@@ -69,15 +74,15 @@ export function PlaybackInfoOverlay(props: {
           </>
         )}
         <dt>{t("player.infoPlaying")}</dt>
-        <dd>{joinMeta([levelHeight ? t("player.qualityHeight", { height: levelHeight }) : null, playing && formatBitrate(playing.bitrate), info.encoder])}</dd>
+        <dd>{joinMeta([levelHeight ? t("player.qualityHeight", { height: levelHeight }) : null, playing && formatBitrate(playing.bitrate), rendition ? converted && rendition.encoder : info.encoder])}</dd>
         <dt>{t("player.infoBuffer")}</dt>
         <dd>{t("player.infoSeconds", { count: Math.round(stats.buffered) })}</dd>
         <dt>{t("player.infoFrames")}</dt>
         <dd>{t("player.infoDropped", { dropped: stats.dropped, decoded: stats.decoded })}</dd>
-        {info.mode === "transcode" && typeof props.encoderSpeed === "number" && (
+        {converted && typeof rendition?.speed === "number" && (
           <>
             <dt>{t("player.infoEncoderSpeed")}</dt>
-            <dd>{t("activity.speed", { speed: props.encoderSpeed.toFixed(2) })}</dd>
+            <dd>{t("activity.speed", { speed: rendition.speed.toFixed(2) })}</dd>
           </>
         )}
       </dl>

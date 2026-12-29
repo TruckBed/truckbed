@@ -1,5 +1,5 @@
 // How the player's menus and overlays name tracks and the way a stream plays.
-import type { MediaStream, PlaybackInfo, SubtitleTrack } from "@truckbed/api-client";
+import type { MediaStream, PlaybackInfo, SessionInfo, SubtitleTrack } from "@truckbed/api-client";
 import { i18n } from "@/i18n";
 import { channelsLabel, codecName, joinMeta, languageName } from "@/lib/format";
 import { conversionBy } from "./decisions";
@@ -35,11 +35,20 @@ export function audioLabel(stream: MediaStream): string {
   return joinMeta([languageName(stream.language), codecName(stream.codec), channels, title, stream.isCommentary && commentary]);
 }
 
-/** Plain-language "how this is playing", for the quality menu and the playback-info overlay. */
-export function modeText(info: PlaybackInfo): string {
-  if (info.mode === "direct") return i18n.t("player.modeDirect");
-  if (info.mode === "remux") return i18n.t("player.modeRemux");
-  const by = conversionBy(info.encoder);
+/** One quality of a stream that has several, as the server describes it. */
+export type Rendition = SessionInfo["renditions"][number];
+
+/**
+ * Plain-language "how this is playing", for the quality menu and the playback-info overlay.
+ * `playing` is the rendition on screen, once the server has said what its stream holds: under a
+ * picture that is only repackaged, the lower ones are converted. Without it the stream's best
+ * rendition speaks for all.
+ */
+export function modeText(info: PlaybackInfo, playing?: Rendition): string {
+  const mode = playing?.mode ?? info.mode;
+  if (mode === "direct") return i18n.t("player.modeDirect");
+  if (mode === "remux") return i18n.t("player.modeRemux");
+  const by = conversionBy(playing ? playing.encoder : info.encoder);
   if (by === "prepared") return i18n.t("player.modePrepared");
   return by === "gpu" ? i18n.t("player.modeTranscodeGpu") : i18n.t("player.modeTranscodeCpu");
 }

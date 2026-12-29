@@ -47,3 +47,45 @@ test("picking a re-encoded quality under a remux shows it at once, mid-GOP", asy
   expect(shown, `new rendition shown at ${shown} s (picked at ${at} s); fetched ${fetched.join(" ")}`).toBeLessThan(at + 3);
   expect(shown).toBeGreaterThanOrEqual(at - 0.5);
 });
+
+test("the player says how the quality on screen plays, not how the stream's best one does", async ({ page }) => {
+  const movie = await setUp(page, "player-abr-says");
+  await page.goto(`/play/${movie}?t=0`);
+  const height = () => page.evaluate(() => document.querySelector("video")?.videoHeight ?? 0);
+  const pick = async (item: "first" | "last") => {
+    await showControls(page);
+    await page.getByRole("button", { name: "Quality" }).click();
+    // The first is Auto; the renditions follow it, best first.
+    await (item === "last" ? page.getByRole("menuitemradio").last() : page.getByRole("menuitemradio", { name: /^1080p/ })).click();
+    await page.keyboard.press("Escape");
+  };
+  const overlay = page.getByRole("complementary", { name: "Playback information" });
+  const row = (name: string) => overlay.locator("dt", { hasText: name }).locator("xpath=following-sibling::dd[1]");
+  const repackaged = "Repackaged by the server for this device; the picture isn't re-encoded.";
+  const converted = /Converted by the server on its (processor|graphics card)\./;
+
+  // The file's own picture, copied: the top rendition.
+  await pick("first");
+  await expect.poll(height, { timeout: 30_000 }).toBe(1080);
+  await showControls(page);
+  await page.getByRole("button", { name: "Playback information" }).click();
+  await expect(row("Playback mode")).toHaveText(repackaged);
+  await expect(row("Why the server converted it")).not.toContainText("A lower quality");
+
+  // A rendition under it is converted, and the panel says so and why.
+  await pick("last");
+  await expect.poll(height, { timeout: 30_000 }).toBeLessThan(1080);
+  await expect(row("Playback mode")).toHaveText(converted, { timeout: 15_000 });
+  await expect(row("Why the server converted it")).toContainText("A lower quality than the file's own is playing");
+  await expect(row("Why the server converted it")).toContainText("The container isn't supported");
+  await showControls(page);
+  await page.getByRole("button", { name: "Quality" }).click();
+  await expect(page.getByRole("menu", { name: "Quality" })).toContainText(converted);
+  await page.keyboard.press("Escape");
+
+  // Back on the copy, it is repackaged again.
+  await pick("first");
+  await expect.poll(height, { timeout: 30_000 }).toBe(1080);
+  await expect(row("Playback mode")).toHaveText(repackaged, { timeout: 15_000 });
+  await expect(row("Why the server converted it")).not.toContainText("A lower quality");
+});

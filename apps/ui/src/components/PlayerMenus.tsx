@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { clampOffset, formatOffset, OFFSET_STEP_MS } from "@/lib/subtitleOffset";
 import type { PlayerLevel } from "@/player";
 import { offersCap, QUALITIES, type QualityId } from "@/player/decisions";
-import { audioLabel, modeText, subtitleLabel } from "@/player/labels";
+import { audioLabel, modeText, type Rendition, subtitleLabel } from "@/player/labels";
 import { Menu, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "./Menu";
 import s from "./PlayerMenus.module.css";
 
@@ -108,6 +108,8 @@ export function QualityMenu(props: MenuProps & {
   /** The height playing now, where the engine says. */
   levelHeight: number | null;
   info: PlaybackInfo | null;
+  /** The rendition playing, once the server has said what the stream holds. */
+  rendition: Rendition | undefined;
   sourceHeight: number | null | undefined;
   onLevel: (index: number) => void;
   onRestart: (quality: QualityId) => void;
@@ -159,7 +161,7 @@ export function QualityMenu(props: MenuProps & {
       {info && (
         <>
           <MenuSeparator />
-          <p className={s.mode}>{modeText(info)}</p>
+          <p className={s.mode}>{modeText(info, props.rendition)}</p>
         </>
       )}
     </Menu>

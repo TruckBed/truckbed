@@ -633,6 +633,7 @@ export const en = {
     playbackInfo: "Playback information",
     infoMode: "Playback mode",
     infoWhy: "Why the server converted it",
+    infoWhyLowerQuality: "A lower quality than the file's own is playing",
     infoSource: "Source",
     infoPlaying: "Current stream",
     infoPlayer: "Player",
