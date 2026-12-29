@@ -13,7 +13,7 @@
     "lint": "eslint . && stylelint \"src/**/*.css\" && node scripts/check-i18n-bundles.mjs && node scripts/check-i18n-unused.mjs && node scripts/check-themes.mjs && knip --directory ../.."
   },
   "dependencies": {
-    "@fontsource/atkinson-hyperlegible-next": "^5.3.1",
+    "@fontsource/atkinson-hyperlegible-next": "^6.0.0",
     "@fontsource/jetbrains-mono": "^6.0.0",
     "@tanstack/react-query": "^5.108.9",
     "@tanstack/react-virtual": "^3.15.4",
