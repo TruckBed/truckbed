@@ -107,9 +107,9 @@ samp {
 }
 
 /*
- * Focus ring (DESIGN.md §12.3): 2px --accent-text outline, 2px offset, on everything. Chromium 85
- * has no :focus-visible, so the :not() rule is dropped there and every focus shows the
- * ring, which is what a remote needs. Newer browsers hide it after mouse clicks.
+ * Focus ring (DESIGN.md §12.3): 2px --accent-text outline, 2px offset, on everything that has
+ * the focus. The :not() rule takes it away where the browser wouldn't show the focus, as after a
+ * mouse click.
  */
 :focus {
   outline: var(--focus-ring) solid var(--accent-text);

@@ -30,7 +30,7 @@ const browserFullscreen: PlatformFullscreen = {
   },
 };
 
-/** The device is set to light. Engines that can't say (2022 TVs) count as dark. */
+/** The device is set to light. One whose browser can't say counts as dark. */
 const LIGHT = "(prefers-color-scheme: light)";
 
 /** The shell's bridge, read once (shells inject it before the UI's scripts run). */

@@ -5,7 +5,7 @@ import { Relay } from "./Relay";
 import type { ControlProps } from "./Tooltip";
 import s from "./Tooltip.module.css";
 
-/** Whether `el` has the focus and shows it, which a click doesn't make it do. Chromium 85 can't tell, and shows every focus. */
+/** Whether `el` has the focus and shows it, which a click doesn't make it do. Without `:focus-visible` the browser shows every focus. */
 const showsFocus = (el: HTMLElement) => el === document.activeElement && (!CSS.supports("selector(:focus-visible)") || el.matches(":focus-visible"));
 
 /**

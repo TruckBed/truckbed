@@ -24,11 +24,11 @@ export function moved<T>(items: readonly T[], from: number, to: number): T[] {
  * the viewport are in the page), and optionally reordered by dragging (DESIGN.md §6.4,
  * reordering). Each row is measured, so rows may differ in height and grow in 10-foot mode.
  *
- * With `onMove`, every row gets a drag handle: pointer events (mouse, pen, touch), so it works
- * on Chromium 85 and needs no drag-and-drop API. Dragging near the window's top or bottom
- * scrolls it. The handle is for pointers only; the keyboard and remote way to move a row (move
- * up, move down) belongs in the row's own menu, which the caller draws. Playlists use it;
- * collections (planned) are to use it the same way.
+ * With `onMove`, every row gets a drag handle: pointer events (mouse, pen, touch), not the
+ * drag-and-drop API. Dragging near the window's top or bottom scrolls it. The handle is for
+ * pointers only; the keyboard and remote way to move a row (move up, move down) belongs in the
+ * row's own menu, which the caller draws. Playlists use it; collections (planned) are to use it
+ * the same way.
  */
 export function VirtualList<T>({
   items,

@@ -4,8 +4,8 @@ import { FRAME_CONFIG, type FrameConfig } from "./protocol";
  * The script the app puts at the top of a plugin page's document (`docs/plugins.md`, Pages):
  * `window.truckbed`, the page's side of the bridge. It runs inside the sandboxed frame, so it
  * is written as one self-contained function (nothing from outside it is in scope there), kept
- * small and to what Chromium 85 runs, and started with `FRAME_CONFIG`: the protocol's
- * constants come from `protocol.ts`, the same module the app's side reads.
+ * small, and started with `FRAME_CONFIG`: the protocol's constants come from `protocol.ts`, the
+ * same module the app's side reads.
  */
 export function frameScript(): string {
   // `<` escaped: the configuration can't end the script element it sits in.

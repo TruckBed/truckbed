@@ -1,4 +1,4 @@
-/* Aspect boxes with the padding technique: aspect-ratio needs Chromium 88 (DESIGN.md §18.1). */
+/* Aspect boxes: the block padding of `::before`, a share of the box's width, holds each shape. */
 .box {
   position: relative;
   overflow: hidden;
