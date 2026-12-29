@@ -16,9 +16,7 @@ RUN ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack 
 # IPv6 from build containers is unreliable on this host; force IPv4 for apt.
 # VAAPI drivers (AMD: Mesa; Intel: iHD, which Debian builds for amd64 only) and vainfo: only
 # used when a GPU is passed in (TRUCKBED_DEV_VAAPI=1). The X/GTK/NSS libraries are what headless Chromium
-# needs: the UI's Chromium 85 smoke test (dev/scripts/chromium85.sh) and Playwright. The MinGW-w64
-# C compiler is for check.sh's Windows-target clippy: some build scripts compile C even for a check
-# (only its win32-threads flavor: the gcc-mingw-w64-x86-64 package adds a second ~200 MB one).
+# needs: the UI's Chromium 85 smoke test (dev/scripts/chromium85.sh) and Playwright.
 RUN echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4 \
     && apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg jq unzip \
@@ -26,15 +24,12 @@ RUN echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4 \
         libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libxcomposite1 libxdamage1 libxtst6 \
         libxrandr2 libxkbcommon0 libcups2t64 libatspi2.0-0t64 libgtk-3-0t64 libgbm1 \
         libasound2t64 fonts-dejavu-core \
-        gcc-mingw-w64-x86-64-win32 \
     && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
         apt-get install -y --no-install-recommends intel-media-va-driver; fi \
     && rm -rf /var/lib/apt/lists/*
 
 # wasm32-wasip2: plugins (plugin-api/) are WebAssembly components.
-# x86_64-pc-windows-gnu (with the MinGW-w64 C compiler above): check.sh lints the workspace's
-# Windows build.
-RUN rustup component add rustfmt clippy && rustup target add wasm32-wasip2 x86_64-pc-windows-gnu
+RUN rustup component add rustfmt clippy && rustup target add wasm32-wasip2
 
 # cargo-deny checks dependency licenses (deny.toml). A release binary, pinned by checksum.
 ARG CARGO_DENY=0.22.3
