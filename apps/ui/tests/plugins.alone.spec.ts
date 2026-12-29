@@ -69,7 +69,7 @@ test("plugins: install, approve, settings, tasks, turn off, remove", async ({ pa
     await everyTier(browser, "plugins-empty", "/admin/plugins", empty);
     await page.goto("/admin/plugins");
     await empty(page);
-    await expect(page.getByRole("link", { name: "Learn more about plugins" })).toHaveAttribute("href", /docs\/plugins\.md$/);
+    await expect(page.getByRole("link", { name: "Learn more about plugins" })).toHaveAttribute("href", /\/wiki\/Plugins$/);
     // The server's own plugin settings stay on the page.
     await expect(page.getByText("Run plugins", { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Plugins", exact: true }).first()).toHaveAttribute("aria-current", "page");
