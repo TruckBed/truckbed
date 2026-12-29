@@ -7,6 +7,8 @@ name: CI
 #   lints and tests on Linux aarch64 and Windows, and a test build of the release image. The
 #   Windows job also runs weekly, so a new toolchain or runner image shows up without a push;
 # - the advisory lookup runs weekly, on version tags and on demand;
+# - a push to main that ran the full jobs and passed them all also publishes the image as :edge
+#   (amd64): the image a demo server follows (docker/demo/update.sh);
 # - the release image is published (amd64 + arm64, the arm64 half compiled under emulation) only
 #   for version tags (v*) and on demand, and only when every job above has passed.
 # The check is `dev/truckbed check push`, the command that must pass locally before every push. It
@@ -267,6 +269,71 @@ jobs:
           echo "The container didn't become healthy (last status: $status)" >&2
           docker logs truckbed >&2
           exit 1
+
+  # The image a demo server follows (docker/demo/update.sh): each push to main that isn't
+  # docs-only publishes it as :edge once the jobs it needs have passed. It is for amd64 only, so
+  # it is image-build's build again, from that job's cache, with no emulation. Its labels carry the
+  # commit, which the update checks out. Not `advisories`: it doesn't run on a push, and a need
+  # that is skipped skips this job. Pushes to main run one after the other (`concurrency`), so
+  # :edge is the newest of them that passed.
+  edge:
+    needs: [changes, check, aarch64, windows, image-build]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.changes.outputs.docs-only != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # A run that somebody starts again later would put its commit back over a newer one, and a
+      # demo would follow it there. Such a run publishes only while its commit is still main's.
+      - id: turn
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTEMPT: ${{ github.run_attempt }}
+          REPO: ${{ github.repository }}
+          THIS: ${{ github.sha }}
+        run: |
+          publish=true
+          if [ "$ATTEMPT" -gt 1 ]; then
+            newest="$(gh api "repos/$REPO/commits/main" --jq .sha)"
+            if [ "$newest" != "$THIS" ]; then
+              echo "::notice::Not published: this run was started again, and main is at $newest by now."
+              publish=false
+            fi
+          fi
+          echo "publish=$publish" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.turn.outputs.publish == 'true'
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.turn.outputs.publish == 'true'
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.turn.outputs.publish == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The one tag, and the labels: org.opencontainers.image.revision is the commit.
+      - id: meta
+        if: steps.turn.outputs.publish == 'true'
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/foreverfreed/truckbed
+          flavor: latest=false
+          tags: type=raw,value=edge
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.turn.outputs.publish == 'true'
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=image-build
 
   image:
     # Everything that can reject a release. A job listed here that a trigger skips would skip this

@@ -30,10 +30,9 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 - **The screenshot command** (`dev/truckbed`, `docs/screenshots/`, `README.md`): `dev/truckbed screenshots` builds the library with stand-ins, fills a throwaway server and captures the README's images. Two runs in a row stay inside the threshold. It waits until [the library's content](#the-demo-library) is settled.
 
 **CI, by the maintainer** (a workflow is proven only by a push)
-- **The `:edge` image** (`.github/workflows/ci.yml`): any time.
 - **The weekly screenshots job** (a workflow of its own): after the screenshot command.
 
-**A demo can go live** once `:edge` is merged. Until `prepare` has filled its folder it plays files as they are and a quality pick is refused and says so. Netflix's two titles stay out ([why](#the-demo-library)).
+**A demo can go live** once a push has published `:edge`. Until `prepare` has filled its folder it plays files as they are and a quality pick is refused and says so. Netflix's two titles stay out ([why](#the-demo-library)).
 
 **After each wave:** `dev/truckbed codegen` and the check on the merged tree, the *(planned)* marks removed from the decisions the wave built, and its lines deleted here.
 
@@ -373,8 +372,9 @@ Decisions: [visitors](decisions.md#demo-visitors), [what a visitor may read and 
 
 ### The demo's update
 
-Decision: [the demo follows `main`](decisions.md#the-demo-follows-main). Built: `docker/demo/update.sh`, its nightly timer, and a test of its paths against stand-ins for Docker, git and curl. CI doesn't publish `:edge` yet.
+Decision: [the demo follows `main`](decisions.md#the-demo-follows-main). Built: `docker/demo/update.sh`, its nightly timer, and a test of its paths against stand-ins for Docker, git and curl. The `edge` job in CI publishes the image it pulls.
 
+- The `edge` job has never run: a workflow is proven only by a push. After the first push that passes, `docker buildx imagetools inspect ghcr.io/foreverfreed/truckbed:edge` has to show that commit as the image's revision, and the package has to be public for a machine to pull it without signing in.
 - Never run against a real registry, Docker's own commands or systemd. Only its visit ran against a real server.
 - When the last film of a library is taken off the list, its titles stay listed, unplayable, and their qualities stay: a scan and `prepare --prune` both take a folder without videos for one that isn't there, and every update after it ends with status 1 once its visit has passed. Until that is built, such a library is deleted from the dashboard.
 - An update that fails between the removal and the swap leaves the server that runs listing films whose files are gone, until the next run.

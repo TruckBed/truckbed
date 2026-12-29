@@ -752,7 +752,7 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 - **Every push to `main` and every PR** (except docs-only changes) runs the check on Linux x86_64 (`dev/truckbed check push`, in the dev image), clippy and the Rust tests on Linux aarch64, the Windows job (clippy, build, tests, with the toolchain from `rust-toolchain.toml`) and a test build of the release image for amd64, which is started once and must report healthy.
 - **Weekly:** the Windows job and the advisory lookup, which also runs on version tags and on demand.
-- **Publishing:** the release image (amd64 + arm64) is pushed for `v*` tags and on demand. A push to `main` publishes no release; an `:edge` image for amd64 follows each one that passes *(planned, [the demo follows `main`](#the-demo-follows-main))*.
+- **Publishing:** the release image (amd64 + arm64) is pushed for `v*` tags and on demand. A push to `main` publishes no release: each one that isn't docs-only and passes the jobs above publishes an `:edge` image for amd64 ([the demo follows `main`](#the-demo-follows-main)).
 - **Every push to `main` gets a result:** up to 100 pushes wait their turn behind the run in progress. Only a pull request's newer push cancels its older run.
 - **Docs-only changes** run one small job with the two checks that read docs. **Publishing** waits for every other job.
 - **Why:** Windows is a supported platform and the check on Linux only lints its `cfg(windows)` code, and only locally (clippy for `x86_64-pc-windows-gnu`), without building or running it; `dev/truckbed check` doesn't build the release image. Hosted runners are free for public repos.
@@ -868,8 +868,8 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 *2026-12-25*
 
-- **Decision** *(planned)*: a demo server updates itself every night to the latest `main` that passed CI, with no command. One command does it at once.
-- **CI publishes `:edge`** *(planned)*: every push to `main` that isn't docs-only and passes every job pushes `ghcr.io/foreverfreed/truckbed:edge` for amd64, labeled with its commit. Version tags publish the release image for both architectures.
+- **Decision:** a demo server updates itself every night to the latest `main` that passed CI, with no command. One command does it at once.
+- **CI publishes `:edge`:** every push to `main` that isn't docs-only and passes every job pushes `ghcr.io/foreverfreed/truckbed:edge` for amd64, labeled with its commit. A run started again later publishes only while its commit is still `main`'s, so `:edge` never goes back. Version tags publish the release image for both architectures.
 - **The machine pulls, every night:** a systemd timer runs the update script (`docker/demo/update.sh`) from a clone of the repository. Nothing outside the machine holds a key to it. An update that ends before the swap gives the running image its name back.
 - **The scripts match the image:** the update checks out the image's commit, so the compose file, the demo's settings and the library list are that commit's.
 - **Qualities are made before the swap:** the update runs `prepare` from the incoming image, held to the processors `DEMO_PREPARE_CPUS` allows, while the running server keeps serving. Both images' folders sit side by side; the ones nothing leads to are deleted after the swap.

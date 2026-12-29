@@ -55,7 +55,8 @@
 name: truckbed-demo
 services:
   truckbed:
-    # CI doesn't publish this tag yet. Until it does, build the image and give it the name:
+    # CI publishes this tag, for amd64, from each push to `main` that passes. Without it (another
+    # architecture, a build of your own), build the image and give it the name:
     #   docker build -f docker/Dockerfile -t ghcr.io/foreverfreed/truckbed:edge .
     image: ghcr.io/foreverfreed/truckbed:edge
     container_name: truckbed-demo
