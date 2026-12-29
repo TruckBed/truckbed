@@ -59,7 +59,7 @@ There is one check, [`dev/scripts/check.sh`](../dev/scripts/check.sh) ([decision
 |---|---|---|
 | `dev/truckbed check` | Every step once, browser tests on every CPU | On the final tree of work that changes code, scripts, tests or build files, before it is merged or handed over |
 | `dev/truckbed check push` | The same steps, browser tests in a hosted CI runner's shape | Before every push |
-| `dev/truckbed check docs` | On the host: spelling, and that the settings' help links name headings that exist | CI runs it for a docs-only change |
+| `dev/truckbed check docs` | On the host: spelling, and that the settings' help links name wiki pages and headings that exist | CI runs it for a docs-only change |
 
 A commit that only touches prose (`*.md`) doesn't need the full check. The full check's steps, in order:
 
@@ -160,6 +160,7 @@ The render node defaults to `/dev/dri/renderD128`. `nvenc` and remote runs build
 
 - **Docs-only** means every changed file is a `*.md`, under `docs/`, `LICENSE` or an issue form (`dev/scripts/ci-docs-only.sh`).
 - A newer push to a pull request cancels its run; pushes to `main` wait their turn.
+- **The wiki** has a workflow of its own, [`.github/workflows/wiki.yml`](../.github/workflows/wiki.yml): a push to `main` that changes `wiki/` publishes the folder to the GitHub wiki.
 - Actions are pinned by commit, base images by version. Dependabot (`.github/dependabot.yml`) opens weekly pull requests for crates, npm packages, actions and images.
 
 ## Images and releases
@@ -177,6 +178,16 @@ The release image is [`docker/Dockerfile`](../docker/Dockerfile). To build it: `
 - A version tag is `v` plus the workspace's version in `Cargo.toml` (`v0.1.0` for `0.1.0`). Any other tag fails and publishes nothing (`dev/scripts/ci-tag-version.sh`).
 - The public demo follows `:edge` ([decision](decisions.md#the-demo-follows-main), `docker/demo/`).
 - A changelog, SBOM, provenance, signing and GitHub releases *(planned)*: see DOC-004 and TB-036 in [`known-issues.md`](known-issues.md).
+
+## Repository settings
+
+What the workflows and the docs rely on in the repository's settings on GitHub. A new repository starts without them:
+
+- **Wikis** switched on, and the wiki's first page made once on the website. The wiki's git repository doesn't exist before that, and `wiki.yml` fails.
+- **Discussions** switched on: `SUPPORT.md`, `CONTRIBUTING.md` and the issue forms send questions there.
+- **Private vulnerability reporting** switched on: `SECURITY.md` and `CODE_OF_CONDUCT.md` link to its form.
+- **The `truckbed` package public,** once CI has published it: a demo pulls `:edge` without signing in.
+- **Workflow permissions** can stay read-only by default: each workflow asks for what it needs (`packages: write` to publish an image, `contents: write` to publish the wiki).
 
 ## Docs
 

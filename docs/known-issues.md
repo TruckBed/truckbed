@@ -39,6 +39,7 @@ Plans and status are in [`roadmap.md`](roadmap.md).
 - **UI-085** (`apps/ui/src/routes/Library.tsx`, `apps/ui/src/routes/settings/MySettings.tsx`, `apps/ui/src/routes/Login.tsx`). Read in the code, not run: the bulk bar, the filter builder, the smart view dialog and the change-password dialog replace the page with the reload error when their code can't be loaded; host them in `Requested`. The sign-in page's passkey code that can't be loaded shows the general error, without Reload.
 - **UI-086** (`apps/ui/src/components/AppShell.tsx`). Read in the code, not run: a stream that starts moves the top bar's problems button, also from under a press. `DESIGN.md` §5.1 holds a place for code that arrives late, not for data that does.
 - **UI-087** (`apps/ui/src/components/DataTable.tsx`). A table's "Columns" button goes out of view as its menu adds columns (on Server → Activity after four at lg, three on a TV, two at md, unconfirmed; the last line of "the columns menu stays on screen" in `apps/ui/tests/activity.spec.ts` asserts it). The open menu stays on screen, but once it is closed the button is only reached by scrolling the table sideways. Keep the button at the table's visible edge.
+- **UI-088** (`apps/ui/src/i18n/admin.ts`, `crates/server/src/startup.rs`). Unconfirmed: the hint for a server that sees no graphics card, and the startup log, name `--gpus all` alone for NVIDIA. `docker/compose.nvidia.yaml` also sets `NVIDIA_DRIVER_CAPABILITIES=compute,video,utility`, since the toolkit's default leaves out `video`, which the encoder needs. Try `--gpus all` alone on a card, and name the variable in both if the encoder is missing.
 
 **Polish**
 - **UI-026** (`apps/ui/eslint.config.js`). The UI has no formatter, so mis-indented blocks and uneven wrapping come back. Choose one (and its line width: the code wraps at about 170 columns today), reformat once, and run its check in the UI lint.
@@ -52,6 +53,9 @@ Plans and status are in [`roadmap.md`](roadmap.md).
 - **TB-050** (`crates/api/src/images.rs`). `requests_for_one_copy_share_a_run` failed once on a busy machine (two runs where one was expected) and passed ten reruns: it counts on 1,000 `yield_now` calls being enough for the second request to arrive.
 - **TB-051** (`apps/ui/tests/settings-areas.spec.ts`). The `settings-areas` cases come close to their 30 s on a hosted runner: 19 to 23 s at any tier.
 - **TB-036** (`.github/workflows/ci.yml`). The `image` job pushes the multi-arch image on a `v*` tag, but asks for no SBOM, provenance or signature, and nothing creates a GitHub release. Turn on provenance and SBOM and add the release step, once the tag scheme and signing are decided. Its `docker/metadata-action` tags and labels haven't run yet: check them on the first tag push.
+- **TB-052** (`.github/workflows/wiki.yml`). The wiki's publishing has never run: a workflow is proven only by a push. It needs the wiki switched on and its first page made by hand ([repository settings](development.md#repository-settings)).
+- **TB-053** (`dev/truckbed`). Unconfirmed: `ui-dev` sends the API's requests to `host.docker.internal:8420`, and `dev/truckbed server` publishes that port on `127.0.0.1` only, which the container's gateway address doesn't reach. Try it without `TRUCKBED_DEV_HOSTNET`.
+- **TB-054** (`crates/server/src/main.rs`). The server runs on the first thread the system gives it. A debug build needs more than 1 MiB of stack to build the API's router, so it aborts where `ulimit -s` is 1024; the usual 8192 is enough. Nothing sets the size or says so at startup.
 
 **Tooling to consider**
 - `cargo-machete` in the check, so an unused crate dependency fails it instead of waiting for a review (knip already does this for the UI). It needs the tool in `dev/Dockerfile`.
@@ -240,6 +244,53 @@ Decision: [qualities made ahead of time](decisions.md#qualities-made-ahead-of-ti
 - The player's line for how a title plays follows the stream's top quality. On a server that also converts, it says "ahead of time" while a lower quality that isn't in the store converts live.
 - `prepare` wasn't run for HDR, 4K, HEVC or AV1 sources, on another machine than the server's, or with a remote bitrate limit set (the variants for remote playbacks have no test).
 - The demo's `prepare` service in `docker/demo/compose.yaml` was never started. It mounts the settings read-only, which the image's entrypoint may not accept for a user other than 1000.
+
+### Transcoding on graphics cards
+
+- Tone-mapped frames pass through system memory between CUDA and OpenCL (stock ffmpeg can't map one to the other). On the test card 4K HDR → 1080p runs at about 5× realtime and 4K → 4K at about 2×, so two 4K HDR conversions at full size won't keep up.
+- On the RDNA 4 test card (RX 9070 XT) the release image's drivers decode H.264, HEVC, VP9 and AV1 and encode H.264, HEVC and AV1. Tone mapping runs on the CPU there: the HDR sample's segments took 3.7 to 6.5 s where the SDR ones took 0.5 to 2 s.
+- The CPU tone-mapping chain (AMD, software) and the GPU ones disagree on brightness: on the sample with white at 203 nits the CPU chain comes out darker than the original pattern, `tonemap_opencl` close to it. Nobody has compared them on real films.
+- The release image starts on the test card and its startup probe passes (about 8 s the first time, 3 s once the driver's cache is filled). Nobody has played anything through it in a browser yet.
+- Tested on one Pascal card. Newer generations (B-frames by default, AV1) are untested.
+- Not run on a graphics card: the burned-in image subtitle graph, tone mapping for clients that show HDR, the capped forced-keyframe expression, the longer GOP when a film's last segment is long, and grouped segments for files with very close keyframes. Their command lines are unit-tested for VAAPI and NVENC only.
+- A file the card refuses (4:2:2 video) costs one failed start before the CPU decodes it, on every playback and seek. The scan knows the pixel format, so the first try could be skipped.
+
+### Streaming and adaptive bitrate
+
+- The Auto fallback hasn't been tried on a real slow network.
+- Players that map media time themselves (Safari's own HLS player, mpv, AVPlay) are untested with the 10 s media time offset: when each is first built, check that playback position still starts at 0. Media3 does: checked on an emulator with the shell at the tag `archive/android-shell`.
+- Seen once each, not reproduced: a "Couldn't start playback" before the quality menu appeared, and an end-to-end run where one sample movie was missing from the library. Treat a repeat as a real bug; `dev/scripts/ui-e2e.sh` keeps the server log of a failed run in `dev/state/e2e-server-failed.log`.
+
+### 10-foot mode on a real TV
+
+- On a real remote, check that a held OK key's repeats don't activate the card menu's first item.
+
+### Plugins
+
+- No end-to-end test loads a real plugin's script or draws a real plugin's search section; both run against faked answers, and the server's side has API tests.
+- On a TV the arrows can't leave a plugin page; Back does.
+- Other open clients see a plugin's new extensions at their next load or return to the app.
+
+### The Android shell
+
+The shell is out of the tree at the tag `archive/android-shell` ([decision](decisions.md#android-shell)). To settle when it returns:
+
+- **Stuck on a server:** when the stored address answers with something else, the app can be left with no way back to the server picker.
+- **Connect anyway** never connects when the server was found through a redirect.
+- **Its dev server** starts without sample media and leaves a half-made setup behind.
+- **Its build fails without a message** when the host's pnpm made `node_modules`: the container's `pnpm install` wants to remove the folder and has no terminal to ask on.
+- **A real device:** hardware decode, HDR, audio focus and Bluetooth, picture-in-picture gestures, rotation and battery use are unchecked.
+- **Release builds:** signing, the application ID, the app icon on a device (themed too) and a run of the minified build.
+- **CI** doesn't build the APK, and Dependabot doesn't cover the Gradle dependencies.
+- **The http:// warning** is tested through the picker's unit tests only, not on screen.
+- **Playback:** surround sound (the app reports stereo), timing and styling for subtitles the player draws, and a report when the HDMI or audio output changes (`capabilities` event).
+- **Screens:** edge-to-edge outside full screen, zooming a narrower picture to fill the screen, turning by button and then by hand on a real phone, and a tablet check.
+- **The app's own views:** translations of the picker, the tab bar's system typeface and late first appearance, and surfaces that stay dark in every theme.
+
+### Desktop and mobile apps
+
+- iOS is untested (no Mac).
+- Desktop was tested on Linux only; Windows (WebView2) is untested.
 
 ## Not reviewed yet
 

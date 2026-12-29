@@ -69,3 +69,4 @@ Checked twice: every checksum, the video host's license label for the seven film
 - A wrong checksum, a missing tool and an interrupted fetch were tried by hand; `dev/demo/test-build-library.sh` runs only the paths of `--prune`.
 - A run without `--prune` into a folder of somebody's own films puts the list's files beside them, and a later run with `--prune` then takes the folder for the script's and removes the others.
 - No container has been started from the demo's compose file, and the proxy range in `docker/demo/local.env.example` is Docker's usual one, not tried behind a proxy.
+- The series' `tvshow.nfo` (`library/shows/`) still describes Caminandes as three cartoons and gives the license of the two that are left out.

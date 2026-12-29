@@ -9,7 +9,7 @@ docker build -f docker/Dockerfile -t ghcr.io/truckbed/truckbed:dev .
 
 If the build stalls while downloading packages, add `--network host` to `docker build`; it only helps when downloads stall on Docker's build network.
 
-The one published image is `ghcr.io/truckbed/truckbed:edge`: the newest state of `main` that passed the project's tests, for x86_64 only. It isn't a release.
+CI publishes one image, `ghcr.io/truckbed/truckbed:edge`: the newest state of `main` that passed the project's tests, for x86_64 only. It isn't a release.
 
 ## Run it with docker run
 
