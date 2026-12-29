@@ -181,8 +181,10 @@ echo "flock $*" >>"$LOG"
 exec "$REAL_FLOCK" "$@"
 EOF
 
+# sleep: at once. A wait that has no limit ends here.
 stand_in sleep <<'EOF'
 echo "sleep $*" >>"$LOG"
+[ "$(grep -c '^sleep' "$LOG")" -le 200 ] || { echo "    WAITED FOR TOO LONG" >>"$LOG"; exit 98; }
 EOF
 
 # curl: the new server. $SET/<name> with a status in it answers that call with it; $SET/busy-<call>
@@ -225,6 +227,16 @@ busy() { # busy <call> <seconds>: whether the server has no place, this time
     after="$2" answer "$(cat "$SET/busy-status" 2>/dev/null || echo 503)" "{\"code\":\"$(cat "$SET/busy-code")\",\"message\":\"no place\"}"
 }
 status() { cat "$SET/status-$1" 2>/dev/null || echo "$2"; }
+# What the library workers do: the first line of $SET/activity, which goes unless it is the last. Without
+# the file no scan is queued or running. Files are still read for their tracks either way.
+activity() {
+    local now='{"running":null,"queued":[],"index":{"state":"running","files":4,"analyzed":1}}'
+    if [ -e "$SET/activity" ]; then
+        now="$(head -n 1 "$SET/activity")"
+        [ "$(wc -l <"$SET/activity")" = 1 ] || sed -i 1d "$SET/activity"
+    fi
+    echo "$now"
+}
 
 film=/api/v1/playback/session-1
 case "$method $address" in
@@ -233,6 +245,7 @@ case "$method $address" in
         busy enter 60
         answer "$(status enter 200)" '{"token":"visitor-token","user":{"id":7}}'
         ;;
+    'GET /api/v1/libraries/activity') answer "$(status activity 200)" "$(activity)" ;;
     'GET /api/v1/libraries') answer 200 "$(cat "$SET/libraries")" ;;
     'GET /api/v1/libraries/1/items?limit=500&offset=0')
         answer 200 '{"total":3,"offset":0,"limit":500,"items":[{"id":11,"kind":"movie"},{"id":12,"kind":"movie"}]}' ;;
@@ -434,13 +447,15 @@ STARTED="$SWAPPED
 docker compose ps --quiet truckbed
 docker inspect --format {{.Image}} demo-container
 docker image inspect NEW-IMAGE"
-SHOWN='curl POST /api/v1/auth/demo
-curl GET /api/v1/libraries
+LISTED='curl GET /api/v1/libraries
 curl GET /api/v1/libraries/1/items?limit=500&offset=0
 curl GET /api/v1/libraries/1/items?limit=500&offset=2
 curl GET /api/v1/libraries/2/items?limit=500&offset=0
 curl GET /api/v1/items/20/children
 curl GET /api/v1/items/21/children'
+SHOWN="curl POST /api/v1/auth/demo
+curl GET /api/v1/libraries/activity
+$LISTED"
 ENTERED="$STARTED
 $SHOWN"
 PLAYED='curl POST /api/v1/items/11/playback
@@ -457,6 +472,20 @@ curl GET /api/v1/items/13
 curl GET /api/v1/items/22
 curl GET /api/v1/items/22/files/220/subtitles/s2.vtt'
 PRUNED='docker compose --profile prepare run --rm -T prepare truckbed-server prepare /films /series --prune'
+# The server scans both libraries as it starts: asked three times, it isn't done yet.
+SCANNING='{"running":null,"queued":[1,2],"index":{"state":"done"}}
+{"running":{"libraryId":1,"phase":"metadata","done":0,"total":3},"queued":[2],"index":{"state":"done"}}
+{"running":{"libraryId":2,"phase":"scanning","done":0,"total":1},"queued":[],"index":{"state":"done"}}
+{"running":null,"queued":[],"index":{"state":"running"}}'
+SCANNED="curl POST /api/v1/auth/demo
+curl GET /api/v1/libraries/activity
+sleep 5
+curl GET /api/v1/libraries/activity
+sleep 5
+curl GET /api/v1/libraries/activity
+sleep 5
+curl GET /api/v1/libraries/activity
+$LISTED"
 # The calls after a pull that led to no swap: before the checkout, and after it.
 NAMED_BACK='docker tag OLD-IMAGE registry.example.org/demo:edge'
 WENT_BACK="git checkout --quiet --detach OLD-COMMIT
@@ -710,11 +739,12 @@ echo 'POST /api/v1/auth/demo' >"$SET/cut-at"
 run 137 <<<"$STARTED
 curl POST /api/v1/auth/demo"
 marked
+echo "$SCANNING" >"$SET/activity"
 run 0 <<<"$RESUMED
 docker compose up -d --wait --wait-timeout 300
     the database: changed by the new server, past 33, and a -wal file
 ${STARTED#"$SWAPPED"$'\n'}
-$SHOWN
+$SCANNED
 $PLAYED
 curl DELETE /api/v1/playback/session-1
 $SUBTITLES
@@ -934,9 +964,54 @@ begin "a visitor is shown no title: put back"
 echo '[]' >"$SET/libraries"
 run 1 <<<"$STARTED
 curl POST /api/v1/auth/demo
+curl GET /api/v1/libraries/activity
 curl GET /api/v1/libraries
 $(put_back_with "before the update, and a -wal file")"
 held_with "no title"
+end
+
+begin "the server still scans its libraries at first: waited, and the titles are listed once it is done"
+echo "$SCANNING" >"$SET/activity"
+run 0 <<<"$STARTED
+$SCANNED
+$PLAYED
+curl DELETE /api/v1/playback/session-1
+$SUBTITLES
+$PRUNED"
+holds "$SET/running" "$NEW"
+none "$STATE/hold"
+end
+
+begin "the scan never ends: the visit fails at its limit, put back"
+echo '{"running":{"libraryId":1,"phase":"scanning","done":0,"total":1},"queued":[],"index":{"state":"done"}}' >"$SET/activity"
+echo 33 >"$SET/copies"
+tries=''
+for _ in {1..120}; do tries+=$'curl GET /api/v1/libraries/activity\nsleep 5\n'; done
+run 1 <<<"$STARTED
+curl POST /api/v1/auth/demo
+${tries}curl GET /api/v1/libraries/activity
+$(put_back_with "before the update")"
+holds "$DATABASE" "before the update"
+holds "$SET/running" "$OLD"
+held_with "still scanning after 600 s"
+end
+
+begin "a visitor can't read whether the server scans: put back"
+echo 403 >"$SET/status-activity"
+run 1 <<<"$STARTED
+curl POST /api/v1/auth/demo
+curl GET /api/v1/libraries/activity
+$(put_back_with "before the update, and a -wal file")"
+held_with "answered 403"
+end
+
+begin "the answer doesn't say whether the server scans: put back"
+echo '{"index":{"state":"done"}}' >"$SET/activity"
+run 1 <<<"$STARTED
+curl POST /api/v1/auth/demo
+curl GET /api/v1/libraries/activity
+$(put_back_with "before the update, and a -wal file")"
+held_with "something else than the API describes"
 end
 
 begin "stopped from outside during the visit: put back"

@@ -15,7 +15,8 @@
 #      keeps serving, and lists a removed film until step 5: that is why the removal comes last. A failure
 #      up to here checks its commit out again, gives its image the name in compose.yaml again and ends.
 #      Films may be gone from the folder by then, and the next run goes on.
-#   5. Start the new image and visit it: enter, play the first film, fetch every subtitle track.
+#   5. Start the new image and visit it: enter, wait until the server has scanned its libraries, as it does
+#      when it starts, play the first film, fetch every subtitle track.
 #      docker/demo/state/swapping is there until this step or the next is done. A run that finds it
 #      pulls nothing: it finishes the update that a power cut or kill -9 ended there.
 #   6. After a failure in step 5, keep the failed server's log in docker/demo/state/update-failed.log,
@@ -42,6 +43,10 @@ HEALTHY_LIMIT=300
 MEDIA_LIMIT=180
 # How long the visit waits for a place on a busy server, in all.
 BUSY_LIMIT=300
+# How long it waits for the end of the scan a server starts with, and between two looks at it. The demo's
+# library takes seconds. A limit that is too short puts a good image back, and holds updates.
+SCAN_LIMIT=600
+SCAN_PAUSE=5
 
 # What on_exit has to undo: nothing (idle), the image's new name (pulled), that and the checkout
 # (checked-out) or the swap (swapped).
@@ -356,10 +361,27 @@ visit() {
     # A bearer token: the demo's cookie is for HTTPS only.
     read_answer '.token // error("no token")'
     TOKEN="$ANSWER"
+    wait_for_scan
     find_titles
     [ "${#TITLES[@]}" -gt 0 ] || fail "a visitor is shown no title that can be played"
     play_first
     fetch_subtitles
+}
+
+# Waits for the scan the server starts with (docker/demo/demo.env). Until it is done, the server's lists
+# can hold a film that is gone and lack one that is new.
+wait_for_scan() {
+    local waited=0
+    while true; do
+        ask "whether the server scans its libraries" 30 GET /api/v1/libraries/activity
+        expect 200
+        read_answer 'if has("running") and (.queued | type) == "array" then .running == null and .queued == [] else error("no scans") end'
+        [ "$ANSWER" != true ] || return 0
+        [ $((waited + SCAN_PAUSE)) -le "$SCAN_LIMIT" ] || fail "the server was still scanning after $waited s"
+        [ "$waited" != 0 ] || say "the server scans its libraries: waiting until it is done"
+        sleep "$SCAN_PAUSE"
+        waited=$((waited + SCAN_PAUSE))
+    done
 }
 
 # Puts the ids of the titles that can be played into TITLES, in the order a visitor is shown them.
