@@ -358,7 +358,8 @@ Reported by the agent that built the list. Checked again afterwards: every check
 - No subtitles: Sintel's are on the site that turns agents away, Sprite Fright's captions state no license, and the dev image's ffmpeg reads nothing from Meridian's EBU STL files.
 - The credit lines of Big Buck Bunny, Cosmos Laundromat, Hero, The Daily Dweebs, Meridian and Caminandes were put together from the films' credits, not taken from a wording their makers ask for.
 - Elephants Dream and Hero are 720p, the most the video host offers, and Big Buck Bunny is the 60 fps version: its 24 fps one stops at 720p.
-- The script's failure paths (a wrong checksum, a missing tool, an interrupted run) were tried by hand; no test runs them.
+- A wrong checksum, a missing tool and an interrupted fetch were tried by hand; `dev/demo/test-build-library.sh` runs only the paths of `--prune`.
+- A run without `--prune` into a folder of somebody's own films puts the list's files beside them, and a later run with `--prune` then takes the folder for the script's and removes the others.
 - No container has been started from the demo's compose file, and the proxy range in `docker/demo/local.env.example` is Docker's usual one, not tried behind a proxy.
 
 ### Demo visitors
@@ -375,7 +376,10 @@ Decisions: [visitors](decisions.md#demo-visitors), [what a visitor may read and 
 Decision: [the demo follows `main`](decisions.md#the-demo-follows-main). Built: `docker/demo/update.sh`, its nightly timer, and a test of its paths against stand-ins for Docker, git and curl. CI doesn't publish `:edge` yet.
 
 - Never run against a real registry, Docker's own commands or systemd. Only its visit ran against a real server.
-- A film an update adds shows only after a scan from the dashboard: the demo's settings turn folder watching and periodic scans off.
+- When the last film of a library is taken off the list, its titles stay listed, unplayable, and their qualities stay: a scan and `prepare --prune` both take a folder without videos for one that isn't there, and every update after it ends with status 1 once its visit has passed. Until that is built, such a library is deleted from the dashboard.
+- An update that fails between the removal and the swap leaves the server that runs listing films whose files are gone, until the next run.
+- After an image is put back, the library folder holds the new list's films only. The put-back fetches nothing: `hold` says how to bring the others back.
+- A server that can't list its libraries as it starts logs that and starts without the scan; the update's visit then finds nothing to wait for.
 - Only a real run shows: whether `docker image inspect` takes a container's image as that Docker names it (if not, every run stops before the pull); whether stopping a run also ends its `prepare` container; whether the wait for a healthy server is long enough for a long change to the database; what the timer does at a boot.
 - The script's user has to own the database, so its id is the compose file's `PUID`. Other ids weren't tried.
 - The images of updates that failed or never swapped are never removed.
