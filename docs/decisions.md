@@ -51,10 +51,10 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 
 ### Repository boundaries
 
-*2026-12-02*
+*2026-12-02, amended 2026-12-29*
 
-- **Decision:** this repo holds the server, `apps/ui`, the generated clients and the thin shells (Tauri, webOS, Tizen, Android TV, mobile): everything that shares the UI or builds against the same contract.
-- **Consequences:** clients that share only the HTTP API (tvOS, Roku, a fully native phone app if ever needed) live in their own repos and consume the published `openapi.json` like any third-party client. Their toolchains stay out of `dev/truckbed`.
+- **Decision:** this repo holds the server, `apps/ui`, the generated clients and the thin shells (Tauri, Android TV, mobile): everything that shares the UI or builds against the same contract.
+- **Consequences:** clients that share only the HTTP API (webOS, Tizen, tvOS, Roku, a fully native phone app if ever needed) live in their own repos and consume the published `openapi.json` like any third-party client. Their toolchains stay out of `dev/truckbed`.
 
 ### Owner documentation is the wiki
 
@@ -245,7 +245,7 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **GPU:** AMD from the kernel's sysfs files, NVIDIA through NVML when the container runtime provides it. Intel *(planned)*. With no readable card the GPU graphs aren't shown.
 - **Storage:** samples are rows in the database, written in batches. Samples older than a day are averaged into 5-minute points, so the full retention stays small. `GET /system/metrics` answers with at most about 360 points for a range.
 - **Consequences:** the `[metrics]` settings (`enabled`, `retention_days` 1–365) apply after a restart. NVML is loaded with `nvml-wrapper` when the server starts, so the server builds and runs without NVIDIA's libraries. Processor and memory come from Linux's files only; other systems report them as not measured.
-- **Rejected:** 7 days of retention, 30-second samples, and a charting library (the graphs are the UI's own SVG, for the size budget and Chromium 85).
+- **Rejected:** 7 days of retention, 30-second samples, and a charting library (the graphs are the UI's own SVG, for the size budget).
 
 ### Library sorting, grouping and Continue watching
 
@@ -395,7 +395,7 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **Activity:** the API names such a quality's encoder `prepared`, beside the processor and the graphics card. Activity shows it as Prepared, and the player says the video was converted ahead of time.
 - **Why:** playlists, the ladder, seeking and quality switching are one code path whether a segment was made a second or a month ago. A machine with no graphics card then streams like one that has one.
 - **Rejected:** pre-encoded files as versions of a title (a version change is another playback, not adaptive); static HLS beside the server (Activity can't see it); a version number per folder (someone has to bump it); keeping what live playback encoded (the first viewer pays).
-- **Consequences:** the store is several times the library. Every quality is the whole video again, for each audio track and image subtitle, and qualities that differ only by the sound beside them are made apart. An hour of film with one audio track takes about 15 to 16 GB at the default preset, whatever the file's own size: a 4-minute 1080p film of 226 MB took 985 MB and a 12-minute one of 248 MB took 3.3 GB, in 20 folders each. Each further audio track adds folders. A change to the ladder, the encoder's arguments or the segment length means running `prepare` again; until then that server converts live or refuses. So does a change to a file's analysis: a copied video is cut at the keyframes the library index holds, and another ffprobe version can read other keyframe times.
+- **Consequences:** the store is several times the library. Every quality is the whole video again, for each audio track and image subtitle, and qualities that differ only by the sound beside them are made apart. An hour of film with one audio track took about 15 to 16 GB at the default preset, whatever the file's own size: a 4-minute 1080p film of 226 MB took 985 MB and a 12-minute one of 248 MB took 3.3 GB, in 20 folders each. That was with one more browser in the list of requests; with today's list a film with AAC sound needs about a third fewer folders, and [hasn't been measured again](known-issues.md#qualities-made-ahead-of-time). Each further audio track adds folders. A change to the ladder, the encoder's arguments or the segment length means running `prepare` again; until then that server converts live or refuses. So does a change to a file's analysis: a copied video is cut at the keyframes the library index holds, and another ffprobe version can read other keyframe times.
 - **What the name doesn't see:** the ffmpeg build and the file's content. An upgrade that encodes differently from the same arguments, or a file replaced by one of the same name and size, isn't noticed.
 - **Equal to a playback from the start:** a prepared rendition holds what a live one makes when it is played in order from its first segment. Against a live rendition whose encoder started elsewhere, segment times differ by up to a frame, as they do between two encoder runs of one live playback.
 
@@ -607,23 +607,25 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 
 *2026-11-29*
 
-- **Decision:** one web UI in TypeScript, shared by every client. It must be snappy and must not break between clients.
-- **Consequences:** platform differences live only behind the `Player` and `Platform` interfaces. Playwright tests run against the web runtimes, including a Chromium 85 profile.
+- **Decision:** one web UI in TypeScript, shared by the browser and by every shell that loads it. It must be snappy and must not break between clients.
+- **Consequences:** platform differences live only behind the `Player` and `Platform` interfaces. Playwright tests run against the web runtimes.
 
 ### React as the UI framework
 
 *2026-11-29*
 
 - **Decision:** React 19 with the React Compiler, built with Vite.
-- **Why:** it runs fine on 2022-era TVs with discipline (virtualized rows and grids, no runtime CSS-in-JS, CSS transforms for focus animation, lazy routes), and it keeps React Native (including `react-native-tvos`) open for targets with no WebView.
+- **Why:** it stays fast on weak devices with discipline (virtualized rows and grids, no runtime CSS-in-JS, CSS transforms for focus animation, lazy routes), and it keeps React Native (including `react-native-tvos`) open for targets with no WebView.
 - **Escape hatch:** if a TV profile misses its budget, alias `react` → `preact/compat` for that build only.
 
-### Chromium 85 is the oldest engine
+### The oldest browsers the web UI runs in
 
-*2026-11-29*
+*2026-12-29*
 
-- **Decision:** the minimum smart TVs are 2022 models: LG webOS 22 (Chromium 87) and Samsung Tizen 6.5 (Chromium 85). The JS build target is `chrome85`.
-- **Consequences:** everything relied on (ES2020, MSE, fMP4 HLS through hls.js, IntersectionObserver) exists there. CSS rules for this floor are in `DESIGN.md` §18.1; CI runs a real Chromium 85 build.
+- **Decision:** the web UI is built for the browsers Vite targets by default, a list fixed for each major version of Vite: with Vite 8, Chrome and Edge 111, Firefox 114 and Safari 16.4, all from the first half of 2023. No device sets a floor of its own.
+- **Why:** the earlier floor, Chromium 85, was the engine of 2022 televisions. [Their apps bring their own UI](#webos-and-tizen-apps-bring-their-own-ui), so the server's UI doesn't run there, and holding it to that engine cost every stylesheet its rules and the check a second browser with a driver of its own.
+- **Consequences:** `apps/ui/vite.config.ts` sets no target, so the floor moves with a major Vite update, and Lightning CSS lowers the CSS for the same list. A CSS or JS feature is used once every browser in that set has it (`DESIGN.md` §18.1); no lint checks that. A television's built-in browser is supported only where it is that new.
+- **Rejected:** keeping the floor without the test that ran the UI in that engine, a promise nothing checks.
 
 ### DESIGN.md is the UI source of truth
 
@@ -647,7 +649,7 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **Match device:** the server's theme, and a user's, is either one theme or a pair, one dark and one light, that follows the device's light or dark setting.
 - **Per role:** whether its users choose their own theme, and which themes they may pick. The server's theme is what everyone else sees, signed-out pages included.
 - **Stored in the database, not `truckbed.toml`:** the server's theme names custom themes, which are database rows, and changes without a restart. Open clients pick up a change to the server's theme, a custom theme or a role's rule without a reload.
-- **Rejected:** requiring animated themes to run on Chromium 85 TVs; themes limited to colors, fonts and shapes; users making private themes; radius and font choices in the configurator; animation on controls or page transitions.
+- **Rejected:** requiring animated themes to run on TVs; themes limited to colors, fonts and shapes; users making private themes; radius and font choices in the configurator; animation on controls or page transitions.
 - **Consequences:** `DESIGN.md` §4.2 describes themes and §4.7 names the animated backdrop as its one exception. Pixel baselines are kept for the default theme; `apps/ui/scripts/check-themes.mjs` holds every built-in theme to the contrast rules.
 
 ### The accent is a fill and a text color
@@ -688,20 +690,21 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 *2026-11-30, amended 2026-12-01 and 2026-12-02*
 
-- **Decision:** `apps/ui/scripts/check-budget.mjs` reports JS and CSS sizes per class, but going over doesn't fail `dev/truckbed check` until the app is more finished. `TRUCKBED_ENFORCE_BUDGETS=1` brings enforcement back. Its Chromium 85 CSS guards always fail the build.
+- **Decision:** `apps/ui/scripts/check-budget.mjs` reports JS and CSS sizes per class, but going over doesn't fail `dev/truckbed check` until the app is more finished. `TRUCKBED_ENFORCE_BUDGETS=1` brings enforcement back.
 - **Classes:** initial JS 180 KB (under `DESIGN.md`'s 200 KB ceiling), total JS 300 KB, admin-only JS 60 KB, on-demand JS 30 KB, HLS engine 130 KB, CSS 30 KB, fonts 80 KB. Admin and on-demand chunks are counted apart because TVs and everyday clients never download them.
-- **Why:** the locked libraries alone are ~146 KB gzip. TV smoothness comes from lazy routes, virtualization, the React Compiler, the Chromium 85 smoke test and real-TV profiling, not from a tighter byte cap.
+- **Why:** the locked libraries alone are ~146 KB gzip. TV smoothness comes from lazy routes, virtualization, the React Compiler and profiling on real devices, not from a tighter byte cap.
 - **Consequences:** don't trade features or React Compiler memoization for bytes. Revisit before a release, together with the proposed account JS class ([roadmap](roadmap.md#open-questions)).
 
 ## Clients
 
 ### TV and mobile apps load the UI from the server
 
-*2026-12-02*
+*2026-12-02, amended 2026-12-29*
 
-- **Decision:** the webOS, Tizen, Android TV, Android, iOS and desktop shells don't bundle `apps/ui`. A shell is a server picker, the native `Player`/`Platform` bridge, and what a store requires; after a server is picked, it opens that server's UI.
-- **Why:** the UI always matches the server, and UI fixes ship with a server update instead of store re-approval on five platforms.
+- **Decision:** the Android TV, Android, iOS and desktop shells don't bundle `apps/ui`. A shell is a server picker, the native `Player`/`Platform` bridge, and what a store requires; after a server is picked, it opens that server's UI.
+- **Why:** the UI always matches the server, and UI fixes ship with a server update instead of store re-approval on every platform.
 - **Consequences:** the first load needs the server, and version skew moves to the UI–shell boundary, so the bridge is versioned and feature-detected. Offline downloads *(planned)* will need shells to cache a UI build; that's designed with downloads.
+- **Not a shell:** an app for [webOS or Tizen](#webos-and-tizen-apps-bring-their-own-ui), tvOS or Roku has a UI of its own.
 
 ### API and bridge compatibility policy
 
@@ -754,12 +757,13 @@ Several controls were told apart only by a faint fill or by color, under the con
 - **Why:** on Linux, WebKitGTK with GStreamer decoded H.264, HEVC 8/10-bit, AV1, VP9 and 4K on VA-API with no extra dependencies, and the server covers its gaps (HDR tone mapping, stereo downmix). libmpv plays everything direct but costs ~50 MB and has no ABR.
 - **Details:** the spike's README, at the git tag `archive/desktop-spike`.
 
-### Native TV players are shelved
+### webOS and Tizen apps bring their own UI
 
-*2026-12-02*
+*2026-12-29*
 
-- **Decision:** without a webOS 22 or Tizen 6.5 TV to test on, those TVs use hls.js in the server UI, and the server tone-maps or transcodes what MSE can't carry. Their shells and real-TV passes are on hold.
-- **Consequences:** the Chromium 85 floor and the 10-foot UI stay, since Android TV and TV browsers use them too.
+- **Decision:** an app for LG webOS or Samsung Tizen has a UI of its own and lives in its own repository *(planned)*. It talks to the server through the HTTP API, like any third-party client, and isn't a shell around the server's UI.
+- **Why:** a television's engine never updates, so a UI loaded from the server would hold every screen of it to the oldest television supported. An app with its own UI is written for the engine it ships on, and can use the television's own player for what MSE can't carry (Dolby Vision, HDR10+, audio passthrough).
+- **Consequences:** themes, branding and plugin pages reach those apps only as far as each app builds them against the API. The 10-foot layout stays in the server's UI, for the Android TV shell *(planned)* and for a browser on a television-sized screen. The server's UI has [no floor of a television's own](#the-oldest-browsers-the-web-ui-runs-in).
 
 ## Build, CI and container
 
@@ -800,7 +804,7 @@ Several controls were told apart only by a faint fill or by color, under the con
 *2026-12-09*
 
 - **Decision:** day-to-day work uses rustup, Node and pnpm on the developer's machine, pinned by `rust-toolchain.toml`, a Node version file and `packageManager`. The check runs in the dev image.
-- **The dev image holds what depends on the machine:** the browser tests (pixel baselines, the Chromium 85 smoke) and the tests that run the real ffmpeg and ffprobe. It has the same pinned toolchains, so the [check](#one-check-and-its-runner-shape-before-a-push) runs there whole.
+- **The dev image holds what depends on the machine:** the browser tests (pixel baselines) and the tests that run the real ffmpeg and ffprobe. It has the same pinned toolchains, so the [check](#one-check-and-its-runner-shape-before-a-push) runs there whole.
 - **CI** runs the check in the dev image on x86_64, and clippy and the Rust tests on the runner's own pinned toolchain on aarch64, which is where the host path is exercised.
 - **Why:** a host toolchain is what Rust contributors expect, and editors and incremental builds work without a container in between. Text rendering follows the machine's FreeType, fontconfig and fonts, so pixel baselines taken on one machine fail on another; the real-tool tests should run the ffmpeg the release image ships ([Debian 13](#debian-13-base)).
 - **Rejected:** making the baselines and real-tool tests independent of the host (a fight with every distribution's font stack and ffmpeg version).
@@ -912,6 +916,8 @@ Several controls were told apart only by a faint fill or by color, under the con
 - **MyFlix** (2026-11-29): the first working name, replaced by [TruckBed](#project-name).
 - **Windows as a second build target** (2026-11-29): dropped. The server is built for [Linux and Docker](#linux-and-docker) only.
 - **Owner documentation in `docs/settings.md`:** replaced by [the wiki](#owner-documentation-is-the-wiki).
+- **Chromium 85 as the oldest engine** (2026-11-29): dropped with the television shells. The floor is [the build tool's default](#the-oldest-browsers-the-web-ui-runs-in).
+- **webOS and Tizen shells around the server's UI, with the televisions' own players shelved** (2026-12-02): replaced by [apps with their own UI](#webos-and-tizen-apps-bring-their-own-ui).
 - **"Midnight" purple theme and Light/OLED/High-contrast themes** (2026-11-29): replaced by [`DESIGN.md`](#designmd-is-the-ui-source-of-truth)'s dark amber look.
 - **Warm amber as the default accent** (2026-11-30): replaced by [the logo's red](#the-accent-is-a-fill-and-a-text-color).
 - **wouter, hand-rolled fetching and four global stylesheets** (2026-11-29): replaced by React Router, TanStack Query and CSS Modules over `tokens.css`.

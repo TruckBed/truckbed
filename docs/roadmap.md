@@ -39,7 +39,7 @@ What each commitment still lacks is under [Toward the direction](#toward-the-dir
 | [Plugins](#plugins) | v1 done |
 | [Player and platform interfaces](#player-and-platform-interfaces) | Done |
 | [Desktop and mobile apps](#desktop-and-mobile-apps) | Planned, after the first release |
-| [TV apps](#tv-apps) | Android TV spike next; webOS and Tizen on hold |
+| [TV apps](#tv-apps) | Android TV spike next; webOS and Tizen apps planned, with their own UI |
 | [API compatibility](#api-compatibility) | Policy decided; tooling planned |
 | [Toward the direction](#toward-the-direction) | Planned |
 | [Later](#later) | Planned |
@@ -88,7 +88,7 @@ What each commitment still lacks is under [Toward the direction](#toward-the-dir
 
 ### Web UI, TV mode and touch
 
-**Done:** the UI in [`DESIGN.md`](../DESIGN.md): app shell, browse and details, player, settings, the power-user layer (command palette, shortcuts, multi-select, filter builder, smart views), 10-foot mode with spatial navigation and remote Back keys, touch gestures and bottom sheets, axe and pixel-baseline tests at four screen sizes, and a Chromium 85 smoke test.
+**Done:** the UI in [`DESIGN.md`](../DESIGN.md): app shell, browse and details, player, settings, the power-user layer (command palette, shortcuts, multi-select, filter builder, smart views), 10-foot mode with spatial navigation and remote Back keys, touch gestures and bottom sheets, and axe and pixel-baseline tests at four screen sizes.
 
 **Not yet:**
 - Storybook and component-level visual baselines (page-level pixel baselines cover the screens meanwhile).
@@ -125,6 +125,8 @@ What each commitment still lacks is under [Toward the direction](#toward-the-dir
 
 **Done:** spikes that settled the stack: [Capacitor for mobile](decisions.md#mobile-shell-capacitor), [Tauri with the web player for desktop](decisions.md#desktop-shell-tauri-with-the-web-player), both loading the UI from the server.
 
+**First:** the web app installed from a phone's browser *(planned)*. It needs a web app manifest that carries the server's name and icon ([what is missing](#it-carries-the-owners-name)), and a browser offers to install only over HTTPS.
+
 **Android shell** ([decision](decisions.md#android-shell)): out of the tree at the tag `archive/android-shell`, to return after the first release. It has a server picker and Media3 playback, runs on an emulator and has had a first look on one phone. What has to be settled when it returns is in [`known-issues.md`](known-issues.md#the-android-shell).
 
 **Next,** after the first release: the Android app, the desktop shell, store work (signing, listings, review requirements, update channels).
@@ -135,7 +137,7 @@ What each commitment still lacks is under [Toward the direction](#toward-the-dir
 
 **Next:** an Android TV spike: a WebView shell loading the server UI in 10-foot mode on a mid-range device and a low-end stick (Chromecast HD or Fire TV Lite class), measuring start-up, D-pad latency, scroll frame rate and memory, with Media3 behind `Player` for one title. Fallback: a lighter build (`preact/compat`), then a native Android TV UI in its own repo.
 
-**On hold:** webOS and Tizen shells, their native players and real-TV performance passes, until a webOS 22 or Tizen 6.5 TV is available ([decision](decisions.md#native-tv-players-are-shelved)). Tizen media-key registration and webOS's `disableBackHistoryAPI` come with those shells, through the bridge's `mediaKeys` and `isBackKey`.
+**Planned:** webOS and Tizen apps with a UI of their own, each in its own repository, against the HTTP API ([decision](decisions.md#webos-and-tizen-apps-bring-their-own-ui)). Nothing of them is built.
 
 ### API compatibility
 
@@ -206,6 +208,7 @@ A public demo is the ordinary server with [visitors](decisions.md#demo-visitors)
 
 - **Compatibility policy numbers.** Proposed: deprecations last two minor releases or six months, whichever is longer; the UI supports shells one major bridge version old; a header identifies the client's kind and version.
 - **Hardware for the Android TV spike:** a low-end Android TV stick.
+- **A repository per app?** The Android, Android TV and desktop shells are planned in this repository ([decision](decisions.md#repository-boundaries)), and the apps with a UI of their own get repositories of their own. Proposed: every app in its own repository, shells included, since a shell shares only the bridge with the UI.
 - **Android application ID.** It must be chosen before the app's first published build and can't change after it ([decision](decisions.md#android-shell)): a domain the project owns, or the GitHub-based form.
 - **Account JS budget class.** The budget script already reports it (40 KB: first-run setup, the signed-out pages besides sign-in, Security, the passkey helper). Decide with the other budgets before a release; budgets are [report-only](decisions.md#size-budgets-are-report-only) until then.
 - **Is a list one tab stop?** After selecting a title, a keyboard user tabs through every other card to reach the bulk bar's "Mark watched" (`apps/ui/src/components/BulkBar.tsx`). The bar's place in the tab order waits for this answer, and so does [UI-073](known-issues.md#web-ui-screens-components-css-copy-accessibility).

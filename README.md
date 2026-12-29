@@ -90,7 +90,7 @@ What works today:
 
 **One UI for every screen**
 - Desktop, tablet, phone and TV are all first-class: a 10-foot mode with spatial D-pad navigation and remote Back keys, touch gestures and bottom sheets on phones, full keyboard control, a command palette (`Ctrl/⌘+K`), multi-select with bulk actions, a filter builder and saved smart views.
-- Runs on **Chromium 85**, the engine in 2022 Samsung TVs. CI checks it on a real Chromium 85 build, reports JS sizes against TV budgets, and runs axe accessibility checks and pixel baselines at four screen sizes.
+- CI reports JS sizes against budgets, and runs axe accessibility checks and pixel baselines at four screen sizes.
 
 Not yet: Intel QSV conversion, packaged TV/mobile/desktop apps, music and books. See the [roadmap](#roadmap).
 
@@ -155,7 +155,7 @@ TruckBed is a clean-room design: don't copy or consult the source code of Jellyf
 | Automation: API keys, and libraries, roles and accounts declared in the config file | Planned |
 | Sign-in through your own identity provider (OIDC, LDAP) | Planned |
 | Translations of the UI | Planned |
-| webOS and Tizen apps | On hold until a TV is available to test on |
+| webOS and Tizen apps, with their own UI | Planned |
 | Later: intro/credit markers, trickplay, offline downloads, watch-together, music, books, Postgres, conversion on other machines | Planned |
 
 🧪 **Built, untried:** it works in the tests, but nobody has tried it in its real setting (a slow network, a TV, the real services).

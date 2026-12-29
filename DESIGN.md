@@ -1,6 +1,6 @@
 # DESIGN.md — TruckBed UI Source of Truth
 
-> **Status:** Living document. Version 0.75.
+> **Status:** Living document. Version 0.76.
 > **Audience:** Human contributors *and* AI agents.
 > **Rule zero:** If code and this document disagree, this document wins. Fix the code, or open a PR to change this document. Never silently diverge.
 
@@ -10,7 +10,7 @@
 - **Component base:** Radix Primitives (headless, unstyled). All styling comes from this document.
 - **Look:** four built-in themes plus custom ones, TruckBed Dark by default; Atkinson Hyperlegible Next and JetBrains Mono; Lucide icons.
 - **Supported clients** (all **MUST** at v1): desktop browser, tablet, phone browser, TV / 10-foot (remote / D-pad).
-- **Oldest engine:** Chromium 85 (2022 TVs; Section 18.1).
+- **Oldest browsers:** the build tool's default set (Section 18.1).
 
 ---
 
@@ -620,7 +620,7 @@ No hover-dependent UI. Swipe for rows, long-press for a card's menu.
 - **Live regions** for toasts, async results and player state changes. A region is mounted before it has something to say, and only its text changes. What is said about a control that has no region of its own goes through the page's one announcer (`lib/announce.ts`).
 - **More contrast** (`prefers-contrast: more`): edges and secondary text are as strong as the main text, and what is set apart only by tone gets a hairline (`--tone-edge`).
 - **Forced colors** (`forced-colors: active`): the tokens become system colors. What only a fill showed is a fill in `Highlight` or an edge, and what is on, current or picked keeps its mark. Pictures of a theme, logo previews and QR codes keep their own colors.
-- **MUST:** A new mark drawn by a fill, a shadow or a gradient gets its forced-colors form in the same change, and a new panel set apart by tone gets `border: var(--tone-edge)`. `tests/look-contrast-modes.spec.ts` checks both modes. Chromium 85 ignores both queries.
+- **MUST:** A new mark drawn by a fill, a shadow or a gradient gets its forced-colors form in the same change, and a new panel set apart by tone gets `border: var(--tone-edge)`. `tests/look-contrast-modes.spec.ts` checks both modes.
 - Respect `prefers-reduced-motion` and OS font scaling. Layout survives 200% zoom without horizontal scrolling (except tables).
 - **MUST:** A sticky bar never covers the control that has the focus, nor its error: not when the focus moves there, when the bar appears or when it grows. The page scrolls by just what is needed, to the nearest edge (`lib/clearOfBar.ts`).
 - **Subtitles** follow the viewer's size (`--text-cue*`, which scales with the viewport), color (`--cue-yellow`, `--cue-cyan`, `--cue-green`, or `--text-1`), background (`--scrim`) and letter edges (the other `--cue-*`), through `::cue`. Burned-in ones keep the file's own look.
@@ -663,7 +663,7 @@ No hover-dependent UI. Swipe for rows, long-press for a card's menu.
 
 ## 16. Performance budgets
 
-- **Size budgets are [report-only](docs/decisions.md#size-budgets-are-report-only):** `apps/ui/scripts/check-budget.mjs` prints each class without failing the build. Don't cut features or opt out of React Compiler to fit them. Its Chromium 85 CSS guards still fail the build.
+- **Size budgets are [report-only](docs/decisions.md#size-budgets-are-report-only):** `apps/ui/scripts/check-budget.mjs` prints each class without failing the build. Don't cut features or opt out of React Compiler to fit them.
 - Initial JS (gzipped) for the shell: ≤ 200 KB hard ceiling. Route-level code splitting. Sign-in stays in the initial bundle and must stay small.
 - **Lazy, with a budget of their own:** the HLS engine, admin-only screens, the power-user layer (§10) and account pages a device opens once in a while. Everyday clients and TVs don't download them, and they mustn't hide growth in what everyone loads.
 - Prefer a small hand-rolled hook over a library mode that costs initial JS.
@@ -728,15 +728,12 @@ When building or reviewing a view, walk this list.
 - **State:** server state in TanStack Query, URL state in the router (Section 5.2), small UI state in component state or context. No global state library unless this document is updated first.
 - **Visual regression:** pixel baselines of the main screens at all four tiers (`tests/pixels.spec.ts`, kept in `tests/__screenshots__`). Accessibility checks (§13) run in CI on every route.
 
-### 18.1 The Chromium 85 floor
-Smart TVs don't update their browser engine, so the oldest supported TV sets the CSS and JS floor. Vite compiles JS down to `chrome85`; CSS goes through Lightning CSS with the same target. In practice:
-- **Write** logical longhands (`margin-inline-start`, `padding-block-end`, `inline-size`), `inset`, and nesting freely.
-- **MUST NOT** use the logical shorthands (`padding-inline`, `margin-block`, `inset-inline`…): they need Chromium 87, and the build can only lower them when the values are literals, never tokens. Write both longhands.
-- **MUST NOT** use direction-dependent offsets and radii (`inset-inline-start`/`-end`, `border-start-start-radius`…): the build lowers them to `:lang()` selectors Chromium 85 drops, so the rule silently does nothing. Write `left`/`right` (or the physical radius) with a `[dir="rtl"] &` override.
-- **MUST NOT** use the `lh`/`rlh` units or viewport/container units newer than `vh`/`vw`, `aspect-ratio` (use the padding-box technique), `:is()`/`:where()`/`:has()`, or container queries.
-- **MUST NOT** use `:focus-visible` on its own. Focus styles go on `:focus`, and `:focus:not(:focus-visible)` removes them for mouse users on newer engines. On Chromium 85 that rule is dropped, so every focus shows, which is right for a remote.
-- **MUST NOT** rely on JS APIs newer than Chromium 85 without a polyfill (e.g. `Array.prototype.at`, `Object.hasOwn`, `structuredClone`). None is needed yet; the first one goes in a polyfills module imported first in `main.tsx`.
-- Stylelint, the budget script's guards on the built CSS, and a Chromium 85 smoke test enforce this.
+### 18.1 The browser floor
+The UI is built for the browsers Vite targets by default: with Vite 8, Chrome and Edge 111, Firefox 114 and Safari 16.4 ([decision](docs/decisions.md#the-oldest-browsers-the-web-ui-runs-in)). `apps/ui/vite.config.ts` sets no target, and Lightning CSS lowers what it can for the same browsers. In practice:
+- **MUST:** Use a CSS or JS feature only once every browser in that set has it. What the build can't lower (a selector, a unit, a JS API) ships as written, and no lint checks it.
+- **Write** logical properties for anything with a start and an end (Section 15): longhands, shorthands and `inset-inline-start`/`-end` alike.
+- **MUST NOT** rely on a JS API newer than that set without a polyfill. None is needed yet; the first one goes in a polyfills module imported first in `main.tsx`.
+- A stylesheet may reach the same result the long way: an aspect ratio from the padding box, `left`/`right` with a `[dir="rtl"] &` override, `:focus` with `:focus:not(:focus-visible)`. Both forms are right; new code takes the short one.
 
 ---
 
@@ -771,10 +768,10 @@ Smart TVs don't update their browser engine, so the oldest supported TV sets the
 - [ ] Looked at in a light theme and an animated one (§4.2): nothing assumes a dark page, and what sits over video carries `data-on-media`.
 - [ ] Interactive primitives go through `@/components` Radix wrappers; no second UI library, no Tailwind or CSS-in-JS.
 - [ ] Copy follows Section 14 (sentence case, verbs, no "Oops").
-- [ ] Strings externalized for i18n; logical CSS longhands, or physical left/right with a `[dir="rtl"]` override (Section 18.1).
+- [ ] Strings externalized for i18n; logical CSS properties (Section 18.1).
 - [ ] No banned patterns from Section 3.1.
 - [ ] Screenshots taken at `xs`, `md`, `lg`, and TV mode, and compared against this document.
-- [ ] Works on Chromium 85 (Section 18.1).
+- [ ] Uses nothing newer than the browser floor (Section 18.1).
 
 ---
 
@@ -804,3 +801,4 @@ A change to a UI rule bumps the version at the top and adds a row: date, what ch
 | 2026-12-27 | v0.73: §4.9.1 `--nav-row-h`; §5.1, §12.4 a sidebar entry's fill reaches the column's edges in 10-foot mode too and is taller there; the list keeps room for the focus ring | Owner review: entries inset by the margin looked like they were floating in the column; the ring of a focused entry was cut off at its sides at every size |
 | 2026-12-27 | v0.74: §4.9.1, §5.1, §12.4 in 10-foot mode the sidebar sits at the screen's edge with its usual padding, and the page starts beside it | Owner review: the overscan margin inside the sidebar was empty space beside its entries; he prefers the room to the safety margin |
 | 2026-12-27 | v0.75: §2.4 what a demo's visitor sees; §5.1 the Demo badge, and Sign out on the Profile tab; §6.8 one toast for a change a demo doesn't save, and toasts above a phone's save bar; §8 what a server that converts no video, or sends all it can, offers; §11.1 "Try the demo" | A public demo had no way in from the browser, a refused change looked like a fault, and the player offered actions that were refused again |
+| 2026-12-29 | v0.76: §18.1 the browser floor is the build tool's default set; the rules, the built-CSS guards and the smoke test for Chromium 85 are gone | webOS and Tizen apps bring their own UI, so no television's engine holds the server's UI back |

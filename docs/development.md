@@ -71,7 +71,7 @@ A commit that only touches prose (`*.md`) doesn't need the full check. The full 
 6. clippy, with warnings as errors.
 7. Plugins (SDK, examples, test plugin): rustfmt, clippy and build for `wasm32-wasip2`.
 8. UI: typecheck, lint (with knip) and build.
-9. UI size report ([report-only](decisions.md#size-budgets-are-report-only)) and the Chromium 85 CSS guards, which fail the check.
+9. UI size report ([report-only](decisions.md#size-budgets-are-report-only)).
 10. clippy for the server with the UI embedded (`embed-ui`).
 11. Synthetic sample media.
 12. Rust tests, with those that need ffmpeg, ffprobe and the built plugins; then the doc tests.
@@ -98,14 +98,13 @@ While working, run the tests and specs your change touches. The rules for writin
 
 `dev/truckbed ui-e2e` ([`dev/scripts/ui-e2e.sh`](../dev/scripts/ui-e2e.sh)) builds the server, fills a throwaway one with the sample media and runs:
 
-- **The Chromium 85 smoke** (`apps/ui/tests/chromium85.cjs`), the oldest engine the UI supports. It runs in full runs on x86_64.
 - **Playwright at four screen sizes:** `xs` (phone, 390×844), `md` (tablet, 1024×768), `lg` (desktop, 1440×900) and `tv` (1920×1080, with a TV's user agent). Pure logic specs run once, as `logic`.
 - **Routing:** `apps/ui/playwright.config.ts` names the specs that run at some sizes only (`ROUTED`, `LOGIC`); the rest run at all four.
 - **`*.alone.spec.ts`** change the server for everyone, so they run afterwards, one at a time.
 - **`*.firstrun.spec.ts`** set up a new server, at `lg` and `xs`, each on a server of its own.
 - **Pixel baselines** (`apps/ui/tests/pixels.spec.ts`) are committed in `apps/ui/tests/__screenshots__/`. To change them on purpose, run `dev/truckbed ui-e2e tests/pixels.spec.ts --update-snapshots` and look at the PNGs before committing.
 
-Arguments go to Playwright and narrow the run, e.g. `dev/truckbed ui-e2e tests/player.spec.ts`. A narrowed run skips the smoke and waits 5 s for an expectation instead of 15 s; one that matches no test fails.
+Arguments go to Playwright and narrow the run, e.g. `dev/truckbed ui-e2e tests/player.spec.ts`. A narrowed run waits 5 s for an expectation instead of 15 s; one that matches no test fails.
 
 The run has one of two shapes:
 

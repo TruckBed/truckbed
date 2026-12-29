@@ -60,10 +60,10 @@ TruckBed is for the owner who wants the last word on what their server does ([de
   - **Platform.** Anything device-specific (TV detection, Back keys, full screen, media keys, capabilities) goes through `src/platform/`, which a native shell can override via its versioned bridge. New bridge members are optional and feature-detected.
   - **Strings.** Every string goes in `src/i18n/`: `en.ts`, or for strings only lazy pages use, a module those pages import (`account.ts`, `admin.ts`).
   - **URL-bound text fields** keep a draft with `useDraft` (`src/lib/useDraft.ts`). Bound straight to the URL, a field drops keystrokes on slow devices.
-  - **Chromium 85** (2022 TVs) must run the UI: no logical shorthands or start/end offsets in CSS (`DESIGN.md` §18.1). Stylelint and the budget script enforce it.
-  - **End-to-end tests.** `dev/truckbed ui-e2e` runs the Chromium 85 smoke and the Playwright axe/layout sweep.
+  - **The browser floor** is Vite's default set: use a CSS or JS feature only once every browser in it has it (`DESIGN.md` §18.1). No lint checks that.
+  - **End-to-end tests.** `dev/truckbed ui-e2e` runs the Playwright axe/layout sweep.
   - **Long lists** are virtualized.
-  - **Size budgets** (`apps/ui/scripts/check-budget.mjs`) are [report-only](docs/decisions.md#size-budgets-are-report-only): read the numbers, but don't trade features or React Compiler memoization for them. The script's Chromium 85 CSS guards still fail the build.
+  - **Size budgets** (`apps/ui/scripts/check-budget.mjs`) are [report-only](docs/decisions.md#size-budgets-are-report-only): read the numbers, but don't trade features or React Compiler memoization for them.
   - **Initial chunk.** `Home`, `ProfileMenu`, `Toaster` and the Radix tooltip implementation are deferred with `lazy()` + `Suspense`. Don't statically import them from the app entry or shell.
   - **Deferred pieces stay usable.** `Tooltip` and `AccountButton` render their control beside the deferred implementation, so the control stays one element when the code arrives, and the toast store retains early messages.
 - **Platforms:** the server targets Linux (x86_64 and aarch64) and its OCI image, nothing else ([decision](docs/decisions.md#linux-and-docker)). No `cfg` split by operating system; `cfg(target_os = "linux")` only where code reads Linux's own interfaces.

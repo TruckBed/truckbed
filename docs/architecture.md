@@ -137,7 +137,7 @@ Reference: [`docs/plugins.md`](plugins.md); writing one: [`plugin-api/README.md`
 | Platform | Runtime | Shares the web UI? | Notes |
 |---|---|---|---|
 | Web | browser | yes | |
-| LG webOS / Samsung Tizen | web apps | yes | hls.js and MSE cover the basics; Dolby Vision, HDR10+ and audio passthrough would need the TV's own player ([shelved](decisions.md#native-tv-players-are-shelved)) |
+| LG webOS / Samsung Tizen | web apps with their own UI *(planned)* | no | In their own repos, against the HTTP API ([decision](decisions.md#webos-and-tizen-apps-bring-their-own-ui)) |
 | Desktop (Windows, macOS, Linux) | Tauri 2 *(planned)* | yes, loaded from the server | Web player by default; on Linux WebKitGTK played every codec with VA-API. Windows (WebView2) untested |
 | Android | Capacitor *(planned)* with Media3 | yes, loaded from the server | Real phones untested |
 | iOS | Capacitor *(planned)* with AVPlayer | yes, loaded from the server | Untested |
@@ -150,9 +150,10 @@ Reference: [`docs/plugins.md`](plugins.md); writing one: [`plugin-api/README.md`
 - **One TypeScript UI** (`apps/ui`, React and Vite) with a responsive layout, a 10-foot TV layout and spatial navigation.
 - **Shells load that UI from the user's server** instead of bundling it ([decision](decisions.md#tv-and-mobile-apps-load-the-ui-from-the-server)). A shell is a server picker plus the native bridge. The native apps are *(planned)*: the UI has its side of the boundary, and no shell is built.
 - **Generated API clients:** `packages/api-client-ts` is generated from `openapi.json`, and CI fails if the committed copy drifts, so in-repo clients and the server agree at build time. Deployed clients meet servers of other versions; the [compatibility policy](decisions.md#api-and-bridge-compatibility-policy) covers that.
-- **The player goes native** in a shell, behind the `Player` interface: hls.js on the web; Media3 on Android, AVPlayer on Apple and possibly the TVs' own players *(planned)*. Everything else that differs (Back key, media keys, full screen, TV detection, capabilities, safe areas, a phone tab bar the shell draws itself) sits behind `Platform`; the screens stay the shared UI. A shell overrides either through the versioned bridge (`window.truckbedShell`, [decision](decisions.md#player-and-platform-interfaces)).
+- **The player goes native** in a shell, behind the `Player` interface: hls.js on the web; Media3 on Android and AVPlayer on Apple *(planned)*. Everything else that differs (Back key, media keys, full screen, TV detection, capabilities, safe areas, a phone tab bar the shell draws itself) sits behind `Platform`; the screens stay the shared UI. A shell overrides either through the versioned bridge (`window.truckbedShell`, [decision](decisions.md#player-and-platform-interfaces)).
 - **A shared Rust client core** (`crates/client-core`, compiled to native for Tauri and through UniFFI for Swift) *(planned)*, if a native client needs it.
 - **tvOS** gets its own repo *(planned)*: a thin SwiftUI app or `react-native-tvos`, decided when it's built.
+- **webOS and Tizen** apps get their own repos and their own UI *(planned)*, each written for the engine its televisions ship ([decision](decisions.md#webos-and-tizen-apps-bring-their-own-ui)).
 
 Alternatives considered: Flutter with flutter_rust_bridge (good on mobile and Android TV, no webOS or Tizen), and Dioxus or Slint (all Rust, but video playback and TV support are immature). The web-first approach covers the most platforms with one UI.
 
@@ -195,7 +196,7 @@ truckbed/
 └── .claude/                   # settings for Claude Code in this repository
 ```
 
-*(planned)*: `crates/client-core`, `apps/tauri`, `apps/capacitor` (Android and iOS), `apps/webos`, `apps/tizen`, `apps/android-tv` and `packaging/` (systemd unit, PKGBUILD). Earlier spikes (mobile shells, the UI stack on Chromium 85) are in the git tag `archive/spikes`, not on `main`; their verdicts are in [`decisions.md`](decisions.md). An unfinished Android shell is in the git tag `archive/android-shell`.
+*(planned)*: `crates/client-core`, `apps/tauri`, `apps/capacitor` (Android and iOS), `apps/android-tv` and `packaging/` (systemd unit, PKGBUILD). Earlier spikes (mobile shells, the UI stack on Chromium 85) are in the git tag `archive/spikes`, not on `main`; their verdicts are in [`decisions.md`](decisions.md). An unfinished Android shell is in the git tag `archive/android-shell`.
 
 ## Tooling and CI
 
