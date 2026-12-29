@@ -8,13 +8,14 @@ For questions, use [Discussions](https://github.com/TruckBed/truckbed/discussion
 
 ## Before you start
 
+- **Know what TruckBed is for.** It works with nothing configured, and every choice it makes is one the server's owner can change ([the direction](docs/roadmap.md#direction)). A change that hardcodes such a choice, or needs setting up before it works, will be asked to change.
 - **Just open a pull request.** You don't need an issue or a discussion first, for a fix or for a feature. It's too early in the project for that much process.
 - **Worth a look first:** [`docs/decisions.md`](docs/decisions.md) lists what's already been decided, and [`docs/roadmap.md`](docs/roadmap.md) what's planned and in which order.
 - **UI changes follow [`DESIGN.md`](DESIGN.md).** It is the source of truth for how the interface looks and behaves on every screen, from phones to TVs.
 
 ## Setting up
 
-Linux is the main development platform. Install on your machine:
+TruckBed is developed on Linux. [`docs/development.md`](docs/development.md) is the full guide: the first build, every command, the tests and CI. Install on your machine:
 
 - **rustup.** It reads [`rust-toolchain.toml`](rust-toolchain.toml) and installs the pinned Rust, rustfmt, clippy and targets the first time you run `cargo`.
 - **Node 24** ([`.node-version`](.node-version)) and **pnpm through corepack** (`corepack enable`). The pnpm version comes from `packageManager` in `package.json`.
@@ -29,7 +30,7 @@ dev/truckbed ui          # build the web UI (the server serves it, so do this be
 dev/truckbed server      # run the server on http://127.0.0.1:8420
 ```
 
-To run one crate's tests: `cargo test -p truckbed-db`. The README's [Development](README.md#development) section lists the other commands.
+To run one crate's tests: `cargo test -p truckbed-db`. [`docs/development.md`](docs/development.md#commands) lists the other commands.
 
 Make room for the check. Measured on Linux x86_64:
 
@@ -44,7 +45,7 @@ The first check compiles every dependency, so it takes longer. Cargo and pnpm on
 
 1. Fork the repository and create a branch from `main`.
 2. Make your change, with tests for what it fixes or adds.
-3. Update the docs that describe what you changed, in the same pull request.
+3. Update the docs that describe what you changed, in the same pull request: `docs/` for developers, the `wiki/` page for what a server's owner does or sees.
 4. Run `dev/truckbed check`. In the dev container it runs formatting, lints, the license check, the UI build, the Rust tests with those that use the real ffmpeg, codegen drift, the license notices and every browser test. It has to pass, and CI runs it on your pull request.
 5. Open a pull request that says what the change does and why. Keep it to one subject; two unrelated fixes are two pull requests.
 
@@ -55,7 +56,7 @@ The first check compiles every dependency, so it takes longer. Cargo and pnpm on
 - **Clean room.** TruckBed is a ground-up design. Don't copy, translate or consult the source code of Jellyfin, Emby or Plex.
 - **Generated files are never edited by hand.** `openapi.json`, `settings.schema.json` and `packages/api-client-ts/src/schema.d.ts` come from the Rust code: change that, run `dev/truckbed codegen`, and commit both.
 - **Test media is synthetic.** Never commit real films, shows or music; `dev/truckbed gen-media` makes what the tests need.
-- **Linux first, Windows too.** Linux (x86_64 and aarch64) is the main target, and the server must also build and pass its tests on Windows.
+- **Linux only.** The server is built for Linux (x86_64 and aarch64) and its Docker image. Code isn't split by operating system.
 - **No personal details in the repository:** hostnames, addresses, hardware and the like stay out of code, docs, test data and screenshots.
 
 ## AI assistance

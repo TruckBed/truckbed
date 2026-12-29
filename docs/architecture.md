@@ -1,6 +1,15 @@
 # Architecture
 
-What TruckBed is built from, and why. This is for contributors; [`decisions.md`](decisions.md) records the decisions behind it and [`roadmap.md`](roadmap.md) what's built and what's next. Anything not built yet is marked *(planned)*.
+What TruckBed is built from, and why. This is for contributors: [`development.md`](development.md) says how to build and test it, [`decisions.md`](decisions.md) records the decisions behind it, and [`roadmap.md`](roadmap.md) says what's built and what's next. Anything not built yet is marked *(planned)*.
+
+## What it is built for
+
+TruckBed is for the owner who wants the last word on what their server does ([decision](decisions.md#what-truckbed-is-for)). Four commitments shape the design:
+
+- **It works unconfigured.** Defaults are chosen for a first-time owner, hardware is probed instead of asked about, and the web UI ships inside the server.
+- **Every choice is the owner's.** Every setting is declared once in a typed registry, so the dashboard, the config file and the environment can't disagree about what exists. Roles carry what differs between people.
+- **It carries the owner's name.** The server's name, logo and theme reach every screen through the API; a color is a token, never a literal.
+- **It is a base to build on.** One OpenAPI contract that every client is generated from, an event bus, and plugins in a sandbox. Limits are enforced in one step, so they hold under load.
 
 ## Requirements
 
@@ -10,7 +19,7 @@ From the original brief ([`IDEA.md`](IDEA.md)):
 |---|---|---|
 | R1 | A Rust server that shares a library, like Jellyfin | Scan movies and TV, serve them to signed-in users, track watch state |
 | R2 | GPU transcoding, owner picks the GPU | Hardware backends plus a software fallback; the device is picked in the dashboard |
-| R3 | Fast adaptive bitrate, nothing re-encoded on disk ahead of time | An HLS ladder built on the fly; only the quality being watched is encoded; segments line up so switches are seamless. An owner can opt in to a folder of qualities made ahead of time *(planned, [decision](decisions.md#qualities-made-ahead-of-time))* |
+| R3 | Fast adaptive bitrate, nothing re-encoded on disk ahead of time | An HLS ladder built on the fly; only the quality being watched is encoded; segments line up so switches are seamless. An owner can opt in to a folder of qualities made ahead of time ([decision](decisions.md#qualities-made-ahead-of-time)) |
 | R4 | Metadata from open sources | Pluggable metadata providers, local NFO and sidecar files first |
 | R5 | Subtitle and audio track management | Track selection, external subtitles, burn-in only when the client can't draw them |
 | R6 | One dashboard for every setting | A typed settings registry; the dashboard is generated from it, so nothing is left out |
@@ -38,7 +47,7 @@ From the original brief ([`IDEA.md`](IDEA.md)):
 
 - **Runtime and web:** tokio, axum and tower. The OpenAPI document is generated from the handlers with `utoipa`; it's the contract every client is generated from.
 - **API errors:** every error is an `ApiErrorBody { code, message }`, also when the server can't read a request: handlers use the API's own extractors (`crates/api/src/extract.rs`), not axum's. The API tests hold each answer's status to the ones its operation documents.
-- **Database:** `sqlx` with SQLite (WAL mode, no setup). All SQL lives in `crates/db`, behind repository functions. Some of it uses SQLite-specific syntax (`INSERT OR IGNORE`, `COLLATE NOCASE`), so a Postgres backend *(planned)* means porting those queries. Pending migrations run when the database opens, after `VACUUM INTO` has made a copy of it beside it ([going back to one](settings.md#backing-up-and-upgrading)); without a copy nothing is migrated.
+- **Database:** `sqlx` with SQLite (WAL mode, no setup). All SQL lives in `crates/db`, behind repository functions. Some of it uses SQLite-specific syntax (`INSERT OR IGNORE`, `COLLATE NOCASE`), so a Postgres backend *(planned)* means porting those queries. Pending migrations run when the database opens, after `VACUUM INTO` has made a copy of it beside it ([going back to one](https://github.com/TruckBed/truckbed/wiki/Backups-and-upgrades)); without a copy nothing is migrated.
 - **Probing and transcoding:** ffmpeg and ffprobe run as subprocesses behind a `VideoEncoder` backend trait (`crates/transcode`). Subprocesses keep hardware coverage broad and isolate crashes: a bad file kills a child process, not the server.
 - **Background work:** library scans, with the metadata they fetch, go through a de-duplicated queue (`crates/library`). Two workers run beside it: one refreshes the titles somebody asked for, the other, the library index, reads the files. Plugins' scheduled tasks run in the plugin host. The progress of scans and of the index shows in the dashboard's Activity page.
 - **Single binary:** the web UI is embedded with `rust-embed`, so `truckbed-server` alone gives a working server and UI.
@@ -49,18 +58,17 @@ From the original brief ([`IDEA.md`](IDEA.md)):
 
 ### Deployment
 
-- **Tier 1:** Linux x86_64 and aarch64, and a multi-arch OCI image (`ghcr.io/truckbed/truckbed`). See [CI](#tooling-and-ci) for what's checked when.
-- **Tier 2:** Windows x86_64. It builds and runs its tests; there's no hardware transcoding on Windows yet (NVENC, QSV or AMF through D3D11 *(planned)*). No Windows-only features.
+- **Targets:** Linux x86_64 and aarch64, and a multi-arch OCI image (`ghcr.io/truckbed/truckbed`). There is no native build for another operating system ([decision](decisions.md#linux-and-docker)). [`development.md`](development.md#ci) says what's checked when.
 - **Container:**
   - One volume, `/config`, for all state (settings, database, images, plugins); `/cache` for transcodes (disposable, not a volume, tmpfs recommended); read-only media mounts.
   - `PUID`/`PGID` support: the entrypoint drops root before starting the server.
   - A `HEALTHCHECK` on `/health`.
-  - On SIGTERM, open connections get a [grace period](settings.md#shutdown-grace-period), then active encodes are stopped and the database is checkpointed.
+  - On SIGTERM, open connections get a [grace period](https://github.com/TruckBed/truckbed/wiki/Backups-and-upgrades#shutdown-grace-period), then active encodes are stopped and the database is checkpointed.
   - Logs go to stdout as pretty text or JSON (`logging.format`).
   - Every setting can be overridden by an environment variable (`TRUCKBED__<SECTION>__<KEY>`).
 - **GPU in containers:** for VAAPI, pass `/dev/dri`; the entrypoint adds the render and video groups. For NVENC, pass the card with the NVIDIA Container Toolkit (`--gpus all`, or `docker/compose.nvidia.yaml`). The image uses Debian's ffmpeg; a pinned build with every backend is *(planned)*.
 - **Bare metal** *(planned)*: a hardened systemd unit, a tarball and an Arch PKGBUILD; Deb and RPM packages later.
-- **File systems:** network shares (NFS, SMB) don't report changes, so periodic rescans (`library.scan_interval_minutes`) back up the file watcher. Paths go through the platform's separator, so Windows paths work.
+- **File systems:** network shares (NFS, SMB) don't report changes, so periodic rescans (`library.scan_interval_minutes`) back up the file watcher.
 
 ### Streaming and adaptive bitrate
 
@@ -180,29 +188,15 @@ truckbed/
 │   └── api-client-ts/         # TS client, GENERATED from openapi.json
 ├── openapi.json               # GENERATED, committed, checked in CI
 ├── settings.schema.json       # GENERATED, committed, checked in CI
-├── docker/                    # release Dockerfile, entrypoint, compose examples (VAAPI, NVIDIA)
-├── dev/                       # dev entry point (dev/truckbed), dev image, scripts, sample media, dev/hwtest
-└── docs/                      # architecture, decisions, roadmap, settings and plugin references, screenshots
+├── docker/                    # release Dockerfile, entrypoint, compose examples (VAAPI, NVIDIA), the demo's deployment
+├── dev/                       # dev entry point (dev/truckbed), dev image, scripts, sample media, dev/hwtest, the demo library
+├── docs/                      # for developers: architecture, development, decisions, roadmap, known issues, the plugin reference
+├── wiki/                      # for server owners: the GitHub wiki's pages, published by CI
+└── .claude/                   # settings for Claude Code in this repository
 ```
 
-*(planned)*: `crates/client-core`, `apps/tauri`, `apps/capacitor` (Android and iOS), `apps/webos`, `apps/tizen`, `apps/android-tv` and `packaging/` (systemd unit, PKGBUILD, Windows). Earlier spikes (mobile shells, the UI stack on Chromium 85) are in the git tag `archive/spikes`, not on `main`; their verdicts are in [`decisions.md`](decisions.md). An unfinished Android shell is in the git tag `archive/android-shell`.
+*(planned)*: `crates/client-core`, `apps/tauri`, `apps/capacitor` (Android and iOS), `apps/webos`, `apps/tizen`, `apps/android-tv` and `packaging/` (systemd unit, PKGBUILD). Earlier spikes (mobile shells, the UI stack on Chromium 85) are in the git tag `archive/spikes`, not on `main`; their verdicts are in [`decisions.md`](decisions.md). An unfinished Android shell is in the git tag `archive/android-shell`.
 
 ## Tooling and CI
 
-- **Two toolchains** ([decision](decisions.md#host-toolchain)): the host's rustup, Node and pnpm, pinned by `rust-toolchain.toml`, `.node-version` and `packageManager`, and the dev image (`dev/Dockerfile`) with ffmpeg and headless Chromium. The host's is for day-to-day work. `dev/truckbed` is the entry point to the image: `check`, `codegen`, `ui`, `ui-e2e`, `server`, `ui-dev`, `gen-media` and any other command run in it. Host and image build into `target/` and `dev/state/target`.
-- **One version per tool:** the check compares the Rust and Node pins with the `FROM` lines of `dev/Dockerfile` and `docker/Dockerfile` and fails when they differ.
-- **`dev/truckbed check`** gates work before it is merged. It runs every step once in the dev image, the quick ones first: toolchain pins, spelling, fmt, dependency licenses, clippy, plugin builds, UI typecheck, lint, build and size report, Rust tests, codegen drift, license notices, end-to-end tests.
-- **`dev/truckbed check push`** gates a push: the same steps, with the browser tests in a hosted runner's shape. **`dev/truckbed check docs`** runs on the host, for a change to docs alone: the spelling and the settings' help links.
-- **The Windows lint** (clippy for the Windows target, so `cfg(windows)` code is linted) is part of the check on a developer's machine. In CI the Windows job lints on Windows instead.
-- **Rust tests that need real tools** (ffmpeg, ffprobe, the built plugins) are `#[ignore]`d, so a plain `cargo test` works without them. The check runs them together with the others.
-- **The end-to-end tests** are a real Chromium 85 smoke and Playwright with axe, layout and pixel baselines.
-- **Build folders are pruned:** a check that passes ends with `dev/scripts/prune-target.sh`, which deletes build output no build has used for a week. Cargo never deletes what it built for an older dependency version, toolchain or profile, so the folders would only grow.
-- **The end-to-end run has one of two shapes:** the development machine's (8 Playwright workers, every CPU), or a hosted runner's (4 workers, and the server and browsers held to 4 CPUs) in CI and for the check before a push. The tiers run in parallel against one server; tests that change that server for everyone (`*.alone.spec.ts`) run afterwards, one at a time.
-- **The release image** (`docker/Dockerfile`) compiles the dependencies as a layer of their own (cargo-chef), so a rebuild after a code or UI change only compiles the workspace's crates.
-- **CI** (`.github/workflows/ci.yml`):
-  - on pushes and PRs to `main`, skipping docs-only changes: `dev/truckbed check push` in the dev image on x86_64, and clippy and the Rust tests on aarch64 with the pinned toolchain;
-  - `dev/truckbed check docs` for docs-only changes;
-  - Windows clippy, build and tests on the same pushes and PRs, and weekly;
-  - a test build of the release image on the same pushes and PRs, started once to see it report healthy;
-  - the multi-arch release image on `v*` tags and on demand.
-- **Hardware tests:** CI encodes in software only. `dev/hwtest vaapi` runs the GPU tests on a real render node, `dev/hwtest vaapi <ssh host>` on another machine's AMD or Intel card, and `dev/hwtest nvenc [ssh host]` on an NVIDIA card. The remote runs use a small container with the release image's ffmpeg and drivers.
+[`development.md`](development.md) has the toolchains, the commands, the check, the test layers, CI and what gets published. In short: day-to-day work uses a host toolchain, and `dev/truckbed check` runs every lint and test once in the dev image, which holds what depends on the machine (ffmpeg, the browsers, the fonts the pixel baselines were made with).

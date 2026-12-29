@@ -6,6 +6,6 @@
 
 - [ ] `dev/truckbed check` passes.
 - [ ] Tests cover what this fixes or adds.
-- [ ] The docs that describe what changed are updated (`README.md`, `docs/`, `DESIGN.md` for UI rules).
+- [ ] The docs that describe what changed are updated (`README.md`, `docs/`, the `wiki/` page for what a server's owner sees, `DESIGN.md` for UI rules).
 - [ ] Generated files were regenerated with `dev/truckbed codegen`, not edited by hand.
 - [ ] If AI assistance was used, I reviewed the result and say so here.

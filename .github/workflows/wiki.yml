@@ -1,0 +1,52 @@
+name: Wiki
+
+# Publishes the wiki/ folder to the repository's GitHub wiki: the pages a server's owner reads.
+# The folder is the source, so a page changes in the commit that changes what it describes, and
+# an edit made on the wiki's website is overwritten by the next run.
+# The wiki's git repository exists only once the wiki is enabled in the repository's settings
+# and its first page has been made on the website; until then the clone below fails.
+# Actions are pinned by commit, with the version in a comment.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "wiki/**"
+      - ".github/workflows/wiki.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write # the wiki is pushed with the workflow's own token
+
+# One run at a time, in order: a run that is under way finishes before the next one starts.
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish wiki/
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          pages="$RUNNER_TEMP/wiki"
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.wiki.git" "$pages"
+          # The folder as it is: a page that left wiki/ leaves the wiki.
+          rsync --archive --delete --exclude .git wiki/ "$pages/"
+          cd "$pages"
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The wiki already matches wiki/ at $SHA."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit --quiet --message "Publish wiki/ at $SHA"
+          git push

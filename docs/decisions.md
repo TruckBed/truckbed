@@ -8,6 +8,17 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 
 ## Project and license
 
+### What TruckBed is for
+
+*2026-12-29*
+
+- **Decision:** TruckBed is for the owner who wants the last word on what their server does, whether it holds a film shelf at home or runs as a streaming service under the owner's own name. Four commitments follow, and features are weighed against them.
+- **It works unconfigured.** A fresh server needs a setup token and a folder of media. Every feature ships with the choice a first-time owner would have made, and nothing has to be set before it works.
+- **Every choice is the owner's.** What the server decides by default can be changed in the dashboard, the config file or the environment, and per role where people differ ([what becomes a setting](#a-setting-is-an-owners-choice)).
+- **It carries the owner's name.** What people see when they sign in and watch is the owner's name, logo and colors ([branding](#branding), [themes](#themes)). TruckBed's name stays on the About page, with its license notices.
+- **It is a base to build on.** The API contract, events and sandboxed plugins are how a server is extended, without a fork. Limits hold under load, so it stays reliable as its audience grows.
+- **Consequences:** depth never costs the first-time owner anything: no feature needs a setting touched before it works, and settings few owners need are marked advanced. [`roadmap.md`](roadmap.md#toward-the-direction) lists what each commitment still lacks. [`IDEA.md`](IDEA.md) is the brief the project started from.
+
 ### License
 
 *2026-11-29, amended 2026-12-02*
@@ -45,6 +56,16 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **Decision:** this repo holds the server, `apps/ui`, the generated clients and the thin shells (Tauri, webOS, Tizen, Android TV, mobile): everything that shares the UI or builds against the same contract.
 - **Consequences:** clients that share only the HTTP API (tvOS, Roku, a fully native phone app if ever needed) live in their own repos and consume the published `openapi.json` like any third-party client. Their toolchains stay out of `dev/truckbed`.
 
+### Owner documentation is the wiki
+
+*2026-12-29*
+
+- **Decision:** what a server's owner needs (installing, configuring, running, upgrading) is the repository's GitHub wiki. `docs/` is for people who develop TruckBed or build on it. The README is the front page and links to both.
+- **The wiki's source is `wiki/` in the repository.** A workflow publishes the folder on every push to `main` that changes it, so a page changes in the commit that changes what it describes, and one pull request reviews both.
+- **Edits made on the wiki's website are overwritten** by the next publish. The wiki's footer says where to propose a change.
+- **The dashboard's help links** (`x-docs`) name a wiki page and heading, and a test fails when one doesn't exist.
+- **Rejected:** the wiki's own git repository as the only copy (pages drift from the code, and nothing checks the help links), and owner how-to in `docs/` (an owner had to read past the developer documentation to find it).
+
 ### Decisions for going public
 
 *2026-12-03*
@@ -58,12 +79,13 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 
 ## Server
 
-### Linux and Docker first
+### Linux and Docker
 
-*2026-11-29*
+*2026-11-29, amended 2026-12-29*
 
-- **Decision:** Linux (x86_64 and aarch64) and the OCI image are the primary targets. Windows x86_64 is secondary but supported: it must build and pass its tests, with no Windows-only features.
-- **Consequences:** Unix-only code is wrapped in `#[cfg(unix)]` with a Windows fallback.
+- **Decision:** the server is built and tested for Linux (x86_64 and aarch64) and published as an OCI image. There is no native build for another operating system.
+- **Why:** every hardware backend, the release image and the tests are Linux's. A second operating system was a build nobody ran, kept alive by a lint and a CI job.
+- **Consequences:** the code has no split by operating system; `cfg(target_os = "linux")` marks only what reads Linux's own interfaces (system metrics). What viewers watch on is not affected: the web UI and the planned apps run on whatever their devices run.
 
 ### Default port 8420
 
@@ -84,7 +106,7 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 
 *2026-12-03*
 
-- **Decision:** `server.trusted_proxies` defaults to loopback only (`127.0.0.0/8`, `::1`). `docs/settings.md` explains how to add a reverse proxy's address.
+- **Decision:** `server.trusted_proxies` defaults to loopback only (`127.0.0.0/8`, `::1`). The wiki's [Network and remote access](https://github.com/TruckBed/truckbed/wiki/Network-and-remote-access#trusted-proxies) page explains how to add a reverse proxy's address.
 - **Why:** trusting every private network let any LAN client spoof its IP past the per-IP sign-in throttle.
 
 ### Server event keys are camelCase
@@ -166,11 +188,12 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 
 ### Branding
 
-*2026-12-07*
+*2026-12-07, amended 2026-12-29*
 
 - **Decision:** the app shell, the signed-out pages and the browser tab show `server.name`. An uploaded logo replaces TruckBed's mark in the same places. The About page keeps TruckBed's name and notices, and first-run setup keeps TruckBed's name.
 - **The logo** is a PNG, JPEG or WebP file of at most 1 MiB, uploaded on Server → Appearance (the `appearance` settings area). It is checked by its content and kept in the data folder as a PNG of at most 1024 × 256. Anyone can fetch it, since the sign-in page shows it.
-- **Not offered:** SVG logos (a file anyone can fetch from the server's own address must not be able to carry scripts), a logo per theme, and replacing the favicon or the installed app's icon.
+- **Not offered:** SVG logos (a file anyone can fetch from the server's own address must not be able to carry scripts).
+- **Not built** *(planned, [roadmap](roadmap.md#it-carries-the-owners-name))*: a logo per theme, the favicon and an installed app's name and icon, the sign-in page's own text and links, and emails and notification texts in the owner's words.
 - **Consequences:** `GET /system/info` says whether there is a logo. Open signed-in clients pick up a new one without a reload; the sign-in page shows it at its next load. A new `server.name` needs a restart.
 
 ### Watch history and statistics
@@ -354,7 +377,7 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 
 - **Decision:** while a playback runs, the server keeps its segments from 3 minutes behind the player's position to as far ahead as the encoder ran (it pauses 90 seconds ahead), in every quality, and deletes the rest. A request for a segment that was deleted makes it again, as a seek does.
 - **Why:** a playback kept every segment until it ended, so the conversion folder grew with the time played (about 3.6 GB per hour at 1080p), and the compose file's 4 GB RAM disk filled during one film.
-- **Consequences:** the folder needs space per playback, not per hour watched. Players keep their own buffer behind the position (the web player 30 seconds), so a short skip back needs no request. Where the encoder can't be paused (Windows) it runs to the end of the video, and a playback there keeps everything ahead of the player.
+- **Consequences:** the folder needs space per playback, not per hour watched. Players keep their own buffer behind the position (the web player 30 seconds), so a short skip back needs no request.
 - **Rejected:** a disk folder or a larger RAM disk as the compose default. Either only moves the limit.
 
 ### Qualities made ahead of time
@@ -653,12 +676,13 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 ### A setting is an owner's choice
 
-*2026-12-25*
+*2026-12-25, amended 2026-12-29*
 
-- **Decision:** a value is a setting when a server's owner has a reason to change it for their hardware, network or household. A value only the developer would tune is a constant in the code.
+- **Decision:** a value is a setting when a server's owner has a reason to change it for their hardware, network, audience or brand. A value only the developer would tune is a constant in the code.
 - **Four values are constants:** the streaming segment length (6 seconds), how far conversion runs ahead of the player (90 seconds), how long a converted stream lasts without a request before its player counts as gone (5 minutes), and the time between two system measurements (10 seconds).
 - **Kept as settings,** because owners differ on them: the shutdown grace period, files analyzed at once, how long a playback must run to count as watched, how far Continue watching looks back, and the web app folder.
 - **Why:** every setting is a combination nobody tests, and two of these constrained each other. "Change every setting in one interface" doesn't make every constant a setting.
+- **Under review** *(planned, [roadmap](roadmap.md#every-choice-is-the-owners))*: fixed values an owner has reason to change: how long a vanished file is kept, how long a demo visitor lasts, and the retry delays and burst guard of notifications. Each becomes a setting or gets its reason here.
 
 ### Size budgets are report-only
 
@@ -748,15 +772,16 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 ### CI scope
 
-*2026-12-02, amended 2026-12-03*
+*2026-12-02, amended 2026-12-29*
 
-- **Every push to `main` and every PR** (except docs-only changes) runs the check on Linux x86_64 (`dev/truckbed check push`, in the dev image), clippy and the Rust tests on Linux aarch64, the Windows job (clippy, build, tests, with the toolchain from `rust-toolchain.toml`) and a test build of the release image for amd64, which is started once and must report healthy.
-- **Weekly:** the Windows job and the advisory lookup, which also runs on version tags and on demand.
+- **Every push to `main` and every PR** (except docs-only changes) runs the check on Linux x86_64 (`dev/truckbed check push`, in the dev image), clippy and the Rust tests on Linux aarch64 (with the toolchain from `rust-toolchain.toml`) and a test build of the release image for amd64, which is started once and must report healthy.
+- **Weekly:** the advisory lookup, which also runs on version tags and on demand.
 - **Publishing:** the release image (amd64 + arm64) is pushed for `v*` tags and on demand. A push to `main` publishes no release: each one that isn't docs-only and passes the jobs above publishes an `:edge` image for amd64 ([the demo follows `main`](#the-demo-follows-main)).
 - **A version tag names the code's version:** `v`, then the workspace's version in `Cargo.toml`, to the letter. A tag that doesn't fails a job of its own (`dev/scripts/ci-tag-version.sh`) and nothing is published for it, so no image carries one version while its server reports another.
 - **Every push to `main` gets a result:** up to 100 pushes wait their turn behind the run in progress. Only a pull request's newer push cancels its older run.
 - **Docs-only changes** run one small job with the two checks that read docs. **Publishing** waits for every other job.
-- **Why:** Windows is a supported platform and the check on Linux only lints its `cfg(windows)` code, and only locally (clippy for `x86_64-pc-windows-gnu`), without building or running it; `dev/truckbed check` doesn't build the release image. Hosted runners are free for public repos.
+- **The wiki** is published from `wiki/` by a workflow of its own, on pushes to `main` that change the folder ([owner documentation](#owner-documentation-is-the-wiki)).
+- **Why:** the check runs on x86_64 only, so aarch64 gets a lint and a test run of its own; `dev/truckbed check` doesn't build the release image. Hosted runners are free for public repos.
 - **Updates:** Dependabot (`.github/dependabot.yml`) opens weekly pull requests for crates, npm packages, the pinned actions and the base images.
 
 ### One check, and its runner shape before a push
@@ -765,10 +790,9 @@ Several controls were told apart only by a faint fill or by color, under the con
 - **Before a push** it is `dev/truckbed check push`: the same steps with the browser tests in a hosted CI runner's shape (4 workers, held to 4 CPUs), so load and order match CI. It takes longer and runs once, right before a push. A pass on every CPU doesn't stand in for it: tests that only fail under a runner's load have reached CI that way.
 - **There is no faster second check.** One was added when the check was slow, and regressions only the browser or real-tool tests see then sat in local commits until the push. The check is kept short instead: every step runs once, and a browser spec runs only on the tiers it depends on.
 - **No check gates a single commit.** Commits on the way run the tests and browser specs they touch. Several worktrees building at once do the same, and the check runs once on the merged tree.
-- **CI runs that check:** one Linux x86_64 job runs `dev/truckbed check push`. Linux aarch64 and Windows lint and test with the runner's pinned toolchain, as plain cargo steps. The project is written mostly with AI assistance and has no outside contributors yet, so nothing is kept for a machine without Docker.
-- **The Windows lint** (clippy for `x86_64-pc-windows-gnu`) is part of the local check. CI's Linux job leaves it to the Windows job, which lints on Windows.
+- **CI runs that check:** one Linux x86_64 job runs `dev/truckbed check push`. Linux aarch64 lints and tests with the runner's pinned toolchain, as plain cargo steps. The project is written mostly with AI assistance and has no outside contributors yet, so nothing is kept for a machine without Docker.
 - **Browser specs run on the tiers they depend on:** a spec that asserts layout, overflow, accessibility, touch targets, focus or remote navigation, or pixels, or drives a control that differs between tiers, runs on every tier it differs on. A spec of behavior that is the same at every size runs on one. `apps/ui/playwright.config.ts` holds the routing, and a test checks it against the files.
-- **Docs-only changes get a small CI job:** spelling, and the test that every setting's help link names a heading that exists (`dev/truckbed check docs`, on the host).
+- **Docs-only changes get a small CI job:** spelling, and the test that every setting's help link names a wiki page and heading that exist (`dev/truckbed check docs`, on the host).
 - **The pixel comparison has an explicit per-pixel threshold** (0.01), low enough that a background, accent or text color a few steps off fails, shown by tests that change one. At most ten pixels may differ, so one icon in another color fails too.
 
 ### Host toolchain
@@ -777,7 +801,7 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 - **Decision:** day-to-day work uses rustup, Node and pnpm on the developer's machine, pinned by `rust-toolchain.toml`, a Node version file and `packageManager`. The check runs in the dev image.
 - **The dev image holds what depends on the machine:** the browser tests (pixel baselines, the Chromium 85 smoke) and the tests that run the real ffmpeg and ffprobe. It has the same pinned toolchains, so the [check](#one-check-and-its-runner-shape-before-a-push) runs there whole.
-- **CI** runs the check in the dev image on x86_64, and clippy and the Rust tests on the runner's own pinned toolchain on aarch64 and Windows, which is where the host path is exercised.
+- **CI** runs the check in the dev image on x86_64, and clippy and the Rust tests on the runner's own pinned toolchain on aarch64, which is where the host path is exercised.
 - **Why:** a host toolchain is what Rust contributors expect, and editors and incremental builds work without a container in between. Text rendering follows the machine's FreeType, fontconfig and fonts, so pixel baselines taken on one machine fail on another; the real-tool tests should run the ffmpeg the release image ships ([Debian 13](#debian-13-base)).
 - **Rejected:** making the baselines and real-tool tests independent of the host (a fight with every distribution's font stack and ffmpeg version).
 - **Consequences:** the check and the browser specs need Docker. Host and image build into separate folders, since a host-built binary links the host's libc. The Rust version is stated in `rust-toolchain.toml` and in the `FROM rust:` lines of the two Dockerfiles, and the check fails when they differ, so a Dependabot bump of the base images needs the pin file bumped in the same pull request. The same holds for Node and `.node-version`.
@@ -793,9 +817,9 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 ### Image name
 
-*2026-11-29*
+*2026-11-29, amended 2026-12-29*
 
-- **Decision:** the image is `ghcr.io/truckbed/truckbed`, from the repo `TruckBed/truckbed`.
+- **Decision:** the image is `ghcr.io/truckbed/truckbed`, from the repository `TruckBed/truckbed`.
 
 ### The container keeps all state in /config
 
@@ -886,6 +910,8 @@ Several controls were told apart only by a faint fill or by color, under the con
 ## Superseded
 
 - **MyFlix** (2026-11-29): the first working name, replaced by [TruckBed](#project-name).
+- **Windows as a second build target** (2026-11-29): dropped. The server is built for [Linux and Docker](#linux-and-docker) only.
+- **Owner documentation in `docs/settings.md`:** replaced by [the wiki](#owner-documentation-is-the-wiki).
 - **"Midnight" purple theme and Light/OLED/High-contrast themes** (2026-11-29): replaced by [`DESIGN.md`](#designmd-is-the-ui-source-of-truth)'s dark amber look.
 - **Warm amber as the default accent** (2026-11-30): replaced by [the logo's red](#the-accent-is-a-fill-and-a-text-color).
 - **wouter, hand-rolled fetching and four global stylesheets** (2026-11-29): replaced by React Router, TanStack Query and CSS Modules over `tokens.css`.

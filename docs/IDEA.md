@@ -1,10 +1,11 @@
 # IDEA: the original brief
 
-> This is the project's founding brief, kept as it was written.
+> This is the project's founding brief, kept as it was written. What TruckBed is for today is in
+> [`roadmap.md`](roadmap.md#direction).
 > [`architecture.md`](architecture.md) turns it into requirements and an architecture,
 > [`roadmap.md`](roadmap.md) tracks what's built, and
 > [`decisions.md`](decisions.md) records every place the project has since moved on
-> from it, e.g. the v1 theme is dark with a warm amber accent rather than deep purple (see
+> from it, e.g. the default theme is dark with the logo's red as its accent rather than deep purple (see
 > [`DESIGN.md`](../DESIGN.md)), and clients that can't share the web UI (tvOS, Roku) get their
 > own repositories.
 
