@@ -843,14 +843,15 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 *2026-12-25*
 
-- **Decision:** the demo library holds freely licensed films only: Blender Studio's open movies (Caminandes as a series) and Netflix Open Content's Meridian and HDR Cosmos Laundromat. All are CC BY. The demo and the README's scripted screenshots *(planned)* show nothing else.
+- **Decision:** the demo library holds freely licensed films only: Blender Studio's open movies (Caminandes as a series) and Netflix Open Content's HDR Cosmos Laundromat. All are CC BY. The demo and the README's scripted screenshots *(planned)* show nothing else.
 - **Only text is committed:** a list gives each file's address, checksum, license, the page that states it and its credit line, and the NFO files sit beside it. A script fetches films and artwork into a folder git ignores.
 - **Stand-ins by default:** without `--films` the script makes a black clip of each film's real length, so screenshots and tests need the artwork only.
 - **`--prune` removes what the list no longer names** from the folder's `movies/` and `shows/`, as the last step of a run with `--films`. It takes the two folders for its own, so a film somebody else put there goes too, and it refuses a folder that holds none of the list's files.
 - **Credit where the film is shown:** each title's description ends with who made it and its license. A credits file made from the list is linked from the README.
 - **Titles and artwork come from the NFO files and the studios.** The demo's settings turn TMDB off, and the screenshot server *(planned)* runs without it too.
 - **Left out:** Agent 327 (CC BY-ND: re-encoding it may count as a changed copy), share-alike works (a screenshot may count as an adaptation; Singularity is out while the studio's video host labels it so) and public domain features (free in the United States, not everywhere a server can be reached from).
-- **Netflix's two files are taken from the folders that hold the CC BY text.** An older copy of Meridian in the same store carries a non-commercial, no-derivatives license; the list never points there. Both files are 8-bit H.264 with no color tags and no sound, so the server doesn't see them as HDR: the list marks them, and `--films` leaves them out unless `--all` is given.
+- **A film whose license isn't certain stays out too,** until the maintainer has read it: one whose sources state different licenses or versions, one whose only copy is a third party's upload, one whose own credits reserve all rights. The [roadmap](roadmap.md#the-demo-library) names them.
+- **Netflix's file is taken from the folder that holds the CC BY text.** A copy of Meridian in another folder of the same store carries a non-commercial, no-derivatives license; the list never points there. The file is 8-bit H.264 with no color tags and no sound, so the server doesn't see it as HDR: the list marks it, and `--films` leaves it out unless `--all` is given.
 - **Why:** CC BY asks for credit, a link to the license and a note of changes, which the credits give. Text the project wrote and files fetched by checksum keep media out of the repository and make every run the same.
 - **Rejected:** TMDB for the demo's metadata (a network dependency, and terms that limit how long its data may be kept); committing the artwork.
 

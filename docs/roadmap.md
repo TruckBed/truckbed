@@ -32,7 +32,7 @@ A plan. A public demo is the ordinary server with [visitors](decisions.md#demo-v
 **CI, by the maintainer** (a workflow is proven only by a push)
 - **The weekly screenshots job** (a workflow of its own): after the screenshot command.
 
-**A demo can go live** once a push has published `:edge`. Until `prepare` has filled its folder it plays files as they are and a quality pick is refused and says so. Netflix's two titles stay out ([why](#the-demo-library)).
+**A demo can go live** once a push has published `:edge`. Until `prepare` has filled its folder it plays files as they are and a quality pick is refused and says so. Netflix's HDR Cosmos Laundromat stays out ([why](#the-demo-library)).
 
 **After each wave:** `dev/truckbed codegen` and the check on the merged tree, the *(planned)* marks removed from the decisions the wave built, and its lines deleted here.
 
@@ -346,17 +346,21 @@ Decisions: [slots](decisions.md#transcode-slots), [local and remote](decisions.m
 
 [Decision](decisions.md#the-demo-library). The list is `dev/demo/sources.tsv`, the script `dev/demo/build-library.sh`, the credits [`dev/demo/CREDITS.md`](../dev/demo/CREDITS.md); the demo's compose file and settings are in `docker/demo/`.
 
-Reported by the agent that built the list. Checked again afterwards: every checksum, the video host's label for the eight films whose license is read there, the license text in Netflix's two folders, the format of Netflix's two files, and one film's end credits.
+Reported by the agent that built the list. Checked again afterwards: every checksum, the video host's label for the seven films whose license is read there, and the license text in Netflix's folder and the format of its file.
 
-- The studio's own site, unlike its video host, turns AI agents away in its `robots.txt`. The license pages on it that the list names were read by an agent and want a person's reading; the script fetches 28 artwork files from it.
-- Licenses that wait for the maintainer's reading: Elephants Dream (CC BY 2.5 is from Wikimedia Commons, which is said to point at extra terms for screening and broadcasting), The Daily Dweebs (its version is the studio's terms page's), Glass Half and Sprite Fright (their pages say 3.0 and 1.0, their credits 4.0).
-- Meridian's own credits say all rights reserved, beside the CC BY 4.0 text in its folder. No artwork of it was found under a stated license, so it has no poster or backdrop.
-- Llama Drama comes from a third party's upload at archive.org, which states CC BY 3.0 as the film does: the studio's open hosts don't have the file. Gran Dillama is labeled share-alike on Wikimedia Commons and CC BY 3.0 in its own credits.
+- The studio's own site, unlike its video host, turns AI agents away in its `robots.txt`. The maintainer has read its terms page, which puts what the site holds under CC BY 4.0 unless it says otherwise: that is the license of the artwork and of The Daily Dweebs. The pages of Coffee Run, Spring and Wing It! were read by an agent only, and are said to state CC BY 4.0 too. The script fetches 21 artwork files from the site.
+- Six films are left out, with their artwork and NFO files, until the maintainer has read their licenses:
+  - Elephants Dream: CC BY 2.5 is from Wikimedia Commons, which is said to point at extra terms for screening and broadcasting.
+  - Glass Half and Sprite Fright: their pages say 3.0 and 1.0, their credits 4.0.
+  - Meridian: its own credits say all rights reserved, beside the CC BY 4.0 text in its folder. No artwork of it was found under a stated license.
+  - Llama Drama: only a third party's upload at archive.org has the file. It states CC BY 3.0, as the film does.
+  - Gran Dillama: labeled share-alike on Wikimedia Commons, CC BY 3.0 in its own end credits.
+- Caminandes is a series of one episode, Llamigos, until the other two return.
 - Singularity is left out: its project page is said to state CC BY 4.0, and the studio's video host labels it share-alike with downloads off.
-- Netflix's two files can't be shown as HDR as they are, and making qualities ahead of time would treat them as ordinary video. The maintainer wants these titles in real HDR and will look for other sources; until then the list keeps the two rows, and `--films` leaves them out unless `--all` is given.
-- No subtitles: Sintel's are on the site that turns agents away, Sprite Fright's captions state no license, and the dev image's ffmpeg reads nothing from Meridian's EBU STL files.
-- The credit lines of Big Buck Bunny, Cosmos Laundromat, Hero, The Daily Dweebs, Meridian and Caminandes were put together from the films' credits, not taken from a wording their makers ask for.
-- Elephants Dream and Hero are 720p, the most the video host offers, and Big Buck Bunny is the 60 fps version: its 24 fps one stops at 720p.
+- Netflix's HDR Cosmos Laundromat can't be shown as HDR as its file is, and making qualities ahead of time would treat it as ordinary video. The maintainer wants it and Meridian in real HDR and will look for other sources; until then the list keeps its row, and `--films` leaves it out unless `--all` is given.
+- No subtitles: Sintel's are on the site that turns agents away. Of the films left out, Sprite Fright's captions state no license, and the dev image's ffmpeg reads nothing from Meridian's EBU STL files.
+- The credit lines of Big Buck Bunny, Cosmos Laundromat, Hero, The Daily Dweebs and Caminandes were put together from the films' credits, not taken from a wording their makers ask for.
+- Hero is 720p, the most the video host offers, and Big Buck Bunny is the 60 fps version: its 24 fps one stops at 720p.
 - A wrong checksum, a missing tool and an interrupted fetch were tried by hand; `dev/demo/test-build-library.sh` runs only the paths of `--prune`.
 - A run without `--prune` into a folder of somebody's own films puts the list's files beside them, and a later run with `--prune` then takes the folder for the script's and removes the others.
 - No container has been started from the demo's compose file, and the proxy range in `docker/demo/local.env.example` is Docker's usual one, not tried behind a proxy.
@@ -414,7 +418,7 @@ Decision: [qualities made ahead of time](decisions.md#qualities-made-ahead-of-ti
 ## Maintainer tasks
 
 - [ ] A better social preview image for the repository (a GitHub setting); one is in place.
-- [ ] **The demo library's licenses:** the questions under [the demo library](#the-demo-library) are the maintainer's to settle before its list is published.
+- [ ] **The demo library's licenses:** six films are [left out of the list](#the-demo-library) until the maintainer has read their licenses.
 - [ ] **The demo's first start** *(planned)*: the machine, the reverse proxy, the address and the first sign-in are the maintainer's, once the [demo plan](#demo-server-and-scripted-screenshots-planned) has a demo that can go live.
 
 ## Known issues

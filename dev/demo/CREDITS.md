@@ -32,23 +32,10 @@ The films and the artwork TruckBed's public demo and screenshots show, who made 
 - **Backdrop:** (CC) Blender Foundation | studio.blender.org. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated on <https://studio.blender.org/terms-and-conditions/>
 - **Poster:** CC-BY 2015, Blender Foundation, cloud.blender.org. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated on <https://commons.wikimedia.org/wiki/File:CosmosLaundromatPoster.jpg>
 
-## Elephants Dream (2006)
-
-- **Film:** (c) copyright 2006, Blender Foundation / Netherlands Media Art Institute / www.elephantsdream.org. [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/), stated on <https://commons.wikimedia.org/wiki/File:Elephants_Dream_(2006).webm>
-- **Backdrop, Poster:** (CC) Blender Foundation | studio.blender.org. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated on <https://studio.blender.org/terms-and-conditions/>
-
-## Glass Half (2015)
-
-- **Film, Backdrop, Poster:** (CC) Blender Foundation | studio.blender.org. [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), stated on <https://studio.blender.org/projects/glass-half/pages/licensing/>
-
 ## Hero (2018)
 
 - **Film:** 2018 - Blender Foundation, Daniel Martinez Lara. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated on <https://video.blender.org/w/8KerEHuf8qyGtCVoAoEdzQ>
 - **Backdrop, Poster:** (CC) Blender Foundation | studio.blender.org. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated on <https://studio.blender.org/terms-and-conditions/>
-
-## Meridian (2016)
-
-- **Film:** © 2016 Virgin Soil Pictures, Inc. | Netflix Open Content. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated on <https://s3.amazonaws.com/download.opencontent.netflix.com/Meridian/creative-commons-attribution-4-intl-public-license.txt>
 
 ## Sintel (2010)
 
@@ -59,10 +46,6 @@ The films and the artwork TruckBed's public demo and screenshots show, who made 
 ## Spring (2019)
 
 - **Film, Backdrop, Poster:** © Blender Foundation | cloud.blender.org/spring. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated on <https://studio.blender.org/projects/spring/pages/about/>
-
-## Sprite Fright (2021)
-
-- **Film, Backdrop, Poster:** (CC) Blender Foundation | studio.blender.org. [CC BY 1.0](https://creativecommons.org/licenses/by/1.0/), stated on <https://studio.blender.org/projects/sprite-fright/pages/about/>
 
 ## Tears of Steel (2012)
 
@@ -81,7 +64,5 @@ The films and the artwork TruckBed's public demo and screenshots show, who made 
 
 ## Caminandes (2013)
 
-- **Caminandes - S01E01 - Llama Drama:** Caminandes - www.caminandes.com. [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), stated on <https://archive.org/details/Caminandes1LlamaDrama>
-- **Picture of Caminandes - S01E02 - Gran Dillama, Picture of Caminandes - S01E03 - Llamigos, Backdrop, Poster:** (CC) Blender Foundation | studio.blender.org. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated on <https://studio.blender.org/terms-and-conditions/>
-- **Caminandes - S01E02 - Gran Dillama:** Blender Foundation - www.caminandes.org. [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), stated on <https://video.blender.org/w/x3QKwgFXGZQ7yvCTD2wHJA>
+- **Picture of Caminandes - S01E03 - Llamigos, Backdrop, Poster:** (CC) Blender Foundation | studio.blender.org. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated on <https://studio.blender.org/terms-and-conditions/>
 - **Caminandes - S01E03 - Llamigos:** Blender Foundation | caminandes.com. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated on <https://video.blender.org/w/5ruRYckTcQMTMQvyqMnVsr>
