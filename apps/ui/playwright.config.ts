@@ -4,7 +4,6 @@ import { defineConfig } from "@playwright/test";
 // per DESIGN.md layout tier. Each runs the specs that depend on the tier (axe, overflow, touch
 // targets, focus, pixels, controls that differ); a spec of behavior that is the same at every size
 // is routed below to the tiers it needs, often one, or to the `logic` project.
-// Chromium 85 has its own smoke test (tests/chromium85.cjs): Playwright can't drive it.
 //
 // The run's size and shape come from the script. A full run (ui-e2e.sh with no arguments) sets
 // E2E_FULL_RUN=1 and gets a 15 s expect timeout; a narrowed one (arguments or E2E_PW_ARGS) the

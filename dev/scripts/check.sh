@@ -118,7 +118,7 @@ full_check() {
     pnpm --filter @truckbed/ui lint
     pnpm --filter @truckbed/ui build
 
-    step "UI size report (budgets report-only) + Chromium 85 CSS guards"
+    step "UI size report (budgets report-only)"
     pnpm --filter @truckbed/ui budget
 
     step "clippy (embed-ui, needs the UI build)"
@@ -152,7 +152,7 @@ full_check() {
     step "third-party license notices (the server's crates)"
     dev/scripts/notices.sh
 
-    step "UI end-to-end (Chromium 85 smoke, Playwright axe + layout at xs/md/lg/TV)"
+    step "UI end-to-end (Playwright: axe + layout at xs/md/lg/TV)"
     dev/scripts/ui-e2e.sh
 }
 

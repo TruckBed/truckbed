@@ -7,12 +7,8 @@ const config: KnipConfig = {
     // The root holds tooling only.
     ".": { entry: [], project: [] },
     "apps/ui": {
-      entry: [
-        // Run by `node` from package.json and dev/scripts (license notices).
-        "scripts/*.{mjs,ts}",
-        // The Chromium 85 smoke test, run by dev/scripts/ui-e2e.sh under Puppeteer.
-        "tests/chromium85.cjs",
-      ],
+      // Run by `node` from package.json and dev/scripts (license notices).
+      entry: ["scripts/*.{mjs,ts}"],
       // Vite loads the CSS transformer by name (vite.config.ts `css.transformer`).
       ignoreDependencies: ["lightningcss"],
     },
