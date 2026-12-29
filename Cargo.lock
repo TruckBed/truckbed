@@ -4570,7 +4570,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-api"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4611,7 +4611,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-auth"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "argon2 0.5.3",
  "base64 0.23.1",
@@ -4630,7 +4630,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4639,7 +4639,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-db"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde_json",
  "sqlx",
@@ -4653,7 +4653,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-events"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "tokio",
  "tracing",
@@ -4662,7 +4662,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-library"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4682,7 +4682,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-metadata"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "image",
@@ -4705,7 +4705,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-metrics"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "futures",
@@ -4724,7 +4724,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-notifications"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4741,7 +4741,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-plugin-host"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "reqwest",
  "serde",
@@ -4762,7 +4762,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-server"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4794,7 +4794,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-settings"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "figment",
  "schemars 1.2.3",
@@ -4808,7 +4808,7 @@ dependencies = [
 
 [[package]]
 name = "truckbed-transcode"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "nix",
  "rand",
