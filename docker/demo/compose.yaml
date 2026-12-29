@@ -2,7 +2,7 @@
 # it plays: a file is played as it is or repackaged, and its other qualities, audio tracks and
 # image subtitles come from ./state/prepared, where the `prepare` service below makes them once.
 # It asks nothing of TMDB. Visitors enter without an account:
-# demo.env turns demo mode on ("Demo mode" in docs/settings.md), and the sign-in page then offers
+# demo.env turns demo mode on (the wiki's Demo mode page), and the sign-in page then offers
 # "Try the demo". An app enters with POST /api/v1/auth/demo.
 #
 # First start, on the machine that will serve it:
@@ -13,15 +13,15 @@
 #      converting, which this server doesn't do.
 #   4. mkdir -p docker/demo/state/prepared docker/demo/state/config docker/demo/state/cache
 #      docker compose -f docker/demo/compose.yaml run --rm prepare
-#      It makes the films' qualities ("Qualities made ahead of time" in docs/settings.md) and
+#      It makes the films' qualities (the wiki's page of that name) and
 #      prints a line for each. This takes processor time and disk space; `prepare --dry-run`
 #      in place of `prepare` lists them with their sizes first. The server starts without them
 #      too: a quality that isn't there is refused, and the film plays as it is.
 #   5. docker compose -f docker/demo/compose.yaml up -d --wait
 #      It returns when the server is healthy.
 #   6. Point the reverse proxy's host name at 127.0.0.1:8420, over HTTPS. It has to pass the
-#      visitor's address in X-Forwarded-For and must not buffer responses. docs/settings.md says
-#      what the server expects under "Trusted proxies", "HTTPS-only sign-in cookie", "Public
+#      visitor's address in X-Forwarded-For and must not buffer responses. The wiki's Network
+#      and remote access page says what the server expects under "Trusted proxies", "HTTPS-only sign-in cookie", "Public
 #      address" and "Local networks".
 #   7. Open the address in a browser and set the server up, with the setup token that
 #      docker compose -f docker/demo/compose.yaml logs

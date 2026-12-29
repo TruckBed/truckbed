@@ -73,14 +73,14 @@ pub struct PlaybackSettings {
     /// Mbit/s. A stream to an address outside the local networks is sent at most this much:
     /// a file above it is converted, and a stream with several qualities offers none above
     /// it. 0: no limit.
-    #[schemars(extend("x-docs" = "settings.md#bitrate-limit-for-remote-streams"))]
+    #[schemars(extend("x-docs" = "Network-and-remote-access#bitrate-limit-for-remote-streams"))]
     pub remote_max_bitrate_mbps: u32,
     /// Total rate for remote streams
     ///
     /// Mbit/s. All streams to addresses outside the local networks together are sent at most
     /// this much video. While all of it is in use they slow down alike, and a new stream is
     /// refused when there wouldn't be enough for it. 0: no limit.
-    #[schemars(extend("x-docs" = "settings.md#total-rate-for-remote-streams"))]
+    #[schemars(extend("x-docs" = "Network-and-remote-access#total-rate-for-remote-streams"))]
     pub remote_total_bitrate_mbps: u32,
 }
 
@@ -150,7 +150,7 @@ pub struct MetricsSettings {
     /// Measure the server's processor, memory, graphics card and network use for the graphs
     /// on this page. Off: nothing new is recorded, and what was recorded is still deleted
     /// once it's older than the time it is kept for.
-    #[schemars(extend("x-restart" = true, "x-docs" = "settings.md#system-metrics"))]
+    #[schemars(extend("x-restart" = true, "x-docs" = "Monitoring-and-notifications#system-metrics"))]
     pub enabled: bool,
     /// Keep metrics for
     ///
@@ -200,7 +200,7 @@ pub struct PluginsSettings {
     /// Run plugins
     ///
     /// Load and run installed plugins. Off: no plugin runs, and none can be installed.
-    #[schemars(extend("x-restart" = true, "x-docs" = "plugins.md"))]
+    #[schemars(extend("x-restart" = true, "x-docs" = "Plugins"))]
     pub enabled: bool,
     /// Plugins folder
     ///
@@ -212,7 +212,7 @@ pub struct PluginsSettings {
     /// Lets the app load the scripts of plugins whose scripts an admin approved. A plugin
     /// script runs in the app with the full access of whoever is signed in, and nothing
     /// sandboxes it. Turn this on only for plugins you trust completely.
-    #[schemars(extend("x-docs" = "plugins.md#scripts"))]
+    #[schemars(extend("x-docs" = "Plugins#scripts"))]
     pub allow_scripts: bool,
 }
 
@@ -254,14 +254,14 @@ pub struct AuthSettings {
         "x-restart" = true,
         "x-category" = "networking",
         "x-advanced" = true,
-        "x-docs" = "settings.md#https-only-sign-in-cookie"
+        "x-docs" = "Network-and-remote-access#https-only-sign-in-cookie"
     ))]
     pub secure_cookies: bool,
     /// Anyone can create an account
     ///
     /// Shows "Create account" on the sign-in page to everyone who can reach the server.
     /// Off: only people with an invite link, or accounts you make, can sign in.
-    #[schemars(extend("x-docs" = "settings.md#anyone-can-create-an-account"))]
+    #[schemars(extend("x-docs" = "Accounts-and-sign-in#anyone-can-create-an-account"))]
     pub open_signup: bool,
     /// New accounts see the default role's libraries
     ///
@@ -285,7 +285,7 @@ pub struct AuthSettings {
     ///
     /// Who must add an authenticator app or a passkey. They're asked to right after signing
     /// in, and can't use the server until they have.
-    #[schemars(extend("x-docs" = "settings.md#require-two-step-sign-in"))]
+    #[schemars(extend("x-docs" = "Accounts-and-sign-in#require-two-step-sign-in"))]
     pub require_mfa: RequireMfa,
     /// Sign in with a code
     ///
@@ -346,7 +346,7 @@ pub struct EmailSettings {
     ///
     /// The SMTP server that sends TruckBed's email (password resets, confirmations,
     /// invitations), e.g. smtp.example.com. Empty: no email.
-    #[schemars(extend("x-docs" = "settings.md#email"))]
+    #[schemars(extend("x-docs" = "Accounts-and-sign-in#email"))]
     pub smtp_host: Option<String>,
     /// Port
     ///
@@ -496,14 +496,14 @@ pub struct LibrarySettings {
     ///
     /// Scan a library shortly after files in it change. Network shares usually don't report
     /// changes, so the regular scan covers them.
-    #[schemars(extend("x-restart" = true, "x-docs" = "settings.md#watch-folders-for-changes"))]
+    #[schemars(extend("x-restart" = true, "x-docs" = "Libraries-and-metadata#watch-folders-for-changes"))]
     pub watch_files: bool,
     /// Scan every
     ///
     /// Minutes between automatic scans of every library, up to a year (525600). 0 turns
     /// them off.
     #[schemars(
-        extend("x-restart" = true, "x-docs" = "settings.md#watch-folders-for-changes"),
+        extend("x-restart" = true, "x-docs" = "Libraries-and-metadata#watch-folders-for-changes"),
         range(max = 525600)
     )]
     pub scan_interval_minutes: u64,
@@ -511,7 +511,7 @@ pub struct LibrarySettings {
     ///
     /// Scan every library each time the server starts. For folders that change while it is
     /// stopped, or that it neither watches nor scans regularly.
-    #[schemars(extend("x-restart" = true, "x-docs" = "settings.md#watch-folders-for-changes"))]
+    #[schemars(extend("x-restart" = true, "x-docs" = "Libraries-and-metadata#watch-folders-for-changes"))]
     pub scan_on_start: bool,
     /// Files analyzed at once
     ///
@@ -526,7 +526,7 @@ pub struct LibrarySettings {
     #[schemars(extend(
         "x-restart" = true,
         "x-advanced" = true,
-        "x-docs" = "settings.md#index-for-fast-seeking"
+        "x-docs" = "Libraries-and-metadata#index-for-fast-seeking"
     ))]
     pub extract_keyframes: bool,
     /// ffprobe program
@@ -589,7 +589,7 @@ pub struct MetadataSettings {
         "x-secret" = true,
         "x-restart" = true,
         "x-advanced" = true,
-        "x-docs" = "settings.md#your-tmdb-api-key"
+        "x-docs" = "Libraries-and-metadata#your-tmdb-api-key"
     ))]
     pub tmdb_api_key: Option<String>,
     /// Fetch details from TMDB
@@ -599,7 +599,7 @@ pub struct MetadataSettings {
     #[schemars(extend(
         "x-restart" = true,
         "x-rescan" = true,
-        "x-docs" = "settings.md#metadata-settings-and-existing-titles"
+        "x-docs" = "Libraries-and-metadata#metadata-settings-and-existing-titles"
     ))]
     pub tmdb_enabled: bool,
     /// Metadata language
@@ -608,7 +608,7 @@ pub struct MetadataSettings {
     #[schemars(extend(
         "x-restart" = true,
         "x-rescan" = true,
-        "x-docs" = "settings.md#metadata-settings-and-existing-titles"
+        "x-docs" = "Libraries-and-metadata#metadata-settings-and-existing-titles"
     ))]
     pub language: String,
     /// Download artwork
@@ -617,7 +617,7 @@ pub struct MetadataSettings {
     #[schemars(extend(
         "x-restart" = true,
         "x-rescan" = true,
-        "x-docs" = "settings.md#metadata-settings-and-existing-titles"
+        "x-docs" = "Libraries-and-metadata#metadata-settings-and-existing-titles"
     ))]
     pub download_images: bool,
 }
@@ -670,7 +670,7 @@ pub struct ServerSettings {
     #[schemars(extend(
         "x-restart" = true,
         "x-category" = "networking",
-        "x-docs" = "settings.md#listen-address"
+        "x-docs" = "Network-and-remote-access#listen-address"
     ))]
     pub bind: String,
     /// Web app folder
@@ -686,14 +686,14 @@ pub struct ServerSettings {
     #[schemars(extend(
         "x-restart" = true,
         "x-advanced" = true,
-        "x-docs" = "settings.md#shutdown-grace-period"
+        "x-docs" = "Backups-and-upgrades#shutdown-grace-period"
     ))]
     pub shutdown_grace_secs: u64,
     /// Public address
     ///
     /// The address people use to reach TruckBed, e.g. https://media.example.com. Links in
     /// emails (password resets, invitations) point here.
-    #[schemars(extend("x-category" = "networking", "x-docs" = "settings.md#public-address"))]
+    #[schemars(extend("x-category" = "networking", "x-docs" = "Network-and-remote-access#public-address"))]
     pub public_url: Option<String>,
     /// Trusted proxies
     ///
@@ -703,7 +703,7 @@ pub struct ServerSettings {
     #[schemars(extend(
         "x-category" = "networking",
         "x-advanced" = true,
-        "x-docs" = "settings.md#trusted-proxies"
+        "x-docs" = "Network-and-remote-access#trusted-proxies"
     ))]
     pub trusted_proxies: Vec<String>,
     /// Local networks
@@ -714,7 +714,7 @@ pub struct ServerSettings {
     #[schemars(extend(
         "x-category" = "networking",
         "x-advanced" = true,
-        "x-docs" = "settings.md#local-networks"
+        "x-docs" = "Network-and-remote-access#local-networks"
     ))]
     pub local_networks: Vec<String>,
     /// Sites that may embed TruckBed
@@ -725,7 +725,7 @@ pub struct ServerSettings {
         "x-restart" = true,
         "x-category" = "networking",
         "x-advanced" = true,
-        "x-docs" = "settings.md#sites-that-may-embed-truckbed"
+        "x-docs" = "Network-and-remote-access#sites-that-may-embed-truckbed"
     ))]
     pub frame_ancestors: Vec<String>,
     /// Demo mode
@@ -733,7 +733,7 @@ pub struct ServerSettings {
     /// Let anyone who can reach the server look around without an account. They see the
     /// libraries and most of the dashboard, settings included, and can change only what is
     /// their own.
-    #[schemars(extend("x-advanced" = true, "x-docs" = "settings.md#demo-mode"))]
+    #[schemars(extend("x-advanced" = true, "x-docs" = "Demo-mode#demo-mode"))]
     pub demo: bool,
 }
 
@@ -848,7 +848,7 @@ pub struct LoggingSettings {
     ///
     /// How much the server writes to its log: error, warn, info, debug or trace. Experts can
     /// set it per part, e.g. info,truckbed_api=debug. RUST_LOG, when set, wins.
-    #[schemars(extend("x-restart" = true, "x-docs" = "settings.md#log-detail"))]
+    #[schemars(extend("x-restart" = true, "x-docs" = "Monitoring-and-notifications#log-detail"))]
     pub level: String,
     /// Log format
     ///
@@ -997,7 +997,7 @@ pub struct TranscodingSettings {
     ///
     /// Convert video on a graphics card when one works; it's much faster than the processor.
     /// If the card fails on a file, that playback continues on the processor.
-    #[schemars(extend("x-restart" = true, "x-docs" = "settings.md#graphics-card"))]
+    #[schemars(extend("x-restart" = true, "x-docs" = "Hardware-transcoding#graphics-card"))]
     pub hardware_acceleration: HardwareAcceleration,
     /// Graphics card device
     ///
@@ -1005,7 +1005,7 @@ pub struct TranscodingSettings {
     /// Of several NVIDIA cards, the first is always used.
     #[schemars(extend(
         "x-restart" = true,
-        "x-docs" = "settings.md#graphics-card-device",
+        "x-docs" = "Hardware-transcoding#graphics-card-device",
         "x-picker" = "graphics-card"
     ))]
     pub vaapi_device: Option<String>,
@@ -1015,7 +1015,7 @@ pub struct TranscodingSettings {
     /// encoded on the card.
     #[schemars(extend(
         "x-restart" = true,
-        "x-docs" = "settings.md#codecs-on-the-graphics-card"
+        "x-docs" = "Hardware-transcoding#codecs-on-the-graphics-card"
     ))]
     pub hardware_decode_off: Vec<String>,
     /// Processor encoding speed
@@ -1024,7 +1024,7 @@ pub struct TranscodingSettings {
     #[schemars(extend(
         "x-restart" = true,
         "x-advanced" = true,
-        "x-docs" = "settings.md#processor-encoding-speed"
+        "x-docs" = "Hardware-transcoding#processor-encoding-speed"
     ))]
     pub software_preset: SoftwarePreset,
     /// Highest quality
@@ -1038,21 +1038,21 @@ pub struct TranscodingSettings {
     /// How many videos the processor can convert at the same time. Playing a file as it is,
     /// or repackaging it, doesn't count. 0: the processor never converts, not even a video the
     /// graphics card fails on.
-    #[schemars(extend("x-restart" = true, "x-docs" = "settings.md#conversions-at-once"))]
+    #[schemars(extend("x-restart" = true, "x-docs" = "Hardware-transcoding#conversions-at-once"))]
     pub max_cpu_transcodes: u32,
     /// Conversions at once on the graphics card
     ///
     /// How many videos the graphics card can convert at the same time. With every one
     /// taken, the next video is refused rather than converted on the processor. 0: the card
     /// never converts, and the processor doesn't do it instead.
-    #[schemars(extend("x-restart" = true, "x-docs" = "settings.md#conversions-at-once"))]
+    #[schemars(extend("x-restart" = true, "x-docs" = "Hardware-transcoding#conversions-at-once"))]
     pub max_gpu_transcodes: u32,
     /// Conversions per person
     ///
     /// How many videos one account can have converting at the same time, on the processor
     /// and the graphics card together, so one person can't use up every conversion. 0: no
     /// limit per person.
-    #[schemars(extend("x-restart" = true, "x-docs" = "settings.md#conversions-at-once"))]
+    #[schemars(extend("x-restart" = true, "x-docs" = "Hardware-transcoding#conversions-at-once"))]
     pub max_transcodes_per_user: u32,
     /// Conversion folder
     ///
@@ -1061,7 +1061,7 @@ pub struct TranscodingSettings {
     #[schemars(extend(
         "x-restart" = true,
         "x-advanced" = true,
-        "x-docs" = "settings.md#conversion-folder"
+        "x-docs" = "Hardware-transcoding#conversion-folder"
     ))]
     pub transcode_dir: Option<PathBuf>,
     /// Qualities made ahead of time
@@ -1072,7 +1072,7 @@ pub struct TranscodingSettings {
     #[schemars(extend(
         "x-restart" = true,
         "x-advanced" = true,
-        "x-docs" = "settings.md#qualities-made-ahead-of-time"
+        "x-docs" = "Qualities-made-ahead-of-time"
     ))]
     pub prepared_dir: Option<PathBuf>,
     /// Qualities per playback
@@ -1083,7 +1083,7 @@ pub struct TranscodingSettings {
         extend(
             "x-restart" = true,
             "x-advanced" = true,
-            "x-docs" = "settings.md#qualities-per-playback"
+            "x-docs" = "Hardware-transcoding#qualities-per-playback"
         ),
         range(min = 1, max = 5)
     )]
@@ -1582,7 +1582,8 @@ mod tests {
             .unwrap();
     }
 
-    /// Every "Learn more" link lands on a heading of its page in `docs/`.
+    /// Every "Learn more" link names a page of the wiki (a file in `wiki/`), and a heading of
+    /// that page when it has one.
     #[test]
     fn docs_links_name_existing_headings() {
         fn links(value: &serde_json::Value, out: &mut Vec<String>) {
@@ -1612,17 +1613,23 @@ mod tests {
                 })
                 .collect()
         };
-        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+        let wiki = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wiki");
         let mut found = Vec::new();
         links(&registry().json_schema(), &mut found);
         assert!(found.len() > 10, "{found:?}");
         for link in found {
-            let Some((page, heading)) = link.rsplit('/').next().and_then(|l| l.split_once('#'))
-            else {
+            let target = link
+                .strip_prefix(truckbed_settings::DOCS_BASE)
+                .unwrap_or_else(|| panic!("{link}: not a page of the wiki"));
+            let (page, heading) = match target.split_once('#') {
+                Some((page, heading)) => (page, Some(heading)),
+                None => (target, None),
+            };
+            let text = std::fs::read_to_string(wiki.join(format!("{page}.md")))
+                .unwrap_or_else(|e| panic!("{link}: cannot read wiki/{page}.md: {e}"));
+            let Some(heading) = heading else {
                 continue;
             };
-            let text = std::fs::read_to_string(docs.join(page))
-                .unwrap_or_else(|e| panic!("{link}: cannot read docs/{page}: {e}"));
             let headings: Vec<String> = text
                 .lines()
                 .filter_map(|l| l.strip_prefix("## ").or_else(|| l.strip_prefix("### ")))
@@ -1630,7 +1637,7 @@ mod tests {
                 .collect();
             assert!(
                 headings.iter().any(|h| h == heading),
-                "{link}: no such heading in docs/{page}"
+                "{link}: no such heading in wiki/{page}.md"
             );
         }
     }

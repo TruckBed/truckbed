@@ -74,7 +74,7 @@ jobs:
           echo "docs-only=$docs_only" | tee -a "$GITHUB_OUTPUT"
 
   # What a change to docs alone can break: the spelling, and the settings' help links, which name
-  # headings in docs/.
+  # pages and headings in wiki/.
   docs:
     needs: changes
     if: needs.changes.outputs.docs-only == 'true'

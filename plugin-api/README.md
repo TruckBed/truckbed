@@ -6,7 +6,7 @@ Contributions to `plugin-api/` are licensed the same way, under MIT OR Apache-2.
 
 - `wit/plugin.wit`: the interface, `truckbed:plugin@1.0.0`. A plugin is a WebAssembly component (WASI 0.2) that targets the `truckbed-plugin` world and has all of its exports; the SDK fills in the ones a plugin doesn't use.
 - `sdk/`: the Rust SDK (`truckbed-plugin-sdk`): a `Plugin` trait with defaults, the `export_plugin!` macro, and helpers for the log, settings, HTTP requests out (`http`), HTTP routes in (`routes`) and storage.
-- `examples/`: example plugins: `webhook` (events to a webhook, Discord or Slack), `wikidata` (metadata from Wikidata) and `tvdb` (show and episode metadata from TheTVDB, with your own key). [`docs/plugins.md`](../docs/plugins.md#example-plugins) describes them.
+- `examples/`: example plugins: `webhook` (events to a webhook, Discord or Slack), `wikidata` (metadata from Wikidata) and `tvdb` (show and episode metadata from TheTVDB, with your own key). The wiki's [Plugins](https://github.com/TruckBed/truckbed/wiki/Plugins#example-plugins) page describes them.
 - `testing/probe/`: the plugin the server's tests run (`crates/plugin-host/tests`, `crates/api/tests`).
 
 The manifest format, capabilities, settings and limits are described in [`docs/plugins.md`](../docs/plugins.md).

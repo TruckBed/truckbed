@@ -93,7 +93,7 @@ pub(crate) fn client_ip(
             tracing::warn!(
                 from = %peer.ip(),
                 "ignoring X-Forwarded-For from an address that isn't in server.trusted_proxies; \
-                 if it's your reverse proxy, add it there (docs/settings.md, Trusted proxies)"
+                 if it's your reverse proxy, add it there (the wiki's Network and remote access page, Trusted proxies)"
             );
         });
     }

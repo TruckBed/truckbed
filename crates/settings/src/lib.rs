@@ -32,8 +32,9 @@
 //! * `x-advanced`: shown under the collapsed "Advanced" section of its page;
 //! * `x-category`: the dashboard page the setting appears on (`general`, `libraries`, `users`,
 //!   `transcoding`, `playback`, `networking`, `logs`). Defaults to the section's [`SettingsSection::CATEGORY`];
-//! * `x-docs`: a "Learn more" link. A relative value (`settings.md#anchor`) is resolved
-//!   against [`DOCS_BASE`];
+//! * `x-docs`: a "Learn more" link. A relative value names a page of the wiki, and a heading
+//!   of it after `#` (`Hardware-transcoding#graphics-card`); it is resolved against
+//!   [`DOCS_BASE`];
 //! * `x-env` (added automatically): the environment variable that overrides it.
 //!
 //! A section carries `x-category` too, and `x-area`: the [`SettingsArea`] a role needs to see
@@ -64,8 +65,9 @@ use truckbed_core::model::SettingsArea;
 pub const ENV_PREFIX: &str = "TRUCKBED__";
 /// Separator between section and key in environment variable names.
 pub const ENV_SEPARATOR: &str = "__";
-/// Relative `x-docs` links are resolved against this.
-pub const DOCS_BASE: &str = "https://github.com/TruckBed/truckbed/blob/main/docs/";
+/// The wiki, which the repository's `wiki/` folder is published to. Relative `x-docs` links
+/// are resolved against it.
+pub const DOCS_BASE: &str = "https://github.com/TruckBed/truckbed/wiki/";
 /// What secret values are replaced with when shown or exported.
 pub const MASK: &str = "********";
 
@@ -1888,7 +1890,7 @@ mod tests {
         ///
         /// How fast it goes. Wrapped
         /// over two lines.
-        #[schemars(extend("x-advanced" = true, "x-docs" = "settings.md#speed"))]
+        #[schemars(extend("x-advanced" = true, "x-docs" = "Extras#speed"))]
         speed: u32,
         /// Where it listens.
         #[schemars(extend("x-category" = "networking"))]
@@ -2059,7 +2061,7 @@ mod tests {
         let speed = &extras["properties"]["speed"];
         assert_eq!(speed["x-category"], "transcoding", "inherited");
         assert_eq!(speed["x-advanced"], true);
-        assert_eq!(speed["x-docs"], format!("{DOCS_BASE}settings.md#speed"));
+        assert_eq!(speed["x-docs"], format!("{DOCS_BASE}Extras#speed"));
         assert_eq!(speed["title"], "Speed");
         assert_eq!(
             speed["description"],

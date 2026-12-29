@@ -14,7 +14,7 @@ services:
     environment:
       PUID: "1000"
       PGID: "1000"
-      # Any setting can be set here (docs/settings.md). It then wins over the dashboard, which
+      # Any setting can be set here (the wiki's Configuration page). It then wins over the dashboard, which
       # shows it read-only.
       # TRUCKBED__LOGGING__FORMAT: json
     volumes:

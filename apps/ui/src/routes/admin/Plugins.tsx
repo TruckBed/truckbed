@@ -24,8 +24,8 @@ import "@/i18n/admin";
 
 const PluginDetail = lazy(() => import("./PluginDetail"));
 
-/** Where `docs/plugins.md` is published, when the settings schema doesn't say (it links it from "Run plugins"). */
-const PLUGINS_DOCS = "https://github.com/TruckBed/truckbed/blob/main/docs/plugins.md";
+/** The wiki's page on plugins, when the settings schema doesn't say (it links it from "Run plugins"). */
+const PLUGINS_DOCS = "https://github.com/TruckBed/truckbed/wiki/Plugins";
 
 /**
  * Server → Plugins (DESIGN.md §11.2): install (upload a `.wasm` or rescan the folder), the

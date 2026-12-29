@@ -136,7 +136,7 @@ pub fn build(
     }
 }
 
-/// The generic webhook's body (`docs/settings.md`, "Notification webhooks").
+/// The generic webhook's body (the wiki's Monitoring and notifications page, "Notification webhooks").
 pub fn webhook_body(message: &Message) -> Value {
     json!({
         "type": message.type_name(),

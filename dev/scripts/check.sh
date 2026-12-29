@@ -3,7 +3,8 @@
 #   check.sh          every step once, the quick ones first and the browser tests last. Runs only in
 #                     the dev container (dev/truckbed check), which has every tool it needs.
 #   check.sh docs     only the two checks that read the docs: the spelling, and the settings' help
-#                     links naming headings that exist. Runs on the host, without the dev image
+#                     links naming wiki pages and headings that exist. Runs on the host, without
+#                     the dev image
 #                     (dev/truckbed check docs): CI runs it for a change that touches only docs.
 # `dev/truckbed check` must pass before work is merged, `dev/truckbed check push` before a push: the
 # same steps, with the browser tests in a hosted CI runner's shape (dev/scripts/ui-e2e.sh).
@@ -28,7 +29,7 @@ spelling() {
 docs_check() {
     spelling
 
-    step "the settings' help links name headings that exist"
+    step "the settings' help links name wiki pages and headings that exist"
     local out test=config::tests::docs_links_name_existing_headings
     out="$(cargo test -p truckbed-server --locked --lib -- --exact "$test")" || { echo "$out"; exit 1; }
     echo "$out"

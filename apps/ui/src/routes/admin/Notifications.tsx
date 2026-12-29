@@ -50,7 +50,7 @@ import "@/i18n/admin";
 const MAX_NAME = 64;
 const NTFY_DEFAULT = "https://ntfy.sh";
 /** The generic webhook's body, documented. */
-const WEBHOOK_DOCS = "https://github.com/TruckBed/truckbed/blob/main/docs/settings.md#notification-webhooks";
+const WEBHOOK_DOCS = "https://github.com/TruckBed/truckbed/wiki/Monitoring-and-notifications#notification-webhooks";
 /** Where the server's email is set up. */
 const EMAIL_SETTINGS = "/admin/users?field=email.smtp_host";
 
