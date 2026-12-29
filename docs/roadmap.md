@@ -469,6 +469,7 @@ Problems found by a review of the whole repository in December 2026 and still pr
 - **TB-047** (`apps/ui/tests`). `marks.spec.ts`, `dialog-focus.spec.ts` and `chromium85.cjs` still name what they create by the millisecond alone, and `themes.ts` keeps its own copy of `unique` (`tests/unique.ts`).
 - **TB-044** (`.github/workflows/ci.yml`). The docs-only job, image publishing and the job that holds a version tag to the code's version have never run: each is proven only by the first docs-only push or version tag that starts it.
 - **TB-050** (`crates/api/src/images.rs`). `requests_for_one_copy_share_a_run` failed once on a busy machine (two runs where one was expected) and passed ten reruns: it counts on 1,000 `yield_now` calls being enough for the second request to arrive.
+- **TB-051** (`apps/ui/tests/ui.spec.ts`, `apps/ui/tests/settings-areas.spec.ts`). Two kinds of browser test come close to their 30 s on a hosted runner. The `admin-users` screen audits a list of every account the run has made by then: 19 s at the TV tier, and each test that makes an account adds to it. The `settings-areas` cases take 19 to 23 s at any tier.
 - **TB-036** (`.github/workflows/ci.yml`). The `image` job pushes the multi-arch image on a `v*` tag, but asks for no SBOM, provenance or signature, and nothing creates a GitHub release. Turn on provenance and SBOM and add the release step, once the tag scheme and signing are decided. Its `docker/metadata-action` tags and labels haven't run yet: check them on the first tag push.
 
 **Tooling to consider**
