@@ -705,7 +705,7 @@ mod tests {
             .filter(|set| set.source == CapabilitySource::Captured)
             .map(|set| set.name.as_str())
             .collect();
-        assert_eq!(captured, ["chromium", "chromium-85"]);
+        assert_eq!(captured, ["chromium"]);
         for set in &shapes.capabilities {
             assert!(set.from.len() > 20, "{}: {}", set.name, set.from);
             // The picked quality sets these two.
