@@ -18,8 +18,7 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
 /// hashes, sign-in secrets and tokens. A new file is created with mode 0600, which SQLite
 /// gives its `-wal` and `-shm` files too, and files that everybody can read (SQLite's own
 /// default) are narrowed to it. A mode that only lets a group in is the owner's choice and
-/// stays. On Windows the file takes the access list of its folder. Blocks.
-#[cfg(unix)]
+/// stays. Blocks.
 pub(crate) fn make_private(path: &Path) -> Result<()> {
     use std::io::ErrorKind;
     use std::os::unix::fs::PermissionsExt;
@@ -51,16 +50,10 @@ pub(crate) fn make_private(path: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
-pub(crate) fn make_private(_path: &Path) -> Result<()> {
-    Ok(())
-}
-
 /// Creates an empty file only its owner can read. Fails when there is one.
 fn create_private(path: &Path) -> Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path).map(|_| ())
 }
@@ -125,7 +118,6 @@ impl Unfinished {
         let bytes = file.metadata()?.len();
         drop(file);
         std::fs::rename(&self.0, &copy)?;
-        #[cfg(unix)]
         if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
             std::fs::File::open(dir)?.sync_all()?;
         }

@@ -707,7 +707,6 @@ async fn a_making_says_what_it_cannot_make() {
 }
 
 /// Tests in which an encoder runs: a script stands in for ffmpeg.
-#[cfg(unix)]
 mod with_a_stand_in {
     use super::*;
     use truckbed_transcode::hardware::CodecDepth;

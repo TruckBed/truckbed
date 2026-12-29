@@ -39,7 +39,7 @@ pub struct ServerInfo {
     pub version: String,
     /// Major API version served under `/api/v{n}`.
     pub api_version: u32,
-    /// Operating system the server runs on (`linux`, `windows`, ...).
+    /// Operating system the server runs on (`linux`).
     pub os: String,
     /// CPU architecture (`x86_64`, `aarch64`, ...).
     pub arch: String,

@@ -23,7 +23,6 @@ mod languages;
 mod library_folders;
 mod library_index;
 mod limits;
-#[cfg(unix)]
 mod lost_library;
 mod matches;
 mod messages;
@@ -32,7 +31,6 @@ mod missing;
 mod notifications;
 mod ownership;
 mod passkey_options;
-#[cfg(unix)]
 mod paused;
 mod playlists;
 mod plugins;

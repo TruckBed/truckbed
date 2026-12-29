@@ -98,8 +98,7 @@ impl From<sqlx::Error> for SaveError {
 }
 
 /// A folder's path as the names on the way to it, for comparing: without `.`, `..` and
-/// repeated or trailing separators, and in lower case on Windows, where names differ in more
-/// than case.
+/// repeated or trailing slashes.
 fn components(path: &str) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     // Names below the root, which is its own parent.
@@ -115,12 +114,7 @@ fn components(path: &str) -> Vec<String> {
             }
             part => {
                 below += usize::from(matches!(part, Component::Normal(_)));
-                let name = part.as_os_str().to_string_lossy();
-                parts.push(if cfg!(windows) {
-                    name.to_lowercase()
-                } else {
-                    name.into_owned()
-                });
+                parts.push(part.as_os_str().to_string_lossy().into_owned());
             }
         }
     }
@@ -378,34 +372,25 @@ mod tests {
 
     #[test]
     fn folders_are_compared_by_name_not_as_text() {
-        let root = Path::new("/").join("media").join("Movies");
-        let movies = root.to_string_lossy().into_owned();
-        let sep = std::path::MAIN_SEPARATOR;
+        let movies = "/media/Movies";
         for other in [
-            format!("{movies}{sep}"),
-            format!("{movies}{sep}Kids"),
-            format!("{movies}2{sep}..{sep}Movies{sep}.{sep}Kids{sep}"),
-            format!("{sep}media"),
-            format!("{sep}"),
+            "/media/Movies/",
+            "/media/Movies/Kids",
+            "/media/Movies2/../Movies/./Kids/",
+            "/media",
+            "/",
         ] {
-            assert!(
-                overlap(&movies, &other) && overlap(&other, &movies),
-                "{other}"
-            );
+            assert!(overlap(movies, other) && overlap(other, movies), "{other}");
         }
         for other in [
-            format!("{movies}2"),
-            format!("{sep}media{sep}Mov"),
-            format!("{sep}Movies"),
-            format!("{sep}..{sep}Movies"),
+            "/media/Movies2",
+            "/media/Mov",
+            "/Movies",
+            "/../Movies",
+            "/media/movies",
         ] {
-            assert!(!overlap(&movies, &other), "{other}");
+            assert!(!overlap(movies, other), "{other}");
         }
-        assert_eq!(
-            overlap("/media/movies", "/media/Movies"),
-            cfg!(windows),
-            "case counts, except on Windows"
-        );
     }
 
     /// Of libraries added at the same moment over one folder, one is stored.

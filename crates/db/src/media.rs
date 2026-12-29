@@ -148,8 +148,8 @@ pub async fn library_file_paths(db: &Db, library_id: i64) -> Result<Vec<(i64, St
 /// Whether a library has files stored under `folder`, missing ones included.
 pub async fn has_files_under(db: &Db, library_id: i64, folder: &str) -> Result<bool> {
     let mut prefix = folder.to_owned();
-    if !prefix.ends_with(std::path::is_separator) {
-        prefix.push(std::path::MAIN_SEPARATOR);
+    if !prefix.ends_with('/') {
+        prefix.push('/');
     }
     // A range over the index on `path`: U+10FFFF sorts after everything a path goes on with.
     Ok(sqlx::query_scalar(
@@ -802,28 +802,14 @@ mod tests {
         let (item, _) = upsert_scanned(&db, &scanned(lib, ItemKind::Movie, "movie:a", "A"))
             .await
             .unwrap();
-        let folder = |parts: &[&str]| -> String {
-            let path: std::path::PathBuf = [std::path::MAIN_SEPARATOR_STR]
-                .iter()
-                .chain(parts)
-                .collect();
-            path.to_string_lossy().into_owned()
-        };
-        upsert_file(
-            &db,
-            item,
-            &folder(&["media", "films", "\u{10FFFD}.mkv"]),
-            1,
-            1,
-        )
-        .await
-        .unwrap();
-        let under =
-            async |lib, parts: &[&str]| has_files_under(&db, lib, &folder(parts)).await.unwrap();
-        assert!(under(lib, &["media", "films"]).await);
-        assert!(under(lib, &["media"]).await && under(lib, &[]).await);
-        assert!(!under(lib, &["media", "film"]).await, "a longer name");
-        assert!(!under(lib, &["media", "shows"]).await);
-        assert!(!under(other, &["media", "films"]).await);
+        upsert_file(&db, item, "/media/films/\u{10FFFD}.mkv", 1, 1)
+            .await
+            .unwrap();
+        let under = async |lib, folder: &str| has_files_under(&db, lib, folder).await.unwrap();
+        assert!(under(lib, "/media/films").await);
+        assert!(under(lib, "/media").await && under(lib, "/").await);
+        assert!(!under(lib, "/media/film").await, "a longer name");
+        assert!(!under(lib, "/media/shows").await);
+        assert!(!under(other, "/media/films").await);
     }
 }

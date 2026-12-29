@@ -935,9 +935,7 @@ impl LibraryManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
-    use crate::tests::ffprobe_script;
-    use crate::tests::refusing_ffprobe;
+    use crate::tests::{ffprobe_script, refusing_ffprobe};
     use truckbed_core::model::LibraryKind;
 
     /// Counts the items it's given, and notes the scan's status after reporting the first.
@@ -1379,7 +1377,6 @@ mod tests {
 
     /// A library over `dir` with one film in it, already analyzed: only its keyframes are left
     /// to read.
-    #[cfg(unix)]
     async fn film_without_keyframes(dir: &std::path::Path) -> (Db, i64) {
         std::fs::write(dir.join("Alien (1979).mkv"), b"not a video").unwrap();
         let db = Db::in_memory().await.unwrap();
@@ -1420,7 +1417,6 @@ mod tests {
 
     /// Stands in for ffprobe where keyframes are read: notes the read and its process in
     /// `ffprobe.log` and `ffprobe.pid`, and gets nowhere until there is a file `ffprobe.go`.
-    #[cfg(unix)]
     const KEYFRAME_READ: &str = r#"case "$*" in *flags*)
     echo $$ > "$0.pid"; echo keyframes >> "$0.log"
     [ -e "$0.go" ] || exec sleep 600
@@ -1430,7 +1426,6 @@ esac
 
     /// A pause stops the read of a video's keyframes, and going on starts it again, also when
     /// it was the last thing left to do.
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_keyframe_read_stopped_by_a_pause_is_done_afterwards() {
         let dir = tempfile::tempdir().unwrap();
@@ -1466,7 +1461,6 @@ esac
     /// The read of a video's keyframes, which takes minutes, is one of the `probe_concurrency`
     /// runs of ffprobe. Whoever wants to play a file that isn't analyzed yet doesn't wait for
     /// it: without a free turn it gives its up, and starts over afterwards.
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_keyframe_read_takes_a_turn_and_gives_it_up_for_a_viewer() {
         // An analysis waits up to 2 s for the keyframe read to be gone and notes if it isn't.
@@ -1522,7 +1516,6 @@ echo '{"streams":[],"format":{"format_name":"matroska","duration":"60.0"}}'"#;
     }
 
     /// Whether a process is there, and not only waiting to be cleaned up after.
-    #[cfg(unix)]
     fn runs(pid: &str) -> bool {
         let state = std::process::Command::new("ps")
             .args(["-o", "stat=", "-p", pid.trim()])

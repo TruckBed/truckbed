@@ -5,9 +5,7 @@ use crate::common::{Harness, Resp, direct, movie, role, role_settings, user};
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use truckbed_api::accounts::IpNet;
-#[cfg(unix)]
 use truckbed_api::playbacks::PlaybackPolicy;
-#[cfg(unix)]
 use truckbed_db::sqlx;
 
 /// An address outside the default local networks.
@@ -214,7 +212,6 @@ async fn the_role_field_is_bounded_and_fixed_for_the_admin_role() {
 /// A harness whose ffmpeg needs no media: a subtitle conversion (`-f ass`) takes a moment
 /// and writes an empty file; anything else (a session's encoder) starts, writes nothing and
 /// runs until its session kills it. Keep the folder for as long as the harness.
-#[cfg(unix)]
 async fn with_stand_in_ffmpeg() -> (Harness, tempfile::TempDir) {
     use std::os::unix::fs::PermissionsExt;
     let bin = tempfile::tempdir().unwrap();
@@ -235,7 +232,6 @@ async fn with_stand_in_ffmpeg() -> (Harness, tempfile::TempDir) {
     (h, bin)
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn the_remote_bitrate_limit_converts_what_is_above_it() {
     let (h, _bin) = with_stand_in_ffmpeg().await;
@@ -269,7 +265,6 @@ async fn the_remote_bitrate_limit_converts_what_is_above_it() {
 /// Many starts at once for one account: exactly as many as its role allows get through.
 /// Each start burns in a subtitle, whose conversion is awaited between the check and the
 /// playback being registered, so a check that only counted would let them all through.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn simultaneous_remote_starts_get_exactly_the_limit() {
     let (h, _bin) = with_stand_in_ffmpeg().await;

@@ -1,7 +1,6 @@
 //! Session housekeeping on tokio's paused clock: sessions no player asks for are ended unless
 //! a paused player holds them, and renditions no player fetches lose their encoder. A script that runs until it is killed
 //! stands in for ffmpeg, so no media is needed and no test waits in real time.
-#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

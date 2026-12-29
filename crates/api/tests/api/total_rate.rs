@@ -3,25 +3,19 @@
 //! total has no place left for it.
 
 use std::collections::HashSet;
-#[cfg(unix)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-#[cfg(unix)]
 use futures::future::join;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use truckbed_api::playbacks::PlaybackPolicy;
 
-#[cfg(unix)]
 use crate::caps::together;
-#[cfg(unix)]
-use crate::common::wait_for;
-use crate::common::{Harness, Resp, direct, movie, role, user, with_files};
-#[cfg(unix)]
+use crate::common::{Harness, Resp, direct, movie, role, user, wait_for, with_files};
 use crate::ownership::with_idle_ffmpeg;
 
 /// An address outside the default local networks.
@@ -165,7 +159,6 @@ async fn a_remote_file_is_paced_and_answered_like_a_local_one() {
 /// A harness whose ffmpeg needs no media: it writes an init segment and one media segment of
 /// the given sizes, and runs until its session kills it. Keep the folder for as long as the
 /// harness.
-#[cfg(unix)]
 async fn with_one_segment(init: usize, segment: usize) -> (Harness, tempfile::TempDir) {
     use std::os::unix::fs::PermissionsExt;
     fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
@@ -219,7 +212,6 @@ async fn with_one_segment(init: usize, segment: usize) -> (Harness, tempfile::Te
     (h, bin)
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn the_segments_of_a_remote_conversion_are_paced() {
     let sizes = [600_000, 1_000_000];
@@ -386,7 +378,6 @@ async fn the_accounts_limit_answers_before_the_totals() {
 }
 
 /// The place is taken before anything of the replaced stream ends.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_refused_change_leaves_the_stream_running() {
     let h = with_idle_ffmpeg().await;
@@ -416,7 +407,6 @@ async fn a_refused_change_leaves_the_stream_running() {
 /// a subtitle, whose conversion is awaited between the count and the playback being registered,
 /// and that conversion ends only once the others have been refused: a check that counted
 /// without taking the place would refuse nobody.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn simultaneous_remote_starts_get_exactly_the_places() {
     use std::os::unix::fs::PermissionsExt;

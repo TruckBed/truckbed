@@ -449,7 +449,6 @@ fn a_second_server_on_the_same_folders_is_refused_and_touches_nothing() {
 
 /// Windows gives a program's first thread a stack of 1 MiB, an eighth of what Linux gives. The
 /// same limit is set here, so the server is known to start and to print its contract with it.
-#[cfg(unix)]
 #[test]
 fn the_server_runs_on_a_first_thread_as_small_as_windows_gives() {
     let dir = tempfile::tempdir().unwrap();
@@ -508,8 +507,7 @@ fn the_server_runs_on_a_first_thread_as_small_as_windows_gives() {
     assert!(server.fallbacks().is_empty());
 }
 
-/// On Unix the restarted server is the same process, so the test can follow it.
-#[cfg(unix)]
+/// The restarted server is the same process, so the test can follow it.
 #[test]
 fn a_restart_takes_the_folders_again() {
     let dir = tempfile::tempdir().unwrap();
@@ -524,7 +522,6 @@ fn a_restart_takes_the_folders_again() {
 /// Docker kills a container 10 seconds after asking it to stop. A connection that never
 /// finishes, like a paused video's, uses up the whole grace period, and the server still has
 /// watch history, conversions and the database to close after it.
-#[cfg(unix)]
 #[test]
 fn a_stop_with_a_connection_open_ends_before_docker_kills_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -908,7 +905,6 @@ fn unusable_values_are_refused_when_saved_or_imported() {
 }
 
 /// The folders the server creates are its owner's alone; one that exists keeps its mode.
-#[cfg(unix)]
 #[test]
 fn new_folders_and_the_database_are_private() {
     use std::os::unix::fs::PermissionsExt;
@@ -924,7 +920,6 @@ fn new_folders_and_the_database_are_private() {
 }
 
 /// A folder that exists but can't be written, e.g. one owned by another user in a container.
-#[cfg(unix)]
 #[test]
 fn a_read_only_conversion_folder_is_refused() {
     use std::os::unix::fs::PermissionsExt;
@@ -995,7 +990,6 @@ fn a_server_scans_its_libraries_when_it_starts_if_told_to() {
 /// The first answer such a server gives shows its scan as queued or running, and so does every
 /// one until the scan is over. The test holds the scan open: the new film's description is a
 /// pipe, which nobody has written to yet.
-#[cfg(unix)]
 #[test]
 fn the_first_answer_shows_the_scan_of_the_start() {
     let dir = tempfile::tempdir().unwrap();

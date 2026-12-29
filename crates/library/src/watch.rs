@@ -1,8 +1,8 @@
 //! Rescans libraries when their folders change.
 //!
-//! Uses inotify (Linux) / ReadDirectoryChangesW (Windows) through `notify`. Network file
-//! systems (NFS, SMB) usually don't deliver change events for changes made by other hosts,
-//! so the periodic scan (`library.scan_interval_minutes`) remains the safety net.
+//! Uses inotify through `notify`. Network file systems (NFS, SMB) usually don't deliver change
+//! events for changes made by other hosts, so the periodic scan
+//! (`library.scan_interval_minutes`) remains the safety net.
 //!
 //! Setting the watches up walks every library folder, which takes minutes on a large
 //! library on a network share. That runs on a thread of its own: [`LibraryWatcher::sync`]
