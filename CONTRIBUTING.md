@@ -64,7 +64,7 @@ TruckBed is heavily built using AI assistance. With this in mind, we welcome AI-
 
 - **Review and monitor the model's work while it runs.** You are the author of the pull request and answer for everything in it.
 - **Keep the change narrow.** Confirm that the code being changed is limited to the feature or bug fix you're working on.
-- **Say so.** Mention in the pull request that AI assistance was used. If your tool adds a `Co-authored-by` line to its commits, leave it in.
+- **Say so.** Mention in the pull request that AI assistance was used.
 
 We also request (but do not require) that AI-assisted contributors use sufficiently capable coding models, with coding benchmark results in the range of modern Claude Sonnet models or better.
 
