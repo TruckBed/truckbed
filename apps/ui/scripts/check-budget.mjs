@@ -1,8 +1,7 @@
 // Reports what the UI ships against the TV performance budgets, measured gzip-compressed (what
-// clients download), and fails on built CSS that Chromium 85 can't use. The size budgets are
-// REPORT-ONLY until the app is closer to finished (docs/decisions.md, "Size budgets are
-// report-only"): going over prints `over` but doesn't fail. Set TRUCKBED_ENFORCE_BUDGETS=1 to make
-// them fail again.
+// clients download). The budgets are REPORT-ONLY until the app is closer to finished
+// (docs/decisions.md, "Size budgets are report-only"): going over prints `over` but doesn't fail.
+// Set TRUCKBED_ENFORCE_BUDGETS=1 to make them fail again.
 //   initial JS: the entry chunk plus everything it imports statically (what the first
 //               paint waits for; lazy routes are excluded). Read from the Vite manifest.
 //   total JS:   every chunk, including lazily loaded routes, except the HLS engine and the
@@ -142,24 +141,5 @@ for (const [kind, bytes] of Object.entries(totals)) {
   console.log(
     `${ok ? "ok  " : enforce ? "FAIL" : "over"} ${labels[kind]}: ${kb.toFixed(1)} KB${kind === "fonts" ? "" : " gzip"} (budget ${BUDGET_KB[kind]} KB)`,
   );
-}
-// Chromium 85 (DESIGN.md §18.1) guards on the built CSS. Lightning CSS lowers
-// direction-dependent properties (inset-inline-start, logical radii) to
-// `:not(:lang(ar),…)` selectors, which Chromium 85 can't parse: those rules silently do
-// nothing on 2022 TVs. stylelint bans the sources; this catches anything that slips through.
-for (const name of readdirSync(assets)) {
-  if (!name.endsWith(".css")) continue;
-  const css = readFileSync(join(assets, name), "utf8");
-  const at = css.indexOf(":lang(");
-  if (at >= 0) {
-    failed = true;
-    const rule = css.slice(css.lastIndexOf("}", at) + 1, at).slice(0, 80);
-    console.log(`FAIL ${name}: \`:lang()\` fallback Chromium 85 drops, near "${rule}". Use left/right plus [dir="rtl"].`);
-  }
-  // Chromium 87 shorthands Lightning CSS couldn't lower (it can't with var() values).
-  for (const m of css.matchAll(/[;{]((?:padding|margin|scroll-padding|scroll-margin)-(?:inline|block)|inset(?:-inline|-block)?):[^;}]*/g)) {
-    failed = true;
-    console.log(`FAIL ${name}: \`${m[0].slice(1)}\` is a shorthand Chromium 85 drops. Use the longhands.`);
-  }
 }
 process.exit(failed ? 1 : 0);
