@@ -252,6 +252,16 @@
           "x-env": "TRUCKBED__LIBRARY__SCAN_INTERVAL_MINUTES",
           "x-restart": true
         },
+        "scan_on_start": {
+          "default": false,
+          "description": "Scan every library each time the server starts. For folders that change while it is stopped, or that it neither watches nor scans regularly.",
+          "title": "Scan when the server starts",
+          "type": "boolean",
+          "x-category": "libraries",
+          "x-docs": "https://github.com/ForeverFreed/truckbed/blob/main/docs/settings.md#watch-folders-for-changes",
+          "x-env": "TRUCKBED__LIBRARY__SCAN_ON_START",
+          "x-restart": true
+        },
         "watch_files": {
           "default": true,
           "description": "Scan a library shortly after files in it change. Network shares usually don't report changes, so the regular scan covers them.",

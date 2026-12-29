@@ -250,26 +250,60 @@ impl Running {
         (status, response.split_off(end + 4))
     }
 
-    /// Waits until every library is scanned and the index has read each of its `files`.
-    fn wait_until_indexed(&self, files: usize) {
+    /// What the library workers are doing.
+    fn activity(&self) -> Value {
+        let (status, activity) = self.request("GET", "/libraries/activity", None);
+        assert_eq!(status, 200, "{activity}");
+        activity
+    }
+
+    /// Waits until no scan runs or waits and `done` says so of the activity too.
+    fn wait_until(&self, what: &str, done: impl Fn(&Value) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
-            let (status, activity) = self.request("GET", "/libraries/activity", None);
-            assert_eq!(status, 200, "{activity}");
-            let index = &activity["index"];
-            if activity["running"].is_null()
-                && activity["queued"] == json!([])
-                && index["state"] == "done"
-                && index["files"] == files
-            {
+            let activity = self.activity();
+            if !is_scanning(&activity) && done(&activity) {
                 return;
             }
             assert!(
                 Instant::now() < deadline,
-                "the library wasn't indexed within two minutes: {activity}"
+                "{what}: not within two minutes: {activity}"
             );
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Waits until every library is scanned and the index has read each of its `files`.
+    fn wait_until_indexed(&self, files: usize) {
+        self.wait_until("the library is indexed", |activity| {
+            let index = &activity["index"];
+            index["state"] == "done" && index["files"] == files
+        });
+    }
+
+    /// Waits until every scan asked for so far is over.
+    fn wait_until_scanned(&self) {
+        self.wait_until("the libraries are scanned", |_| true);
+    }
+
+    /// Adds a library of movies; its id.
+    fn add_movies(&self, name: &str, folder: &Path) -> i64 {
+        let library = json!({"name": name, "kind": "movies", "paths": [folder]});
+        let (status, library) = self.request("POST", "/libraries", Some(library));
+        assert_eq!(status, 201, "{library}");
+        library["id"].as_i64().unwrap()
+    }
+
+    /// The titles a library lists, sorted.
+    fn titles(&self, library: i64) -> Vec<String> {
+        let (status, page) = self.request("GET", &format!("/libraries/{library}/items"), None);
+        assert_eq!(status, 200, "{page}");
+        let titles = page["items"].as_array().unwrap().iter();
+        let mut titles: Vec<String> = titles
+            .map(|title| title["title"].as_str().unwrap().to_owned())
+            .collect();
+        titles.sort();
+        titles
     }
 
     /// The `setting_fallback` problems the dashboard lists.
@@ -319,6 +353,11 @@ impl Running {
             line["level"] == "WARN" && line["message"].as_str().is_some_and(|m| m.contains(text))
         })
     }
+}
+
+/// Whether the library activity shows a scan, running or queued.
+fn is_scanning(activity: &Value) -> bool {
+    !activity["running"].is_null() || activity["queued"] != json!([])
 }
 
 /// Runs a server that has to end by itself with an error; what it printed.
@@ -899,6 +938,101 @@ fn a_read_only_conversion_folder_is_refused() {
     assert_eq!(tried.is_ok(), root, "{tried:?}");
 }
 
+/// A server that finds changes in its folders by a scan only: no watching, no timer, and
+/// nothing asked of the metadata provider.
+const SCANS_ONLY: &str = "library.watch_files = false\nlibrary.scan_interval_minutes = 0\n\
+                          metadata.tmdb_enabled = false\n";
+/// Turns the scan at the start on, as a container's environment does.
+const SCAN_ON_START: [(&str, &str); 1] = [("TRUCKBED__LIBRARY__SCAN_ON_START", "true")];
+
+/// Puts a film's file into `folder`, in a folder of its own, and returns that.
+fn add_film(folder: &Path, name: &str) -> PathBuf {
+    let film = folder.join(name);
+    std::fs::create_dir_all(&film).unwrap();
+    std::fs::write(film.join(format!("{name}.mkv")), "not a video").unwrap();
+    film
+}
+
+/// A folder that changed while the server was stopped. With `library.scan_on_start` the first
+/// time the server says that no scan runs or waits, its titles are the folder's. Without it
+/// they are the old ones until somebody asks for a scan.
+#[test]
+fn a_server_scans_its_libraries_when_it_starts_if_told_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let (films, more) = (dir.path().join("films"), dir.path().join("more"));
+    let gone = add_film(&films, "Alien (1979)");
+    add_film(&films, "Brazil (1985)");
+    add_film(&more, "Heat (1995)");
+    let server = Running::start(dir.path(), SCANS_ONLY, &[]);
+    let first = server.add_movies("Films", &films);
+    let second = server.add_movies("More films", &more);
+    server.wait_until_scanned();
+    assert_eq!(server.titles(first), ["Alien", "Brazil"]);
+    assert_eq!(server.titles(second), ["Heat"]);
+    let token = server.token.clone();
+    drop(server);
+
+    std::fs::remove_dir_all(gone).unwrap();
+    add_film(&films, "Clue (1985)");
+    add_film(&more, "Ran (1985)");
+    let mut server = Running::launch(dir.path(), SCANS_ONLY, &[]);
+    server.token.clone_from(&token);
+    // Scans run in the order they are asked for: one of the first library would be over too.
+    let scan = format!("/libraries/{second}/scan");
+    let (status, answer) = server.request("POST", &scan, None);
+    assert_eq!(status, 202, "{answer}");
+    server.wait_until_scanned();
+    assert_eq!(server.titles(second), ["Heat", "Ran"]);
+    assert_eq!(server.titles(first), ["Alien", "Brazil"]);
+    drop(server);
+
+    let mut server = Running::launch(dir.path(), SCANS_ONLY, &SCAN_ON_START);
+    server.token = token;
+    server.wait_until_scanned();
+    assert_eq!(server.titles(first), ["Brazil", "Clue"]);
+}
+
+/// The first answer such a server gives shows its scan as queued or running, and so does every
+/// one until the scan is over. The test holds the scan open: the new film's description is a
+/// pipe, which nobody has written to yet.
+#[cfg(unix)]
+#[test]
+fn the_first_answer_shows_the_scan_of_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let films = dir.path().join("films");
+    add_film(&films, "Brazil (1985)");
+    let server = Running::start(dir.path(), SCANS_ONLY, &[]);
+    let library = server.add_movies("Films", &films);
+    server.wait_until_scanned();
+    let token = server.token.clone();
+    drop(server);
+
+    let description = add_film(&films, "Clue (1985)").join("movie.nfo");
+    let made = Command::new("mkfifo").arg(&description).status().unwrap();
+    assert!(made.success());
+    let mut server = Running::launch(dir.path(), SCANS_ONLY, &SCAN_ON_START);
+    server.token = token;
+    let first = server.activity();
+    assert!(is_scanning(&first), "{first}");
+    // The scan has found the film, and is at its description.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let activity = server.activity();
+        assert!(is_scanning(&activity), "{activity}");
+        if activity["running"]["phase"] == "metadata" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "not within a minute: {activity}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Writing waits for a reader, so it has a thread of its own.
+    let text = "<movie><title>Clue, as described</title></movie>";
+    std::thread::spawn(move || std::fs::write(description, text));
+    server.wait_until_scanned();
+    assert_eq!(server.titles(library), ["Brazil", "Clue, as described"]);
+}
+
 /// The sample media (`dev/truckbed gen-media`).
 fn samples() -> PathBuf {
     let samples = std::env::var("TRUCKBED_SAMPLE_MEDIA")
@@ -1276,13 +1410,11 @@ fn every_request_shape_plays_from_what_prepare_made() {
     let no_ffmpeg = [("TRUCKBED__TRANSCODING__FFMPEG_PATH", "/nonexistent/ffmpeg")];
     let server = Running::start(dir.path(), &settings, &no_ffmpeg);
     assert_eq!(server.problems("ffmpeg_missing").len(), 1);
-    let films = json!({"name": "Films", "kind": "movies", "paths": [library]});
-    let (status, films) = server.request("POST", "/libraries", Some(films));
-    assert_eq!(status, 201, "{films}");
+    let films = server.add_movies("Films", &library);
     let found = scan::walk(&library).files;
     assert_eq!(found.len(), 2);
     server.wait_until_indexed(found.len());
-    let (status, page) = server.request("GET", &format!("/libraries/{}/items", films["id"]), None);
+    let (status, page) = server.request("GET", &format!("/libraries/{films}/items"), None);
     assert_eq!(status, 200, "{page}");
     let titles = page["items"].as_array().unwrap().iter();
     let titles: Vec<(i64, String)> = titles

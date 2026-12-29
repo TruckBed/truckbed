@@ -263,7 +263,8 @@ very slow network shares); such files are converted instead when repackaging wou
 ## Watch folders for changes
 
 `library.watch_files`: default on. `library.scan_interval_minutes`: default 360, at most
-525600 (a year), 0 for no periodic scans. Both apply after a restart.
+525600 (a year), 0 for no periodic scans. `library.scan_on_start`: default off. All three apply
+after a restart.
 
 With watching on, the server asks the operating system to report changes in every library
 folder (inotify on Linux, change notifications on Windows) and scans a library 15 seconds
@@ -279,6 +280,14 @@ on, not those made on the file server or by other machines. Libraries on a share
 periodic scan, which rescans every library every `scan_interval_minutes`: lower it if new files
 on a share should show up sooner. A scan reads the folders, not the files, so it is cheap on a
 library that hasn't changed.
+
+Watching reports nothing that changed while the server was stopped: that waits for the next
+periodic scan, or for someone to start one. With `scan_on_start` on, the server scans every
+library each time it starts. It is for a server whose folders change while it is stopped, or one
+that neither watches them nor scans on a timer. The scans run in the background and don't hold
+up the start. They are queued before the server answers its first request, so a script that
+starts it can wait for them: `GET /api/v1/libraries/activity` shows them in `queued` or `running`
+until they are over.
 
 ## Your TMDB API key
 
