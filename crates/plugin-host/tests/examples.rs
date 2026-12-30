@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use truckbed_core::model::{ItemKind, LibraryKind};
@@ -465,6 +466,52 @@ async fn mock_tvdb(server: &MockServer, logins: u64) {
         ))
         .mount(server)
         .await;
+}
+
+/// Saving a plugin's settings, turning it on again, an update and turning it off stop its
+/// lookup, which is told from one that failed.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
+async fn a_lookup_that_is_stopped_is_told_from_one_that_failed() {
+    let server = MockServer::start().await;
+    let settings = json!({ "api_url": format!("{}/v4", server.uri()), "api_key": "my-key" });
+    let s = setup("tvdb", settings).await;
+    let approved = s.host.info("tvdb").await.unwrap().granted;
+    let series = query(MediaKind::Series, "Breaking Bad", Some(2008), &[]);
+    for change in ["settings saved", "turned on again", "updated", "turned off"] {
+        // Its sign-in isn't answered while this test runs.
+        server.reset().await;
+        let never = ResponseTemplate::new(200).set_delay(Duration::from_secs(600));
+        Mock::given(path("/v4/login"))
+            .respond_with(never)
+            .mount(&server)
+            .await;
+        let stop = async {
+            eventually(async || {
+                let requests = server.received_requests().await.unwrap();
+                (!requests.is_empty()).then_some(())
+            })
+            .await;
+            match change {
+                "settings saved" => s.host.reload_settings("tvdb").await,
+                "turned on again" => {
+                    let on = s.host.enable("tvdb", approved.clone()).await;
+                    assert_eq!(on.unwrap().state, PluginState::Enabled);
+                }
+                "updated" => {
+                    // The same file again.
+                    s.host.install(plugin("tvdb")).await.unwrap();
+                }
+                _ => {
+                    s.host.disable("tvdb").await.unwrap();
+                }
+            }
+        };
+        let (lookup, ()) = tokio::join!(s.host.lookup(&series), stop);
+        assert!(lookup.found.is_empty(), "{change}");
+        assert_eq!(lookup.stopped, ["tvdb"], "{change}");
+        assert_eq!(lookup.retry, Vec::<String>::new(), "{change}");
+    }
 }
 
 #[tokio::test]

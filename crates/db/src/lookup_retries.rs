@@ -1,20 +1,34 @@
-//! `plugin_lookup_retries`: the titles that wait for a metadata plugin whose lookup failed
-//! (docs/decisions.md, A failed metadata lookup is tried again).
+//! `plugin_lookup_retries`: the titles that wait for a metadata plugin whose lookup failed or
+//! was stopped (docs/decisions.md, A failed metadata lookup is tried again).
 //! [`crate::items::needing_metadata`] picks them up once their time has passed.
 
 use crate::{Db, Result};
 
-/// Stores what a refresh of an item came to, in place of what was stored for it: the item
-/// waits for the plugins in `failed`, whose lookups failed, and for no other plugin.
-///
-/// `waits_ms` is how long it waits after the first failure in a row, after the second and so
-/// on, counted from `now` (Unix ms). When a lookup fails after the last of these waits, the
-/// item stops waiting for that plugin. A plugin or an item that was deleted meanwhile is left
-/// out.
+/// [`record_with_stopped`] for a refresh in which no lookup was stopped.
 pub async fn record(
     db: &Db,
     item_id: i64,
     failed: &[String],
+    waits_ms: &[i64],
+    now: i64,
+) -> Result<()> {
+    record_with_stopped(db, item_id, failed, &[], waits_ms, now).await
+}
+
+/// Stores what a refresh of an item came to, in place of what was stored for it: the item
+/// waits for the plugins in `failed`, whose lookups failed, and in `stopped`, whose lookups
+/// were stopped before they had an answer, and for no other plugin.
+///
+/// `waits_ms` is how long it waits after the first failure in a row, after the second and so
+/// on, counted from `now` (Unix ms). When a lookup fails after the last of these waits, the
+/// item stops waiting for that plugin. A lookup that was stopped is neither a failure nor an
+/// answer: the item is due at once, with the failures it had. A plugin or an item that was
+/// deleted meanwhile is left out.
+pub async fn record_with_stopped(
+    db: &Db,
+    item_id: i64,
+    failed: &[String],
+    stopped: &[String],
     waits_ms: &[i64],
     now: i64,
 ) -> Result<()> {
@@ -25,21 +39,28 @@ pub async fn record(
     .bind(item_id)
     .fetch_all(&mut *tx)
     .await?;
-    for plugin in failed {
-        let failures = before
+    let failures_of = |plugin: &String| {
+        before
             .iter()
             .find_map(|(id, failures)| (id == plugin).then_some(*failures))
-            .unwrap_or(0);
+            .unwrap_or(0)
+    };
+    let mut waiting = Vec::new();
+    for plugin in failed {
+        let failures = failures_of(plugin);
         let wait = usize::try_from(failures).ok().and_then(|n| waits_ms.get(n));
-        let Some(wait) = wait else {
-            continue;
-        };
+        if let Some(wait) = wait {
+            waiting.push((plugin, failures + 1, now.saturating_add(*wait)));
+        }
+    }
+    waiting.extend((stopped.iter()).map(|plugin| (plugin, failures_of(plugin), now)));
+    for (plugin, failures, next_try_at) in waiting {
         sqlx::query(
             "INSERT INTO plugin_lookup_retries (item_id, plugin_id, failures, next_try_at)
              SELECT i.id, p.id, ?, ? FROM items i, plugins p WHERE i.id = ? AND p.id = ?",
         )
-        .bind(failures + 1)
-        .bind(now.saturating_add(*wait))
+        .bind(failures)
+        .bind(next_try_at)
         .bind(item_id)
         .bind(plugin)
         .execute(&mut *tx)
@@ -204,6 +225,32 @@ mod tests {
         failed(heat, &[], 300).await;
         assert_eq!(stored(&db, heat).await, []);
         assert_eq!(stored(&db, other).await, [row("a", 1, 110)]);
+    }
+
+    /// A lookup that was stopped has the item due at once and changes no count, also after the
+    /// last wait.
+    #[tokio::test]
+    async fn a_stopped_lookup_is_due_at_once_and_counts_as_nothing() {
+        let db = test_support::db().await;
+        let lib = test_support::library(&db, LibraryKind::Movies).await;
+        let heat = refreshed(&db, lib, ItemKind::Movie, "Heat").await;
+        install(&db, &["a", "b"]).await;
+        let refresh = async |failed: &[&str], stopped: &[&str], now| {
+            record_with_stopped(&db, heat, &ids(failed), &ids(stopped), &[HOUR, HOUR], now)
+                .await
+                .unwrap();
+            stored(&db, heat).await
+        };
+        assert_eq!(
+            refresh(&["b"], &["a"], 100).await,
+            [row("a", 0, 100), row("b", 1, 100 + HOUR)]
+        );
+        assert_eq!(picked(&db, lib).await, [heat]);
+        // Its first failure is still the first.
+        assert_eq!(refresh(&["a"], &[], 200).await, [row("a", 1, 200 + HOUR)]);
+        assert_eq!(refresh(&["a"], &[], 300).await, [row("a", 2, 300 + HOUR)]);
+        assert_eq!(refresh(&[], &["a"], 400).await, [row("a", 2, 400)]);
+        assert_eq!(refresh(&["a"], &[], 500).await, [], "it stops waiting");
     }
 
     /// Each failure counts, also when two are stored at the same moment.

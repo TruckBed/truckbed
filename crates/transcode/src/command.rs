@@ -5,6 +5,7 @@ use std::path::Path;
 use truckbed_library::probe::INPUT_PROTOCOLS;
 
 use crate::decision::{AudioPlan, Burn, Decision, VideoPlan};
+use crate::hls::LastSegment;
 
 /// File name of a text subtitle prepared for burn-in, in the job's working directory.
 pub const BURN_ASS: &str = "burn.ass";
@@ -139,8 +140,8 @@ pub struct EncodeTarget {
     /// How many segments the job has to write, with [`Keyframes::Fixed`]: the last one runs
     /// to the end, however long that is.
     pub segments: usize,
-    /// That last segment is longer than the others, so nothing but a forced keyframe may cut it.
-    pub long_end: bool,
+    /// How long that last segment is beside the others: nothing but a forced keyframe may cut it.
+    pub last_segment: LastSegment,
     pub source_width: u32,
     pub source_height: u32,
     /// Source codec (ffprobe name) and bit depth: decides GPU or CPU decoding.
@@ -196,13 +197,13 @@ impl EncodeTarget {
     }
 
     /// GOP length cap in frames: one segment (two where the last one is longer than that), or,
-    /// following the source, whose GOPs can be long, far enough out that only the forced
-    /// keyframes count.
+    /// where the last one can be of any length and following the source, whose GOPs can be long,
+    /// far enough out that only the forced keyframes count.
     pub fn gop_frames(&self) -> u64 {
-        let secs = match self.keyframes {
-            Keyframes::Fixed if self.long_end => self.segment_secs * 2.0,
-            Keyframes::Fixed => self.segment_secs,
-            Keyframes::Source => 600.0,
+        let secs = match (self.keyframes, self.last_segment) {
+            (Keyframes::Fixed, LastSegment::Usual) => self.segment_secs,
+            (Keyframes::Fixed, LastSegment::Long) => self.segment_secs * 2.0,
+            (Keyframes::Fixed, LastSegment::Open) | (Keyframes::Source, _) => 600.0,
         };
         (self.frame_rate.unwrap_or(25.0) * secs).round().max(1.0) as u64
     }
@@ -361,8 +362,8 @@ pub struct JobSpec<'a> {
     pub start_index: usize,
     /// Segments from there to the end of the plan.
     pub segments: usize,
-    /// The plan's last segment is longer than the others.
-    pub long_end: bool,
+    /// What the plan's last segment is beside the others.
+    pub last_segment: LastSegment,
     pub start_ms: i64,
     /// How far before the start to begin reading. Re-encoded video: everything before the
     /// start is decoded and dropped. Copied: it goes into segments of its own.
@@ -417,7 +418,7 @@ impl JobSpec<'_> {
                 segment_secs: self.segment_secs,
                 keyframes: self.keyframes,
                 segments: self.segments,
-                long_end: self.long_end,
+                last_segment: self.last_segment,
                 source_width: self.source_width,
                 source_height: self.source_height,
                 source_codec: self.source_codec.to_owned(),
@@ -705,7 +706,7 @@ mod tests {
             job_id: 3,
             start_index: 2,
             segments: 5,
-            long_end: false,
+            last_segment: LastSegment::Usual,
             start_ms: 12_000,
             preroll_ms: 0,
             segment_secs: 6.0,
@@ -751,7 +752,7 @@ mod tests {
             job_id: 1,
             start_index: 2,
             segments: 5,
-            long_end: false,
+            last_segment: LastSegment::Usual,
             start_ms: 20_875,
             preroll_ms: 0,
             segment_secs: 6.0,

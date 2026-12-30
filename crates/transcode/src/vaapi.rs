@@ -305,6 +305,7 @@ impl VideoEncoder for Vaapi {
 mod tests {
     use super::*;
     use crate::command::Keyframes;
+    use crate::hls::LastSegment;
 
     const VAINFO: &str = "\
 vainfo: VA-API version: 1.17 (libva 2.12.0)
@@ -334,7 +335,7 @@ vainfo: Supported profile and entrypoints
             segment_secs: 6.0,
             keyframes: Keyframes::Fixed,
             segments: 5,
-            long_end: false,
+            last_segment: LastSegment::Usual,
             source_width: 3840,
             source_height: 2160,
             source_codec: codec.into(),
@@ -385,11 +386,18 @@ vainfo: Supported profile and entrypoints
         );
         // A last segment longer than the others isn't cut by the GOP length.
         let long = EncodeTarget {
-            long_end: true,
+            last_segment: LastSegment::Long,
             ..t
         };
         let args = v.encoder_args(&long).join(" ");
         assert!(args.contains("-g 288 "), "{args}");
+        // Nor is one that can be of any length.
+        let open = EncodeTarget {
+            last_segment: LastSegment::Open,
+            ..long
+        };
+        let args = v.encoder_args(&open).join(" ");
+        assert!(args.contains("-g 14386 "), "{args}");
     }
 
     #[test]

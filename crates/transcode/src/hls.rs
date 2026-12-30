@@ -15,6 +15,19 @@ pub struct SegmentPlan {
     /// Set for copied video whose keyframes are too close for a segment each: how long the
     /// segments are instead, each cut at the first keyframe after that.
     grouped_ms: Option<i64>,
+    /// Set where it isn't known how much of the last segment has video.
+    open_end: bool,
+}
+
+/// How much video a plan's last segment holds, beside the others of the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastSegment {
+    /// No more than any other.
+    Usual,
+    /// More, up to twice as much.
+    Long,
+    /// It can be any amount.
+    Open,
 }
 
 /// Copied video with keyframes closer than this on average (cameras record every frame as one)
@@ -52,7 +65,31 @@ impl SegmentPlan {
             starts: (0..count).map(|i| i * segment_ms).collect(),
             duration_ms,
             grouped_ms: None,
+            open_end: false,
         }
+    }
+
+    /// [`Self::fixed`] where the time of the last frame isn't known, but `keyframes_ms` are: the
+    /// video goes on to the last of them at least, so no segment starts after that one. The
+    /// rest of the video, which is up to the distance between two keyframes, is part of the
+    /// last segment. `None` where that could be too much for one: the last keyframe is far from
+    /// the file's end, and others are as far apart.
+    pub fn fixed_by_keyframes(
+        duration_ms: i64,
+        segment_ms: i64,
+        keyframes_ms: &[i64],
+    ) -> Option<Self> {
+        /// The usual encoders put a keyframe every 10 s at least.
+        const FAR_MS: i64 = 20_000;
+        let last = *keyframes_ms.last()?;
+        let left = duration_ms - last;
+        let apart = keyframes_ms.windows(2).map(|w| w[1] - w[0]).max();
+        // Farther than any two are apart: the video has ended before the file does.
+        let ended = apart.is_some_and(|apart| left > apart);
+        (left <= FAR_MS || ended).then(|| Self {
+            open_end: true,
+            ..Self::fixed(duration_ms, segment_ms, Some(last))
+        })
     }
 
     /// One segment per source GOP: used when video is stream-copied, which can only be cut
@@ -77,6 +114,7 @@ impl SegmentPlan {
             starts,
             duration_ms: duration_ms.max(1),
             grouped_ms,
+            open_end: false,
         })
     }
 
@@ -118,6 +156,18 @@ impl SegmentPlan {
 
     pub fn segment_duration_ms(&self, index: usize) -> i64 {
         self.end_ms(index) - self.start_ms(index)
+    }
+
+    /// What the last segment is beside the others, which are `segment_ms` long.
+    pub fn last_segment(&self, segment_ms: i64) -> LastSegment {
+        let last_ms = self.segment_duration_ms(self.len() - 1);
+        if last_ms <= segment_ms {
+            LastSegment::Usual
+        } else if self.open_end && last_ms > 2 * segment_ms {
+            LastSegment::Open
+        } else {
+            LastSegment::Long
+        }
     }
 
     /// The segment containing `ms`.
@@ -277,6 +327,49 @@ mod tests {
         assert_eq!(starts(18_000), [0, 6_000, 12_000]);
         assert_eq!(starts(5_000), [0]);
         assert_eq!(starts(0), [0]);
+    }
+
+    #[test]
+    fn without_the_videos_end_the_last_keyframe_says_where_video_is() {
+        let plan = |duration, keyframes: &[i64]| {
+            SegmentPlan::fixed_by_keyframes(duration, 6_000, keyframes)
+                .map(|p| (p.starts.clone(), p.last_segment(6_000)))
+        };
+        let every = |ms: i64, to: i64| (0..=to / ms).map(|i| i * ms).collect::<Vec<_>>();
+        // Sound for more than two segments after the video, and for minutes.
+        let clip = every(2_000, 10_000);
+        assert_eq!(
+            plan(25_021, &clip),
+            Some((vec![0, 6_000], LastSegment::Open))
+        );
+        assert_eq!(
+            plan(300_000, &clip),
+            Some((vec![0, 6_000], LastSegment::Open))
+        );
+        // The video goes on to the end, or nearly: the segment that may not exist isn't listed.
+        assert_eq!(
+            plan(12_000, &clip),
+            Some((vec![0, 6_000], LastSegment::Usual))
+        );
+        assert_eq!(
+            plan(14_021, &clip),
+            Some((vec![0, 6_000], LastSegment::Long))
+        );
+        let (starts, last) = plan(7_204_000, &every(10_427, 7_204_000)).unwrap();
+        assert_eq!((starts.len(), last), (1_200, LastSegment::Long));
+        // A keyframe on a boundary, or a frame or two after it, is no reason to count on it.
+        assert_eq!(plan(13_000, &[0, 6_000, 12_050]).unwrap().0, [0, 6_000]);
+        assert_eq!(
+            plan(13_000, &[0, 6_000, 12_100]).unwrap().0,
+            [0, 6_000, 12_000]
+        );
+        // Keyframes minutes apart don't say whether the video goes on, a single one neither,
+        // unless the file ends soon after it.
+        assert_eq!(plan(600_000, &[0, 240_000, 480_000]), None);
+        assert_eq!(plan(7_200_000, &[0]), None);
+        assert_eq!(plan(6_000_000, &[0, 240_000, 480_000]).unwrap().0.len(), 80);
+        assert_eq!(plan(20_000, &[0]), Some((vec![0], LastSegment::Open)));
+        assert_eq!(plan(20_000, &[]), None);
     }
 
     #[test]
