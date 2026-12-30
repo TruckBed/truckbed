@@ -97,7 +97,7 @@ While working, run the tests and specs your change touches. The rules for writin
 `dev/truckbed ui-e2e` ([`dev/scripts/ui-e2e.sh`](../dev/scripts/ui-e2e.sh)) builds the server, fills a throwaway one with the sample media and runs:
 
 - **Playwright at four screen sizes:** `xs` (phone, 390×844), `md` (tablet, 1024×768), `lg` (desktop, 1440×900) and `tv` (1920×1080, with a TV's user agent). Pure logic specs run once, as `logic`.
-- **Routing:** `apps/ui/playwright.config.ts` names the specs that run at some sizes only (`ROUTED`, `LOGIC`); the rest run at all four.
+- **Routing:** a spec runs at `lg` alone unless `ROUTED` in `apps/ui/playwright.config.ts` names its tiers, with the reason. `LOGIC` names the pure logic specs.
 - **`*.alone.spec.ts`** change the server for everyone, so they run afterwards, one at a time.
 - **`*.firstrun.spec.ts`** set up a new server, at `lg` and `xs`, each on a server of its own.
 - **Pixel baselines** (`apps/ui/tests/pixels.spec.ts`) are committed in `apps/ui/tests/__screenshots__/`. To change them on purpose, run `dev/truckbed ui-e2e tests/pixels.spec.ts --update-snapshots` and look at the PNGs before committing.
