@@ -217,55 +217,42 @@ fn invalid(e: truckbed_settings::SettingsError) -> ApiError {
 }
 
 /// 500 `config_unreadable`: the server's own config file can't be used, whatever the request
-/// asks. The message says where the file is broken and never what it has there, which can be a
-/// secret in the wrong place; the server log has the reason.
-fn unreadable(registry: &SettingsRegistry, e: &truckbed_settings::SettingsError) -> ApiError {
-    use truckbed_settings::SettingsError as E;
+/// asks. The message says where the file is broken; the server log has the reason.
+fn unreadable(e: &truckbed_settings::SettingsError) -> ApiError {
     tracing::error!("the config file can't be used: {e}");
-    let place = match e {
-        E::Invalid { section, .. } => Some(format!("a value in [{section}] can't be used")),
-        E::Load(said) => toml_position(said).or_else(|| named_setting(registry, said)),
-        _ => None,
-    };
-    let place = place.unwrap_or_else(|| "the server log says why".into());
+    let message = broken_config(e)
+        .unwrap_or_else(|| "the server's config file is broken: the server log says why".into());
     ApiError::new(
         StatusCode::INTERNAL_SERVER_ERROR,
         "config_unreadable",
-        format!("the server's config file is broken: {place}"),
+        message,
     )
 }
 
-/// Where the TOML parser stopped, out of its message.
-fn toml_position(said: &str) -> Option<String> {
-    let (line, rest) = said
-        .strip_prefix("TOML parse error at line ")?
-        .split_once(", column ")?;
-    let column = rest.split(|c: char| !c.is_ascii_digit()).next()?;
-    let (line, column): (u32, u32) = (line.parse().ok()?, column.parse().ok()?);
-    Some(format!(
-        "it isn't valid TOML at line {line}, column {column}"
-    ))
-}
-
-/// The setting whose value doesn't fit, out of a message that ends in `for key
-/// "default.<section>.<key>" in <file>`. Only a name the registry has is taken, so nothing
-/// else of the message gets through.
-fn named_setting(registry: &SettingsRegistry, said: &str) -> Option<String> {
-    let (_, key) = said.rsplit_once(" for key \"")?;
-    let mut path = key.split_once('"')?.0.split('.').skip(1);
-    let (section, field) = (path.next()?, path.next());
-    let schema = registry.json_schema();
-    let section_schema = schema["properties"].get(section)?;
-    let known = field.filter(|field| section_schema["properties"].get(field).is_some());
-    Some(match known {
-        Some(field) => format!("the value of `{section}.{field}` can't be used"),
-        None => format!("[{section}] can't be used"),
-    })
+/// What may be said of a config file that can't be used, if it's known where: the place, and
+/// never what the file has there, which can be a secret in the wrong place.
+pub(super) fn broken_config(e: &truckbed_settings::SettingsError) -> Option<String> {
+    use truckbed_settings::{Place, SettingsError as E};
+    let place = match e {
+        E::Invalid { section, .. } => format!("a value in [{section}] can't be used"),
+        E::Load { place, .. } => match place.as_ref()? {
+            Place::Position { line, column } => {
+                format!("it isn't valid TOML at line {line}, column {column}")
+            }
+            Place::Setting {
+                section,
+                key: Some(key),
+            } => format!("the value of `{section}.{key}` can't be used"),
+            Place::Setting { section, key: None } => format!("[{section}] can't be used"),
+        },
+        _ => return None,
+    };
+    Some(format!("the server's config file is broken: {place}"))
 }
 
 /// Runs `read` on the settings registry and the config file; what it can't read there is
 /// [`unreadable`].
-async fn read_config<T: Send + 'static>(
+pub(super) async fn read_config<T: Send + 'static>(
     s: &SettingsAdmin,
     read: impl FnOnce(&SettingsRegistry, &FsPath) -> Result<T, truckbed_settings::SettingsError>
     + Send
@@ -273,11 +260,9 @@ async fn read_config<T: Send + 'static>(
 ) -> ApiResult<T> {
     let registry = s.registry.clone();
     let path = s.config_file.clone();
-    tokio::task::spawn_blocking(move || {
-        read(&registry, &path).map_err(|e| unreadable(&registry, &e))
-    })
-    .await
-    .map_err(ApiError::internal)?
+    tokio::task::spawn_blocking(move || read(&registry, &path).map_err(|e| unreadable(&e)))
+        .await
+        .map_err(ApiError::internal)?
 }
 
 async fn load_saved(s: &SettingsAdmin) -> ApiResult<truckbed_settings::Settings> {
@@ -706,53 +691,41 @@ mod tests {
     /// Whatever the settings say of a broken file, the answer has a place in it at most.
     #[test]
     fn a_broken_config_file_is_never_quoted() {
-        use truckbed_settings::SettingsError as E;
-
-        #[derive(Default, Serialize, Deserialize, schemars::JsonSchema)]
-        #[serde(default)]
-        struct Demo {
-            /// A number.
-            count: u32,
-        }
-        impl truckbed_settings::SettingsSection for Demo {
-            const KEY: &'static str = "demo";
-            const TITLE: &'static str = "Demo";
-            const AREA: truckbed_core::model::SettingsArea =
-                truckbed_core::model::SettingsArea::Server;
-        }
-        let mut registry = SettingsRegistry::new();
-        registry.register::<Demo>();
+        use truckbed_settings::{Place, SettingsError as E};
 
         let log = "the server log says why";
+        let load = |place| E::Load {
+            message: "TOML parse error at line 9, column 9: hunter2 for key \"default.a.b\"".into(),
+            place,
+        };
+        let setting = |key: Option<&str>| Place::Setting {
+            section: "demo".into(),
+            key: key.map(str::to_owned),
+        };
         let refused = E::Invalid {
             section: "demo",
             message: "`hunter2` is no number".into(),
         };
-        let load = |said: &str| E::Load(said.into());
+        let position = Place::Position {
+            line: 3,
+            column: 14,
+        };
         for (error, place) in [
             (refused, "a value in [demo] can't be used"),
             (
-                load("TOML parse error at line 3, column 14: hunter2: in x.toml TOML file"),
+                load(Some(position)),
                 "it isn't valid TOML at line 3, column 14",
             ),
-            (load("TOML parse error at line hunter2, column 1"), log),
             (
-                load("found string \"hunter2\" for key \"default.demo.count\" in x.toml"),
+                load(Some(setting(Some("count")))),
                 "the value of `demo.count` can't be used",
             ),
-            (
-                load("found hunter2 for key \"default.demo.hunter2\" in x.toml"),
-                "[demo] can't be used",
-            ),
-            (
-                load("found x for key \"default.hunter2.count\" in x.toml"),
-                log,
-            ),
-            (load("hunter2"), log),
+            (load(Some(setting(None))), "[demo] can't be used"),
+            (load(None), log),
             (E::File("hunter2".into()), log),
             (E::Io(std::io::Error::other("hunter2")), log),
         ] {
-            let answer = unreadable(&registry, &error);
+            let answer = unreadable(&error);
             assert_eq!(answer.code(), "config_unreadable");
             let message = format!("the server's config file is broken: {place}");
             assert_eq!(answer.message(), message, "{error}");
