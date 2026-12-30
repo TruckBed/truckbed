@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, type Route } from "@playwright/test";
 import { signIn, signInAs } from "./fixtures";
 import { test } from "./test";
+import { unique } from "./unique";
 import { idle, settled } from "./wait";
 
 /**
@@ -64,7 +65,7 @@ async function openMovies(page: Page, username: string) {
 }
 
 test("titles marked in a row all stay marked while they are saved one by one", async ({ page }, info) => {
-  const { cards, marks, mark, watched } = await openMovies(page, `marks-row-${info.project.name}-${info.repeatEachIndex}`);
+  const { cards, marks, mark, watched } = await openMovies(page, unique(info, "marks-row"));
   await mark(0);
   await mark(1);
   await mark(2);
@@ -88,7 +89,7 @@ test("a live event while a mark waits doesn't take the mark away", async ({ page
     await announced;
     await route.fulfill({ status: 200, contentType: "text/event-stream", body: 'retry: 60000\nevent: ready\ndata: {}\n\nevent: server\ndata: {"type":"library_updated","libraryId":1}\n\n' }).catch(() => {});
   });
-  const { id, cards, marks, mark, watched } = await openMovies(page, `marks-live-${info.project.name}-${info.repeatEachIndex}`);
+  const { id, cards, marks, mark, watched } = await openMovies(page, unique(info, "marks-live"));
   await mark(0);
   await expect(watched(0)).toHaveCount(1);
   await expect.poll(() => marks.came).toBe(1);
@@ -111,7 +112,7 @@ test("a live event while a mark waits doesn't take the mark away", async ({ page
 });
 
 test("a mark that fails takes back only itself", async ({ page }, info) => {
-  const { cards, marks, mark, watched } = await openMovies(page, `marks-fail-${info.project.name}-${info.repeatEachIndex}`);
+  const { cards, marks, mark, watched } = await openMovies(page, unique(info, "marks-fail"));
   await mark(0);
   await mark(1);
   await expect(watched(0)).toHaveCount(1);
@@ -131,7 +132,7 @@ test("a mark that fails takes back only itself", async ({ page }, info) => {
 });
 
 test("a title marked and unmarked keeps the last choice when the first one fails", async ({ page }, info) => {
-  const { marks, mark, watched } = await openMovies(page, `marks-twice-${info.project.name}-${info.repeatEachIndex}`);
+  const { marks, mark, watched } = await openMovies(page, unique(info, "marks-twice"));
   await mark(0);
   await expect(watched(0)).toHaveCount(1);
   await mark(0);

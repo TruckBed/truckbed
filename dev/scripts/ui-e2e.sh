@@ -48,7 +48,7 @@ cd "$(dirname "$0")/../.."
 # The most test runs a full run may hold: one test at one tier is one. Every check pays for each of
 # them. Raising the number is the owner's call, in the commit that needs it (docs/decisions.md,
 # "A ceiling on the browser suite").
-CEILING=1560
+CEILING=1050
 
 PORT="${E2E_PORT:-8431}"
 BASE="http://127.0.0.1:$PORT"
@@ -138,8 +138,8 @@ api() { curl -sf -b "$JAR" -H 'content-type: application/json' "$@"; }
 api -X POST "$BASE/api/v1/libraries" -d "{\"name\":\"Movies\",\"kind\":\"movies\",\"paths\":[\"$MEDIA/movies\"]}" >/dev/null
 api -X POST "$BASE/api/v1/libraries" -d "{\"name\":\"Shows\",\"kind\":\"shows\",\"paths\":[\"$MEDIA/tv\"]}" >/dev/null
 api -X POST "$BASE/api/v1/libraries" -d "{\"name\":\"Catalog\",\"kind\":\"movies\",\"paths\":[\"$MEDIA/many\"]}" >/dev/null
-# One viewer per tier for the browse tests (tests/browse.spec.ts): they change remembered
-# preferences, which must not leak into other tiers' runs.
+# One viewer per tier for the tests that change remembered preferences, which must not leak into
+# other tiers' runs.
 for tier in xs md lg tv; do
     api -X POST "$BASE/api/v1/users" -d "{\"username\":\"viewer-$tier\",\"password\":\"$E2E_PASSWORD\"}" >/dev/null
 done

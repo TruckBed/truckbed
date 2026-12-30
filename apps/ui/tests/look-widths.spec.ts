@@ -14,7 +14,6 @@ const css = (what: Locator, property: "width" | "maxWidth" | "flexBasis") => wha
 
 test("the player's panels, menus and tooltips are as wide as designed", async ({ page }, info) => {
   const wider = info.project.name === "tv" ? 1.5 : 1;
-  const phone = info.project.name === "xs";
   await signIn(page);
   const found = (await (await page.request.get("/api/v1/search?q=Test%20Pattern%20Show&limit=20")).json()) as { id: number; kind: string }[];
   const children = async (id: number) => (await (await page.request.get(`/api/v1/items/${id}/children`)).json()) as { id: number }[];
@@ -36,17 +35,14 @@ test("the player's panels, menus and tooltips are as wide as designed", async ({
   await page.keyboard.press("Enter");
   const panel = page.getByRole("complementary", { name: "Playback information" });
   await expect(panel).toBeVisible();
-  // A phone is narrower than the panels: they take its width.
-  if (!phone) {
-    expect(await css(panel, "width"), "Playback info").toBe(420 * wider);
-    const volume = page.getByRole("slider", { name: "Volume" }).locator("xpath=ancestor::*[@data-orientation][last()]/..");
-    expect(await css(volume, "width"), "the volume slider with its padding").toBe(128 * wider);
-  }
+  expect(await css(panel, "width"), "Playback info").toBe(420 * wider);
+  const volume = page.getByRole("slider", { name: "Volume" }).locator("xpath=ancestor::*[@data-orientation][last()]/..");
+  expect(await css(volume, "width"), "the volume slider with its padding").toBe(128 * wider);
   await page.keyboard.press("i");
   await expect(panel).toHaveCount(0);
 
   await page.getByRole("button", { name: "Quality" }).click();
-  const menu = page.getByRole(phone ? "dialog" : "menu", { name: "Quality" });
+  const menu = page.getByRole("menu", { name: "Quality" });
   await opened(menu);
   expect(await css(menu.locator("p").last(), "maxWidth"), "a line of text in a menu").toBe(320 * wider);
   await page.keyboard.press("Escape");
@@ -56,7 +52,7 @@ test("the player's panels, menus and tooltips are as wide as designed", async ({
   await page.evaluate(() => (window as unknown as Engine).__fakePlayer.finish());
   const next = page.getByRole("complementary", { name: "Up next" });
   await expect(next).toBeVisible();
-  if (!phone) expect(await css(next, "width"), "the next-episode prompt").toBe(360 * wider);
+  expect(await css(next, "width"), "the next-episode prompt").toBe(360 * wider);
   await next.getByRole("button", { name: "Cancel" }).click();
   // The first failure asks for a converted stream; the second is said.
   const fail = () => page.evaluate(() => (window as unknown as Engine).__fakePlayer.fail("unsupported"));
@@ -70,7 +66,6 @@ test("the player's panels, menus and tooltips are as wide as designed", async ({
 });
 
 test("a message to the player is as wide as designed", async ({ page }, info) => {
-  test.skip(info.project.name === "xs", "a phone is narrower than the message: it takes the phone's width");
   await signIn(page);
   const found = (await (await page.request.get("/api/v1/search?q=Test%20Pattern%20One&limit=5")).json()) as { id: number; title: string }[];
   await signInAs(page, `look-message-${info.project.name}-${info.repeatEachIndex}`);

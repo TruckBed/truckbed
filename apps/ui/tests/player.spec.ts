@@ -3,6 +3,7 @@ import { fakeLog, installDirectShell, installFakeShell, leavePlayer, playDirect,
 import { openPlayer, setUp, showControls } from "./fixtures";
 import { hold, refuse } from "./hold";
 import { test } from "./test";
+import { unique } from "./unique";
 import { idle } from "./wait";
 
 /**
@@ -426,7 +427,7 @@ test("a viewer's default languages pick the audio and subtitles a title starts w
 });
 
 test("track choices made in quick succession are saved in order, the last one last", async ({ page }, info) => {
-  await setUp(page, `player-track-choices-${info.repeatEachIndex}`);
+  await setUp(page, unique(info, "player-track-choices"));
   const found = (await (await page.request.get("/api/v1/search?q=Test%20Pattern%20Show&limit=5")).json()) as { id: number; kind: string }[];
   const series = found.find((i) => i.kind === "series");
   expect(series, "the sample show (dev/scripts/gen-media.sh)").toBeTruthy();
@@ -1073,7 +1074,7 @@ test("a title played again before its end has reached the server goes on in the 
 });
 
 test("a finished episode's playback ends under the prompt for the next one, which starts its own", async ({ page, request }, info) => {
-  const username = `player-end-episode-${info.repeatEachIndex}`;
+  const username = unique(info, "player-end-episode");
   await setUp(page, username);
   const admin = await asAdmin(request);
   const found = (await (await page.request.get("/api/v1/search?q=Test%20Pattern%20Show&limit=5")).json()) as { id: number; kind: string }[];
