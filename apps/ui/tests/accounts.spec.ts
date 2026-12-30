@@ -3,6 +3,7 @@ import { expect } from "@playwright/test";
 import { ACCOUNT_SHOTS, adminApi, BASE, createUser, expectSignedIn, freshPage, PASSWORD } from "./accounts";
 import { audit, signIn } from "./fixtures";
 import { test } from "./test";
+import { unique } from "./unique";
 
 /**
  * Account flows end to end (docs/architecture.md, "Accounts and sign-in"): invite → sign-up,
@@ -47,26 +48,27 @@ function totp(secret: string, step = Math.floor(Date.now() / 30_000)): string {
 
 test("an invite link: sign up signed out, land signed in", async ({ browser, page }, info) => {
   lgOnly(info.project.name);
+  const note = unique(info, "for the e2e test");
   const api = await adminApi();
   const admin = await page.request.post("/api/v1/auth/login", { data: { username: process.env.E2E_USER, password: process.env.E2E_PASSWORD } });
   expect(admin.ok()).toBeTruthy();
   await page.goto("/admin/users");
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Note").fill("for the e2e test");
+  await dialog.getByLabel("Note").fill(note);
   await dialog.getByRole("button", { name: "Create invite" }).click();
   await expect(dialog.getByRole("heading", { name: "Invite created" })).toBeVisible();
   const link = await dialog.getByLabel("Invite link").inputValue();
   expect(link).toMatch(/\/signup\?invite=/);
   await page.screenshot({ path: `${ACCOUNT_SHOTS}/invite-created-lg.png` });
   await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(page.getByRole("heading", { name: "for the e2e test" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: note })).toBeVisible();
 
   const visitor = await freshPage(browser);
   await visitor.page.goto(link!);
   await expect(visitor.page.getByText(/You're invited to/)).toBeVisible();
   await visitor.page.screenshot({ path: `${ACCOUNT_SHOTS}/signup-invite-lg.png` });
-  await visitor.page.getByLabel("Username").fill("invited-e2e");
+  await visitor.page.getByLabel("Username").fill(unique(info, "invited-e2e"));
   await visitor.page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await visitor.page.getByLabel("Confirm password").fill(PASSWORD);
   await visitor.page.getByRole("button", { name: "Create account" }).click();
@@ -76,16 +78,17 @@ test("an invite link: sign up signed out, land signed in", async ({ browser, pag
 
   // Used up now: the admin list says so.
   const invites = (await (await api.get("/api/v1/invites")).json()) as { note: string; uses: number; usable: boolean }[];
-  expect(invites.find((i) => i.note === "for the e2e test")).toMatchObject({ uses: 1, usable: false });
+  expect(invites.find((i) => i.note === note)).toMatchObject({ uses: 1, usable: false });
   await api.dispose();
 });
 
 test("authenticator app: set up, then sign in with a code and with a recovery code", async ({ browser, page }, info) => {
   lgOnly(info.project.name);
+  const username = unique(info, "totp-e2e");
   const api = await adminApi();
-  await createUser(api, "totp-e2e");
+  await createUser(api, username);
   await api.dispose();
-  await signIn(page, "totp-e2e", PASSWORD);
+  await signIn(page, username, PASSWORD);
   await page.goto("/settings/security");
   await page.getByRole("button", { name: "Set up authenticator app" }).click();
   const confirm = page.getByRole("dialog");
@@ -117,7 +120,7 @@ test("authenticator app: set up, then sign in with a code and with a recovery co
   // once, so the next step's (accepted within the allowed clock skew).
   const second = await freshPage(browser);
   await second.page.goto("/");
-  await second.page.getByLabel("Username or email").fill("totp-e2e");
+  await second.page.getByLabel("Username or email").fill(username);
   await second.page.getByLabel("Password").fill(PASSWORD);
   await second.page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(second.page.getByRole("heading", { name: "Two-step sign-in" })).toBeVisible();
@@ -133,7 +136,7 @@ test("authenticator app: set up, then sign in with a code and with a recovery co
   // And once with a recovery code instead.
   const third = await freshPage(browser);
   await third.page.goto("/");
-  await third.page.getByLabel("Username or email").fill("totp-e2e");
+  await third.page.getByLabel("Username or email").fill(username);
   await third.page.getByLabel("Password").fill(PASSWORD);
   await third.page.getByRole("button", { name: "Sign in", exact: true }).click();
   await third.page.getByRole("button", { name: "Use a recovery code instead" }).click();

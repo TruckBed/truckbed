@@ -3,12 +3,13 @@ import { goBack } from "./back";
 import { signIn, signInAs } from "./fixtures";
 import { refuse } from "./hold";
 import { test } from "./test";
+import { unique } from "./unique";
 import { idle, settled } from "./wait";
 
 /**
  * A library's remembered view (DESIGN.md §5.2) when the library is chosen again, and a page of
- * titles that fails to load halfway down (§9). Views are remembered per account: each test,
- * tier and repeat has an account of its own.
+ * titles that fails to load halfway down (§9). Views are remembered per account: each try of a
+ * test, at each tier, has an account of its own.
  */
 
 async function libraryPath(page: Page, name: string) {
@@ -19,7 +20,7 @@ async function libraryPath(page: Page, name: string) {
   return `/library/${library!.id}`;
 }
 
-const mine = (page: Page, info: TestInfo, what: string) => signInAs(page, `${what}-${info.project.name}-${info.repeatEachIndex}`);
+const mine = (page: Page, info: TestInfo, what: string) => signInAs(page, unique(info, what));
 
 /** Chooses a library in the sidebar. */
 const choose = (page: Page, name: string) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name, exact: true }).click();
