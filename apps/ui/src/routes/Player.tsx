@@ -47,7 +47,7 @@ import s from "./Player.module.css";
 const REPORT_EVERY_MS = 10_000;
 
 /** The engine events the player screen acts on. */
-const ENGINE_EVENTS = ["ready", "pause", "play", "seeked", "seeking", "ended", "error"] as const satisfies readonly PlayerEvent[];
+const ENGINE_EVENTS = ["ready", "pause", "play", "seeked", "seeking", "ended", "refused", "error"] as const satisfies readonly PlayerEvent[];
 
 /** Burned-in subtitle timing restarts the stream this long after the last step. */
 const OFFSET_SETTLE_MS = 800;
@@ -689,6 +689,9 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
         setEnded(true);
         setIdle(false);
         report();
+        break;
+      case "refused":
+        setRefusedChoice({ what: "busy" });
         break;
       case "error": {
         const e = player?.error;

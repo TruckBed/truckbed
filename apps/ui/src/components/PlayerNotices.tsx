@@ -5,13 +5,22 @@ import { cx } from "@/lib/cx";
 import { Button } from "./Button";
 import s from "./PlayerNotices.module.css";
 
-/** What a server that converts no video has no stream for: subtitles only it can draw, or another quality or sound. */
-export type RefusedChoice = "subtitles" | "stream";
+/**
+ * Why the server has no stream for a choice: it converts no video, and the choice is subtitles only
+ * it can draw, or another quality or sound (`stream`); or it is converting all it can (`busy`).
+ */
+export type RefusedChoice = "subtitles" | "stream" | "busy";
+
+const REFUSED = {
+  subtitles: "player.subtitlesNeedConversion",
+  stream: "player.choiceNeedsConversion",
+  busy: "errors.unavailable",
+} as const satisfies Record<RefusedChoice, string>;
 
 /**
  * What the player shows over the picture while it keeps playing (DESIGN.md §8): the
  * server's notice that it is stopping or restarting, until it answers again; for a few seconds,
- * that a choice isn't available on a server that converts no video; and messages from someone who
+ * that the server has no stream for a choice; and messages from someone who
  * manages the server, the oldest first, each until dismissed (Dismiss, or Back/Esc in the player).
  * Nothing takes focus. One live region, always mounted, reads out the first of what shows.
  */
@@ -30,7 +39,7 @@ export function PlayerNotices({
   const first = messages[0];
   const more = messages.length - 1;
   const stoppingText = stopping && (stopping.message ?? (stopping.restart ? t("player.serverRestarting") : t("player.serverStopping")));
-  const refusedText = refused && (refused === "subtitles" ? t("player.subtitlesNeedConversion") : t("player.choiceNeedsConversion"));
+  const refusedText = refused && t(REFUSED[refused]);
   const spoken = stoppingText || refusedText || (first ? t("player.messageAnnounce", { name: first.senderName, text: first.text }) : "");
   return (
     <>

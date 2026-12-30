@@ -48,6 +48,18 @@ export function bestLevelAtMost(levels: readonly PlayerLevel[], maxHeight: numbe
   return best;
 }
 
+/** hls.js waits at most this long (seconds) between two tries for a segment. */
+const LONGEST_PAUSE_SEC = 8;
+
+/**
+ * Whether a segment was refused because every conversion slot is taken. The server also answers 503
+ * when its encoder is late with a segment, and then asks for another try a second later. A full one
+ * asks for a wait that is longer than any between two tries, which would all be refused.
+ */
+export function refusedAsFull(status: number, retryAfter: string | null): boolean {
+  return status === 503 && Number(retryAfter) > LONGEST_PAUSE_SEC;
+}
+
 /**
  * What made a converted video, by the encoder the server names: `prepared`, made ahead of time;
  * `cpu`, `software` or none named; `gpu`, any other. Ask only about a transcode: the `copy` of

@@ -104,9 +104,12 @@ export interface Player {
  * - `play`, `pause`, `seeking`, `seeked`, `ended`: as on a media element;
  * - `ready`: the source's metadata loaded and the start position is applied;
  * - `stream`: `engine`, `levels`, `level` or `playingLevel` changed (also on every `load`);
+ * - `refused`: the server had no room to convert the rendition picked with `setLevel`. The engine is
+ *   back on what it played, with the pick it had then (`level`). Optional: an engine that can't tell
+ *   leaves it out;
  * - `error`: playback stopped, see `error`.
  */
-export type PlayerEvent = "state" | "play" | "pause" | "seeking" | "seeked" | "ended" | "ready" | "stream" | "error";
+export type PlayerEvent = "state" | "play" | "pause" | "seeking" | "seeked" | "ended" | "ready" | "stream" | "refused" | "error";
 
 export type PlayerSource = {
   url: string;
