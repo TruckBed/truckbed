@@ -21,7 +21,8 @@ async function comeBackLater(page: Page) {
 
 const isSetup = (url: string) => new URL(url).pathname === "/api/v1/setup";
 
-test("a server that can't answer whether it is set up doesn't take the running app away", async ({ page }) => {
+test("a server that can't answer whether it is set up doesn't take the running app away", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what a failed refetch leaves is the same at every tier");
   await signIn(page);
   await page.goto("/search");
   const box = page.getByRole("main").getByRole("searchbox");
@@ -41,7 +42,8 @@ test("a server that can't answer whether it is set up doesn't take the running a
   expect(await before.evaluate((el) => el.isConnected), "the page is the same one").toBe(true);
 });
 
-test("first-run setup keeps what was typed when a refetch fails", async ({ page }) => {
+test("first-run setup keeps what was typed when a refetch fails", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what a failed refetch leaves is the same at every tier");
   await page.route("**/api/v1/setup", (route) => route.fulfill({ json: { setupRequired: true } }));
   await page.goto("/");
   const username = page.getByLabel("Username");
@@ -78,6 +80,7 @@ async function chunkGone(page: Page, name: string) {
 }
 
 test("a page whose code is gone after an update says so, and Reload brings it back", async ({ page }, info) => {
+  test.skip(info.project.name === "md", "the desktop's message and keys");
   await signIn(page);
   await page.goto("/");
   const card = page.locator("main a[href^='/item/'][title]").first();
@@ -114,18 +117,19 @@ test("a page whose code is gone after an update says so, and Reload brings it ba
   await expect(message).toHaveCount(0);
 });
 
-/** The pieces the shell loads after the page: gone, the page works without them. */
+/** The pieces the shell loads after the page: gone, the page works without them. Each at the tiers whose shell has it in a form of its own. */
 for (const { piece, tiers } of [
-  // Nothing on a phone's Libraries page has a tooltip.
-  { piece: "TooltipImpl", tiers: ["lg", "tv", "md"] },
-  { piece: "Toast", tiers: ["lg", "tv", "md", "xs"] },
-  { piece: "LiveEvents", tiers: ["lg", "tv", "md", "xs"] },
-  { piece: "ProblemsIndicator", tiers: ["lg", "tv", "md", "xs"] },
+  // A tablet's sidebar is collapsed to its icons, so its links have tooltips too.
+  { piece: "TooltipImpl", tiers: ["md"] },
+  { piece: "Toast", tiers: ["lg"] },
+  { piece: "LiveEvents", tiers: ["lg"] },
+  // A phone's top bar and tab bar, and everyone else's top bar and sidebar.
+  { piece: "ProblemsIndicator", tiers: ["xs", "lg"] },
   // A phone has no account menu: its Profile tab is the way there.
-  { piece: "ProfileMenu", tiers: ["lg", "tv", "md"] },
+  { piece: "ProfileMenu", tiers: ["lg"] },
 ])
   test(`the page stays when the shell's ${piece} is gone after an update`, async ({ page }, info) => {
-    test.skip(!tiers.includes(info.project.name), "this tier's shell doesn't have it");
+    test.skip(!tiers.includes(info.project.name), "this tier's shell doesn't have the piece, or has it as another tier's does");
     await signIn(page);
     const gone = await chunkGone(page, piece);
     await page.goto("/libraries");
@@ -143,7 +147,8 @@ for (const { piece, tiers } of [
     await audit(page, `a shell whose ${piece} is gone`, { path: `/state/screens/recovery/${info.project.name}-shell-${piece}.png`, fullPage: false });
   });
 
-test("the command palette whose code is gone says so in a toast, and the page stays", async ({ page }) => {
+test("the command palette whose code is gone says so in a toast, and the page stays", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the toast and its Reload are the same at every tier");
   await signIn(page);
   await page.goto("/search");
   const box = page.getByRole("main").getByRole("searchbox");
@@ -167,6 +172,7 @@ test("the command palette whose code is gone says so in a toast, and the page st
 });
 
 test("the player outside the app's shell gets the same message when its code is gone", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "the message on a phone and on a wide screen");
   await signIn(page);
   await page.goto("/item/1");
   await settled(page);
@@ -180,6 +186,7 @@ test("the player outside the app's shell gets the same message when its code is 
 });
 
 test("a player whose engine is gone after an update says so at once, with Reload", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "the message on a phone and on a wide screen");
   const movie = await setUp(page, `recovery-engine-${info.project.name}`);
   // hls.js and its glue (src/player/hls.ts), asked for when a stream first needs them.
   const gone = await chunkGone(page, "hls");

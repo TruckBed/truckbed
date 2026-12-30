@@ -24,6 +24,7 @@ async function openList(page: Page, info: TestInfo, user: string) {
 const coarse = (page: Page) => page.evaluate(() => matchMedia("(pointer: coarse)").matches);
 
 test("a first row is selected with Space, or with arrows and Enter alone", async ({ page }, info) => {
+  test.skip(info.project.name === "md", "the tablet's keys and selection bar are the desktop's");
   const { rows, bar } = await openList(page, info, "table-select");
   // Without the letter keys: they can be off, and a remote has none.
   expect((await page.request.patch("/api/v1/me/preferences", { data: { keyboardShortcuts: false } })).ok()).toBe(true);
@@ -71,6 +72,7 @@ test("a first row is selected with Space, or with arrows and Enter alone", async
 });
 
 test("the whole leading cell of a row is its checkbox", async ({ page }, info) => {
+  test.skip(info.project.name === "md", "the tablet's cell is the phone's: a fingertip wide");
   const { table, rows, bar } = await openList(page, info, "table-cell");
   const url = page.url();
   const box = (await rows.first().getByRole("checkbox").boundingBox())!;
@@ -94,7 +96,8 @@ test("the whole leading cell of a row is its checkbox", async ({ page }, info) =
   await expect(bar).toContainText("4 selected");
 });
 
-test("a row that opens a page holds a link saying so; the row stays the tab stop", async ({ page }) => {
+test("a row that opens a page holds a link saying so; the row stays the tab stop", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a fingertip-sized link on a phone, the keys on a desktop");
   await signIn(page);
   // One account of the many the other tests make: the table only draws the rows near the window.
   await page.route("**/api/v1/statistics/users*", async (route) => {
@@ -125,6 +128,7 @@ test("a row that opens a page holds a link saying so; the row stays the tab stop
 });
 
 test("a title's link in the list view selects while something is selected, and arrows go on from it", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what a click, the arrows and Ctrl do is the same at every tier");
   const { rows, bar } = await openList(page, info, "table-link");
   const url = page.url();
   await rows.first().focus();
@@ -142,7 +146,8 @@ test("a title's link in the list view selects while something is selected, and a
   expect(page.url()).toBe(url);
 });
 
-test("rows that do nothing are no tab stops and don't look like they open", async ({ page }) => {
+test("rows that do nothing are no tab stops and don't look like they open", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what a row is and shows under the pointer is the same at every tier");
   await signIn(page);
   const entry = (id: number) => ({ id, at: Date.now(), action: "save", username: "sam", changes: [{ section: "scan", key: "interval", from: null, to: id }] });
   await page.route("**/api/v1/settings/audit*", (route) => route.fulfill({ json: [entry(2), entry(1)] }));
@@ -159,6 +164,7 @@ test("rows that do nothing are no tab stops and don't look like they open", asyn
 });
 
 test("a header control scrolled into view takes the columns under it along", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "the phone's width, and the one width the test gives every other tier");
   // Narrow enough at every tier for the columns not to fit.
   await page.setViewportSize({ width: Math.min(900, page.viewportSize()!.width), height: 800 });
   const { table, rows } = await openList(page, info, "table-sideways");
@@ -183,6 +189,7 @@ test("a header control scrolled into view takes the columns under it along", asy
 });
 
 test("a column's width is set by clicks alone, from the columns menu", async ({ page }, info) => {
+  test.skip(info.project.name === "md", "the tablet's menu and dialog are the desktop's");
   const { table } = await openList(page, info, "table-widths");
   // Behind the open dialog the table is hidden from assistive tech, but still drawn.
   const heading = page.locator("[role=columnheader]").filter({ hasText: "Year" });

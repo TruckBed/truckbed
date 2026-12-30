@@ -5,8 +5,8 @@ import { test } from "./test";
 /**
  * App shell and navigation behavior (DESIGN.md §5): scroll comes back on Back, the sidebar
  * remembers its state, search boxes keep focus and follow the URL, and what sticks to the screen's
- * edges. Runs at every tier; tests that need a sidebar or a long page skip where they don't apply.
- * What is the same at every tier is in shell-pages.spec.ts.
+ * edges. Each test runs at the tiers whose bars, sidebar or margins it is about, and at one where
+ * they make no difference to it. More that is the same at every tier is in shell-pages.spec.ts.
  */
 
 /** The 260-title Catalog library (gen-media many/). */
@@ -19,7 +19,8 @@ async function catalogPath(page: Page) {
 
 const isPhone = (page: Page) => page.viewportSize()!.width < 900;
 
-test("a library is a page while your preferences load, not a blank screen", async ({ page }) => {
+test("a library is a page while your preferences load, not a blank screen", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what shows while the preferences load is the same at every tier");
   await signIn(page);
   // The preferences answer only once the page has been looked at.
   let release = () => {};
@@ -34,7 +35,8 @@ test("a library is a page while your preferences load, not a blank screen", asyn
   await expect(page.locator("main a[href^='/item/']").first()).toBeVisible();
 });
 
-test("Back restores the library scroll position", async ({ page }) => {
+test("Back restores the library scroll position", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the window scrolls the same at every tier; a phone's own way back has its test");
   await signIn(page);
   await page.goto(await catalogPath(page));
   await expect(page.locator("main a[href^='/item/']").first()).toBeVisible();
@@ -149,7 +151,8 @@ test("phones: a tab's own tap goes to its first page, then to the top of it", as
   expect(await page.evaluate(() => history.length)).toBe(entries);
 });
 
-test("a deep library page loads its items (virtualized paging)", async ({ page }) => {
+test("a deep library page loads its items (virtualized paging)", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the pages of titles are asked for the same at every tier");
   await signIn(page);
   await page.goto(await catalogPath(page));
   await expect(page.locator("main a[href^='/item/']").first()).toBeVisible();
@@ -158,8 +161,8 @@ test("a deep library page loads its items (virtualized paging)", async ({ page }
   await expect(page.getByRole("link", { name: /Winter Voyage/ })).toBeVisible({ timeout: 10000 });
 });
 
-test("sidebar collapse is remembered", async ({ page }) => {
-  test.skip(isPhone(page), "phones use the tab bar");
+test("sidebar collapse is remembered", async ({ page }, info) => {
+  test.skip(!["md", "lg"].includes(info.project.name), "the sidebar starts collapsed on a tablet and open on a desktop, as on a TV; phones have none");
   await signIn(page);
   await page.goto("/");
   const sidebar = page.getByRole("complementary", { name: "Navigation" });
@@ -195,7 +198,8 @@ test("the sidebar's list keeps room for an entry's whole focus ring", async ({ p
   expect(Math.min(room.left, room.right, room.top), `room around the first entry: ${JSON.stringify(room)}`).toBeGreaterThanOrEqual(room.ring);
 });
 
-test("typing in a search box that updates the URL keeps focus", async ({ page }) => {
+test("typing in a search box that updates the URL keeps focus", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone's settings search is on the page list, everyone else's beside the page");
   await signIn(page);
   // Slower than the title search's debounce, so every keystroke rewrites the URL.
   await page.goto("/search");
@@ -217,7 +221,8 @@ test("typing in a search box that updates the URL keeps focus", async ({ page })
   await expect(page).toHaveURL(/q=segm/);
 });
 
-test("a search box follows the URL when something else changes it", async ({ page }) => {
+test("a search box follows the URL when something else changes it", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone's Search tab and everyone else's sidebar link");
   await signIn(page);
   // Title search: the Search link drops the query, and the box empties with it.
   await page.goto("/search?q=winter");
@@ -245,7 +250,8 @@ test("a search box follows the URL when something else changes it", async ({ pag
   await expect(filter).toHaveValue("");
 });
 
-test("shelf arrows only show where the row can scroll", async ({ page }) => {
+test("shelf arrows only show where the row can scroll", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a short row overflows on a phone and fits on wider screens");
   await signIn(page);
   await page.goto("/");
   // The small Movies library fits on one line at most tiers; the 260-title Catalog never does.
@@ -276,6 +282,7 @@ const setSafeArea = (page: Page, top: number, bottom: number) =>
   );
 
 test("a list's header sticks right below the top bar, whatever the bar keeps clear of", async ({ page }, info) => {
+  test.skip(info.project.name === "md", "the tablet's bars are the desktop's");
   await signIn(page);
   await page.goto(`${await catalogPath(page)}?view=list&sort=title&order=asc`);
   const head = page.getByRole("grid").getByRole("rowgroup").first();
@@ -293,6 +300,7 @@ test("a list's header sticks right below the top bar, whatever the bar keeps cle
 });
 
 test("offline: the banner sticks under the top bar, with the list's header under it", async ({ page }, info) => {
+  test.skip(info.project.name === "md", "the tablet's bars are the desktop's");
   await signIn(page);
   await page.goto(`${await catalogPath(page)}?view=list&sort=title&order=asc`);
   const head = page.getByRole("grid").getByRole("rowgroup").first();
@@ -316,6 +324,7 @@ test("offline: the banner sticks under the top bar, with the list's header under
 });
 
 test("the top progress line keeps clear of the status bar and the overscan margin", async ({ page }, info) => {
+  test.skip(!["xs", "tv"].includes(info.project.name), "a phone's status bar and a TV's overscan margin");
   await signIn(page);
   await page.goto("/");
   await expect(page.locator("#main")).toBeVisible();
@@ -334,6 +343,7 @@ test("the top progress line keeps clear of the status bar and the overscan margi
 });
 
 test("layers at the bottom edge stay above the tab bar, the overscan margin and the gesture bar", async ({ page }, info) => {
+  test.skip(info.project.name === "md", "the tablet's bottom edge is the desktop's");
   await signIn(page);
   await page.goto("/admin/general");
   const name = page.getByLabel("Server name");

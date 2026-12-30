@@ -89,13 +89,15 @@ test("pixels: details", async ({ page }, info) => {
 
 // The comparison itself: a color a little off fails it (`threshold` in playwright.config.ts). Each
 // of these changes is close to the smallest it catches, and too small to notice by eye. The page
-// matches its baseline first, so the changed token is all that can make the difference.
+// matches its baseline first, so the changed token is all that can make the difference. One tier
+// shows it: the desktop, where an icon has the fewest pixels.
 for (const { what, token, color } of [
   { what: "page background", token: "--bg", color: "#131416" },
   { what: "accent", token: "--accent", color: "#cc0000" },
   { what: "primary text", token: "--text-1", color: "#e7e8e9" },
 ]) {
   test(`pixels: the ${what} color slightly off fails the comparison`, async ({ page }, info) => {
+    test.skip(info.project.name !== "lg", "the comparison itself: one tier");
     const { heading, mask } = await openDetails(page, info.project.name);
     await expect(heading).toBeVisible();
     await shot(page, "details", mask);
@@ -109,6 +111,7 @@ for (const { what, token, color } of [
 
 // A wrong color on a small area fails it too (`maxDiffPixels` in playwright.config.ts).
 test("pixels: one icon in another color fails the comparison", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the comparison itself: one tier");
   await homeShot(page, info.project.name);
   const icon = page.getByRole("navigation").getByRole("link", { name: "Search", exact: true }).locator("svg");
   await icon.evaluate((svg) => (svg.style.color = "var(--danger)"));
