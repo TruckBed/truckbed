@@ -1,5 +1,5 @@
 import { ArrowLeftRight, Captions, History, ImageUp, Keyboard, KeyRound, LogOut, Monitor, MonitorSmartphone, Play, Server, ShieldCheck, Trash2, User as UserIcon } from "lucide-react";
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink } from "react-router";
 import { hasCode, isApiError } from "@/api/client";
@@ -16,12 +16,14 @@ import {
 } from "@/api/queries";
 import { Avatar } from "@/components/AccountButton";
 import { Badge } from "@/components/Badge";
+import { deferred } from "@/components/Boundary";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/Dialog";
 import { Field, FormError, TextInput } from "@/components/Field";
 import { Icon } from "@/components/Icon";
 import { LanguageDefaultsFields, NO_LANGUAGES } from "@/components/LanguageDefaultsFields";
 import { Page, Section } from "@/components/Page";
+import { Requested } from "@/components/Requested";
 import { Delayed, SkeletonText } from "@/components/Skeleton";
 import { SpokenLabel } from "@/components/SpokenLabel";
 import { ErrorState } from "@/components/States";
@@ -51,11 +53,11 @@ function useSayFailure() {
   return (text: string, show: (text: string) => void) => (here() ? show(text) : toast({ title: text, tone: "error" }));
 }
 
-const ChangePasswordDialog = lazy(() => import("@/components/ChangePasswordDialog"));
+const ChangePasswordDialog = deferred(() => import("@/components/ChangePasswordDialog"));
 // Two-step sign-in and passkeys: opened once in a while, so its own chunk (with the WebAuthn helper).
-const SecurityPage = lazy(() => import("./Security"));
+const SecurityPage = deferred(() => import("./Security"));
 // Watch history and statistics: their own chunk, with the account strings they use.
-const HistoryPage = lazy(() => import("./History"));
+const HistoryPage = deferred(() => import("./History"));
 
 /**
  * My settings (DESIGN.md §11): anyone's own account and preferences. Preferences save as you
@@ -230,9 +232,9 @@ function ProfilePage() {
         </div>
       </Section>
       {changing && (
-        <Suspense fallback={null}>
+        <Requested onGone={() => setChanging(false)}>
           <ChangePasswordDialog open onOpenChange={setChanging} />
-        </Suspense>
+        </Requested>
       )}
     </Page>
   );

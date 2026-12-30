@@ -9,6 +9,7 @@ import { Button } from "@/components/Button";
 import { Field, Form, FormError, TextInput } from "@/components/Field";
 import { Notice } from "@/components/Notice";
 import { browserName } from "@/lib/browserName";
+import { isChunkError, sayPartMissing } from "@/lib/chunkErrors";
 import { cx } from "@/lib/cx";
 import { errorText, tooManyText } from "@/lib/errors";
 import { useMediaQuery } from "@/lib/useMediaQuery";
@@ -286,8 +287,9 @@ function SecondStep({ challenge, onRestart }: { challenge: MfaChallenge; onResta
 
 /**
  * Sign in with a passkey: on its own (the browser offers this server's passkeys, no username)
- * or as the second step. The WebAuthn helper loads only now. Canceling the browser's prompt
- * just returns to the form.
+ * or as the second step. The WebAuthn helper loads only now: where its code can't be had any more, a
+ * toast says so and offers Reload (DESIGN.md §9). Canceling the browser's prompt just returns to the
+ * form.
  */
 function PasskeyButton({
   mfaToken,
@@ -319,7 +321,8 @@ function PasskeyButton({
       const res = await account.finishPasskeySignIn(ceremony, credential, browserName());
       signedIn(qc, res.user);
     } catch (e) {
-      if (hasCode(e, "mfa_expired")) onMessage(t("auth.mfaExpired"), true);
+      if (isChunkError(e)) sayPartMissing();
+      else if (hasCode(e, "mfa_expired")) onMessage(t("auth.mfaExpired"), true);
       else if (hasCode(e, "passkeys_unavailable")) onMessage(t("auth.passkeysUnavailable"));
       else if (hasCode(e, "no_passkeys")) onMessage(t("auth.noPasskeysHere"));
       else if (hasCode(e, "passkey_failed")) onMessage(t("auth.passkeyFailed"));

@@ -253,16 +253,16 @@ function onBack(e: KeyboardEvent) {
 }
 
 /** A place on the page, which stays the same when the page scrolls. */
-export type PagePoint = { x: number; y: number };
+type PagePoint = { x: number; y: number };
 
 /** The middle of `el`. */
-export function pagePoint(el: HTMLElement): PagePoint {
+function pagePoint(el: HTMLElement): PagePoint {
   const r = el.getBoundingClientRect();
   return { x: r.left + r.width / 2 + window.scrollX, y: r.top + r.height / 2 + window.scrollY };
 }
 
 /** Focuses the control nearest to `at` in the topmost dialog or the page, or <main>. One in `group` comes before any other. */
-export function focusNear(at: PagePoint, group?: HTMLElement | null) {
+function focusNear(at: PagePoint, group?: HTMLElement | null) {
   const scope = scopeOf(null);
   const inGroup = group && scope.contains(group) ? candidates(group) : [];
   let best: HTMLElement | null = null;
@@ -300,20 +300,27 @@ function offsetsOf(el: HTMLElement, at: PagePoint): Map<Element, PagePoint> {
   return offsets;
 }
 
-/** The last element to have focus, where it was when it got it, and what was around it, for recovery. */
-let last: { el: HTMLElement; at: PagePoint; offsets: Map<Element, PagePoint> } | null = null;
 /** What went from the page, what it was in, and what came right before it there. */
 type Removal = { went: Element; parent: Element; before: Element | null };
-/** How the last focused element left: by itself, or with something it was in. */
-let removal: Removal | null = null;
+/**
+ * An element that got the focus, where it was then and what was around it, and how it left since: by
+ * itself, or with something it was in. Whoever keeps one has `noteRemoval` told of every change.
+ */
+export type Place = { el: HTMLElement; at: PagePoint; offsets: Map<Element, PagePoint>; removal: Removal | null };
 
-/** Notes the removal that took the last focused element away. Runs on every change of the page, so it reads no layout. */
-function noteRemoval(changes: MutationRecord[]) {
-  if (!last || last.el.isConnected) return;
+/** The place of `el`, which has just got the focus. */
+export function placeOf(el: HTMLElement): Place {
+  const at = pagePoint(el);
+  return { el, at, offsets: offsetsOf(el, at), removal: null };
+}
+
+/** Notes the removal that took the element of `place` away. Runs on every change of the page, so it reads no layout. */
+export function noteRemoval(place: Place, changes: MutationRecord[]) {
+  if (place.el.isConnected) return;
   for (const { target, removedNodes, previousSibling } of changes)
     for (const went of Array.from(removedNodes))
-      if (went instanceof Element && target instanceof Element && went.contains(last.el))
-        removal = {
+      if (went instanceof Element && target instanceof Element && went.contains(place.el))
+        place.removal = {
           went,
           parent: target,
           before: previousSibling instanceof CharacterData ? previousSibling.previousElementSibling : previousSibling instanceof Element ? previousSibling : null,
@@ -327,11 +334,11 @@ function inFlow(el: Element | null): Element | null {
 }
 
 /**
- * Where the element that went would be. The layout can have moved since it got the focus (a row that
+ * Where an element that went would be. The layout can have moved since it got the focus (a row that
  * arrived above, a shelf scrolled sideways), so this is measured from what is there: what has taken
  * its place, or else what it came after, or what it was in.
  */
-function placeOf({ went, parent, before }: Removal, offsets: Map<Element, PagePoint>): PagePoint | null {
+function wouldBe({ went, parent, before }: Removal, offsets: Map<Element, PagePoint>): PagePoint | null {
   const successor = inFlow(before ? before.nextElementSibling : parent.firstElementChild);
   for (const [mark, as] of [[successor, went], [before, before], [parent, parent]] as const) {
     const offset = as && offsets.get(as);
@@ -341,6 +348,14 @@ function placeOf({ went, parent, before }: Removal, offsets: Map<Element, PagePo
   }
   return null;
 }
+
+/** Focuses the neighbor of an element that is gone. A row or a grid it was in keeps the focus, as it does for the arrow keys. */
+export function focusNeighbor({ at, offsets, removal }: Place) {
+  focusNear((removal && wouldBe(removal, offsets)) ?? at, removal?.parent.closest<HTMLElement>("[data-nav-group]"));
+}
+
+/** The last element to have focus, for recovery. */
+let last: Place | null = null;
 
 function recover() {
   if (!last || last.el.isConnected) return;
@@ -355,10 +370,9 @@ function recover() {
     manual.focus({ preventScroll: true });
     return;
   }
-  const { at, offsets } = last;
+  const place = last;
   last = null;
-  // A row or a grid that is still there keeps the focus, as it does for the arrow keys.
-  focusNear((removal && placeOf(removal, offsets)) ?? at, removal?.parent.closest<HTMLElement>("[data-nav-group]"));
+  focusNeighbor(place);
 }
 
 let installed = false;
@@ -372,17 +386,14 @@ export function initSpatialNav() {
   window.addEventListener("keydown", onBack);
   document.addEventListener("focusin", (e) => {
     const el = e.target as HTMLElement;
-    if (el === document.body) return;
-    const at = pagePoint(el);
-    last = { el, at, offsets: offsetsOf(el, at) };
-    removal = null;
+    if (el !== document.body) last = placeOf(el);
   });
   // Removing the focused element moves focus to <body> without a focus event on old engines.
   // Recovery waits a task, so libraries that put focus back themselves (Radix returning it
   // to a trigger after a menu or dialog closes) go first.
   let pending = false;
   new MutationObserver((changes) => {
-    noteRemoval(changes);
+    if (last) noteRemoval(last, changes);
     if (pending) return;
     pending = true;
     window.setTimeout(() => {

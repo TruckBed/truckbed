@@ -1,5 +1,34 @@
-import { Component, type ReactNode } from "react";
+import { Component, createElement, lazy, type ReactNode } from "react";
+import { useLocation } from "react-router";
 import { isChunkError } from "@/lib/chunkErrors";
+
+/** What a deferred piece's import failed with, and how to have the piece imported again. */
+const retries = new WeakMap<Error, () => void>();
+
+/**
+ * React's `lazy`, for code that is tried again: React keeps a failed import's error for as long as
+ * the page is open. Here the piece is imported anew by the first render that asks for it after a
+ * `Boundary` has shown what stands in its place.
+ */
+export function deferred<P extends object>(load: () => Promise<{ default: (props: P) => ReactNode }>): (props: P) => ReactNode {
+  const attempt = () => {
+    const piece = lazy(() =>
+      load().catch((error: unknown) => {
+        // Several boundaries can show the one failure: the first of them has it forgotten.
+        const forget = () => {
+          if (current === piece) current = attempt();
+        };
+        if (error instanceof Error) retries.set(error, forget);
+        throw error;
+      }),
+    );
+    return piece;
+  };
+  let current = attempt();
+  return function Deferred(props: P) {
+    return createElement(current, props);
+  };
+}
 
 type BoundaryProps = {
   /** A new value tries the children again. */
@@ -19,7 +48,8 @@ export class Boundary extends Component<BoundaryProps, { failed: { error: unknow
     return { failed: { error } };
   }
 
-  override componentDidCatch() {
+  override componentDidCatch(error: unknown) {
+    if (error instanceof Error) retries.get(error)?.();
     this.props.onFailed?.();
   }
 
@@ -35,7 +65,8 @@ export class Boundary extends Component<BoundaryProps, { failed: { error: unknow
 
 /**
  * Around a deferred piece the page works without (DESIGN.md §9): where its code couldn't be
- * loaded, `fallback` shows in its place. Any other error is a page's or the app's to show.
+ * loaded, `fallback` shows in its place, until the viewer goes to another page, which tries again.
+ * Any other error is a page's or the app's to show.
  */
 export function Optional({ fallback = null, onFailed, children }: { fallback?: ReactNode; onFailed?: () => void; children: ReactNode }) {
   const missing = (error: unknown) => {
@@ -43,7 +74,7 @@ export function Optional({ fallback = null, onFailed, children }: { fallback?: R
     return fallback;
   };
   return (
-    <Boundary fallback={missing} onFailed={onFailed}>
+    <Boundary resetKey={useLocation().key} fallback={missing} onFailed={onFailed}>
       {children}
     </Boundary>
   );

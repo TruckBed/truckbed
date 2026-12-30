@@ -2,7 +2,7 @@ import type { FilterGroup, GenreSection, GroupBy, ItemSummary, LibraryFilters, L
 import { useQueries } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDownNarrowWide, ArrowUpNarrowWide, BookmarkPlus, Check, CircleAlert, Ellipsis, LayoutGrid, List, Search, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
@@ -18,6 +18,7 @@ import {
   useViews,
 } from "@/api/queries";
 import { Chip, MenuChip } from "@/components/Badge";
+import { deferred } from "@/components/Boundary";
 import { Button, IconButton } from "@/components/Button";
 import { DataTable, type Column } from "@/components/DataTable";
 import { TextInput } from "@/components/Field";
@@ -25,6 +26,7 @@ import { Icon } from "@/components/Icon";
 import { MediaCard } from "@/components/MediaCard";
 import { Menu, MenuCheckboxItem, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "@/components/Menu";
 import { Page } from "@/components/Page";
+import { Requested } from "@/components/Requested";
 import { Select } from "@/components/Select";
 import { Delayed, Skeleton } from "@/components/Skeleton";
 import { EmptyState, ErrorState, NotFound } from "@/components/States";
@@ -67,7 +69,7 @@ import grid from "./Grid.module.css";
 import s from "./Library.module.css";
 
 // Loads once something is selected (DESIGN.md §10 multi-select).
-const BulkBar = lazy(() => import("@/components/BulkBar"));
+const BulkBar = deferred(() => import("@/components/BulkBar"));
 
 const DEFAULT_COLUMNS = ["title", "year", "runtime", "rating", "resolution", "codec", "size", "added", "watched"];
 
@@ -317,19 +319,19 @@ function LibraryPage({ id }: { id: number }) {
         onMore={() => setUrl({ more: moreOpen ? null : "1" })}
       />
       {moreOpen && (
-        <Suspense fallback={null}>
+        <Requested onGone={() => setUrl({ more: null })}>
           <FilterBuilder value={view.filter} onChange={setFilter} options={filterOptions} onClose={() => setUrl({ more: null })} />
-        </Suspense>
+        </Requested>
       )}
       {naming && (
-        <Suspense fallback={null}>
+        <Requested onGone={() => setNaming(null)}>
           <SmartViewDialog
             mode={naming === "rename" ? "rename" : "create"}
             initialName={naming === "rename" && smart ? smart.name : naming === "copy" && smart ? t("views.copyName", { name: smart.name }) : ""}
             onSubmit={saveSmart}
             onClose={() => setNaming(null)}
           />
-        </Suspense>
+        </Requested>
       )}
       <PullToRefresh />
       <Items
@@ -349,8 +351,8 @@ function LibraryPage({ id }: { id: number }) {
 
 const GROUPS: GroupBy[] = ["none", "genre"];
 
-const FilterBuilder = lazy(() => import("@/components/FilterBuilder"));
-const SmartViewDialog = lazy(() => import("@/components/SmartViewDialog"));
+const FilterBuilder = deferred(() => import("@/components/FilterBuilder"));
+const SmartViewDialog = deferred(() => import("@/components/SmartViewDialog"));
 
 const emptyFilters = (): LibraryFilters => ({
   played: null,
@@ -730,10 +732,11 @@ function SelectionBar({ onHeight, ...props }: SelectionBarProps & { onHeight: (p
   if (!useSelecting(props.selection)) return null;
   return (
     <div ref={around}>
-      <Suspense fallback={null}>
+      {/* Without the bar there is nothing to do with a selection, so it goes too. */}
+      <Requested onGone={() => props.selection.clear()}>
         <BulkBar {...props} />
         <BarHeight around={around} onHeight={onHeight} />
-      </Suspense>
+      </Requested>
     </div>
   );
 }
