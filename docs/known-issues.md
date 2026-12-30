@@ -16,10 +16,6 @@ Plans and status are in [`roadmap.md`](roadmap.md).
 - **RUST-095** (`crates/plugin-host/src/lib.rs`). Read in the code, not run: a scheduled plugin task that a settings save stops counts as run until its next interval.
 - **RUST-096** (`crates/server/src/startup.rs`). Read in the code, not run: two servers that share `plugins.directory` aren't noticed, and removing a plugin on one deletes the other's file.
 
-### Web UI logic (API hooks, player, platform, tooling)
-
-**Smaller**
-
 ### Web UI screens (components, CSS, copy, accessibility)
 
 **Smaller**
