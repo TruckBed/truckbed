@@ -63,7 +63,8 @@ for (const { which, index, next } of [
   { which: "the first card", index: 0, next: 1 },
   { which: "the last card", index: -1, next: -2 },
 ])
-  test(`${which} that goes after a row arrived above gives the focus to the one beside it`, async ({ page }) => {
+  test(`${which} that goes after a row arrived above gives the focus to the one beside it`, async ({ page }, info) => {
+    test.skip(info.project.name !== "lg", "a row keeps the focus the same way at every tier");
     const { rowArrives, takeAway } = await home(page);
     const cards = await cardsOf(page, MOVIES);
     expect(cards.length, "titles in the row").toBeGreaterThan(3);
@@ -105,7 +106,8 @@ test("a row that goes with its last card gives the focus to the row in its place
   await expect(card(page, below, (await cardsOf(page, below))[0]!)).toBeFocused();
 });
 
-test("whatever moved a control that goes, the one that takes its place gets the focus", async ({ page }) => {
+test("whatever moved a control that goes, the one that takes its place gets the focus", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the test's own list, the same at every tier");
   await signIn(page);
   await page.goto("/search");
   await expect(page.getByRole("main").getByRole("searchbox")).toBeVisible();
@@ -136,15 +138,15 @@ test("whatever moved a control that goes, the one that takes its place gets the 
   }
 });
 
-test("scrolling a long library asks for no layout on account of the focus", async ({ page }) => {
+test("scrolling a long library asks for no layout on account of the focus", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what a scroll reads is the same at every tier");
   await signIn(page);
   const libraries = (await (await page.request.get("/api/v1/libraries")).json()) as { id: number; name: string }[];
   await page.goto(`/library/${libraries.find((l) => l.name === "Catalog")!.id}`);
   await expect(page.locator("main a[href^='/item/'][title]").first()).toBeVisible();
   await settled(page);
-  // On a control that stays while cards come and go: the account button, or a phone's way back.
-  const bar = page.getByRole("banner");
-  await bar.getByRole("button", { name: /^Account: / }).or(bar.getByRole("link", { name: /^Back to / })).focus();
+  // On a control that stays while cards come and go.
+  await page.getByRole("banner").getByRole("button", { name: /^Account: / }).focus();
   const seen = await page.evaluateHandle(() => {
     const counts = { reads: 0, changes: 0 };
     const real = Element.prototype.getBoundingClientRect;

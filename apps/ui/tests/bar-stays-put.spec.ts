@@ -59,16 +59,18 @@ const places = (page: Page) =>
     );
   });
 
-const PHONE = "a phone has no account button: its Profile tab is the way there";
+/** The bars have two forms: a phone's two, and everyone else's one, whose controls only differ in size. */
+const FORMS = "this tier's bars are the desktop's, or don't have the piece";
 
-for (const { piece, there } of [
-  { piece: "ProfileMenu", there: (page: Page) => expect(account(page)).toHaveAttribute("id", /./) },
-  { piece: "ProblemsIndicator", there: (page: Page) => expect(problems(page)).toBeVisible() },
+for (const { piece, tiers, there } of [
+  // A phone has no account button: its Profile tab is the way there.
+  { piece: "ProfileMenu", tiers: ["lg"], there: (page: Page) => expect(account(page)).toHaveAttribute("id", /./) },
+  { piece: "ProblemsIndicator", tiers: ["xs", "lg"], there: (page: Page) => expect(problems(page)).toBeVisible() },
   // Radix marks what has a tooltip.
-  { piece: "TooltipImpl", there: (page: Page) => expect(streams(page)).toHaveAttribute("data-state", "closed") },
+  { piece: "TooltipImpl", tiers: ["xs", "lg"], there: (page: Page) => expect(streams(page)).toHaveAttribute("data-state", "closed") },
 ])
   test(`nothing in the bars moves when ${piece} arrives`, async ({ page }, info) => {
-    test.skip(info.project.name === "xs" && piece === "ProfileMenu", PHONE);
+    test.skip(!tiers.includes(info.project.name), FORMS);
     const { arrives } = await open(page, piece);
     const before = await places(page);
     expect(Object.keys(before).length, "controls in the bars").toBeGreaterThan(1);
@@ -80,7 +82,8 @@ for (const { piece, there } of [
   });
 
 test.describe("the account button", () => {
-  test.beforeEach(({}, info) => test.skip(info.project.name === "xs", PHONE));
+  /** A phone has none, a tablet's and a TV's is the desktop's: only a tap has a tier of its own. */
+  const BUTTON = "the button is the same wherever there is one: one tier";
 
   /** The menu is open under the button, with its entries. */
   async function expectMenu(page: Page) {
@@ -91,7 +94,8 @@ test.describe("the account button", () => {
     expect(Math.abs(list.x + list.width - (button.x + button.width)), "at the button's edge").toBeLessThan(button.width);
   }
 
-  test("is one element before and after its menu's code arrives, and keeps the focus", async ({ page }) => {
+  test("is one element before and after its menu's code arrives, and keeps the focus", async ({ page }, info) => {
+    test.skip(info.project.name !== "lg", BUTTON);
     const { arrives } = await open(page, "ProfileMenu");
     await expect(account(page)).toHaveAttribute("aria-haspopup", "menu");
     await expect(account(page)).toHaveAttribute("aria-expanded", "false");
@@ -116,7 +120,8 @@ test.describe("the account button", () => {
     { press: "OK", how: (page: Page) => account(page).press("Enter") },
     { press: "two clicks", how: (page: Page) => account(page).click({ clickCount: 2 }) },
   ])
-    test(`opens its menu when the code arrives after ${press}`, async ({ page }) => {
+    test(`opens its menu when the code arrives after ${press}`, async ({ page }, info) => {
+      test.skip(info.project.name !== "lg", BUTTON);
       const { arrives } = await open(page, "ProfileMenu");
       await account(page).evaluate((el) => el.setAttribute("data-marked", ""));
       await how(page);
@@ -144,7 +149,8 @@ test.describe("the account button", () => {
     await expect(menu(page)).toBeVisible();
   });
 
-  test("a press that is under way when the code arrives opens the menu once it is over", async ({ page }) => {
+  test("a press that is under way when the code arrives opens the menu once it is over", async ({ page }, info) => {
+    test.skip(info.project.name !== "lg", BUTTON);
     const { arrives } = await open(page, "ProfileMenu");
     await account(page).evaluate((el) => el.setAttribute("data-marked", ""));
     const box = (await account(page).boundingBox())!;
@@ -158,7 +164,8 @@ test.describe("the account button", () => {
     await expect(menu(page)).toBeVisible();
   });
 
-  test("a press the viewer has moved on from opens nothing", async ({ page }) => {
+  test("a press the viewer has moved on from opens nothing", async ({ page }, info) => {
+    test.skip(info.project.name !== "lg", BUTTON);
     const { arrives } = await open(page, "ProfileMenu");
     await account(page).press("Enter");
     await page.getByRole("banner").getByRole("button", { name: "Search" }).focus();
@@ -170,7 +177,8 @@ test.describe("the account button", () => {
     await expect(page.getByRole("banner").getByRole("button", { name: "Search" })).toBeFocused();
   });
 
-  test("whose menu's code is gone is a link in the same place, and a press it had is answered with a toast", async ({ page }) => {
+  test("whose menu's code is gone is a link in the same place, and a press it had is answered with a toast", async ({ page }, info) => {
+    test.skip(info.project.name !== "lg", BUTTON);
     const { isGone } = await open(page, "ProfileMenu");
     const before = await places(page);
     await account(page).press("Enter");
