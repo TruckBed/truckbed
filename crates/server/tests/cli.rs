@@ -1282,46 +1282,64 @@ fn prune_removes_what_nothing_leads_to_and_refuses_a_library_that_is_not_there()
     assert_eq!(check.status.code(), Some(0), "{}", said(&check));
 }
 
-/// Fetches everything a started playback offers: its master playlist, and each rendition's
-/// playlist, init segment and segments. Every one has to answer 200 with something in it.
-/// Returns how many renditions it has and how many requests that took.
-fn fetch_all(server: &Running, info: &Value, what: &str) -> (usize, usize) {
-    let get = |path: &str| {
-        let (status, body) = server.fetch(path);
-        let text = || String::from_utf8_lossy(&body).into_owned();
-        assert_eq!(status, 200, "{path} of {what}: {}", text());
-        assert!(!body.is_empty(), "{path} of {what} is empty");
-        body
-    };
-    let text = |path: &str| String::from_utf8_lossy(&get(path)).into_owned();
-    let session = info["sessionId"].as_str().unwrap();
-    let master = text(info["url"].as_str().unwrap());
-    let renditions = master.lines().map(str::trim);
-    let renditions: Vec<&str> = renditions
-        .filter_map(|line| line.strip_suffix("/index.m3u8"))
-        .collect();
+/// Fetches a file of a started playback, which has to answer 200 with something in it.
+fn fetch_file(server: &Running, path: &str, what: &str) -> Vec<u8> {
+    let (status, body) = server.fetch(path);
+    let text = || String::from_utf8_lossy(&body).into_owned();
+    assert_eq!(status, 200, "{path} of {what}: {}", text());
+    assert!(!body.is_empty(), "{path} of {what} is empty");
+    body
+}
+
+/// The renditions a started playback offers, read from its master playlist: the id of each,
+/// and the line that describes it there.
+fn offered(server: &Running, info: &Value, what: &str) -> Vec<(String, String)> {
+    let master = fetch_file(server, info["url"].as_str().unwrap(), what);
+    let master = String::from_utf8_lossy(&master);
+    let lines: Vec<&str> = master.lines().map(str::trim).collect();
+    let renditions = lines.windows(2).filter_map(|pair| {
+        let id = pair[1].strip_suffix("/index.m3u8")?;
+        Some((id.to_owned(), pair[0].to_owned()))
+    });
+    let renditions: Vec<(String, String)> = renditions.collect();
     assert!(!renditions.is_empty(), "{what}: {master}");
-    let mut requests = 1;
-    for rendition in &renditions {
-        let folder = format!("/api/v1/playback/{session}/{rendition}");
-        let playlist = text(&format!("{folder}/index.m3u8"));
-        let segments = playlist.lines().map(str::trim);
-        let segments: Vec<&str> = segments.filter(|line| line.ends_with(".m4s")).collect();
-        assert!(!segments.is_empty(), "{what}: {playlist}");
-        get(&format!("{folder}/init.mp4"));
-        for segment in &segments {
-            get(&format!("{folder}/{segment}"));
-        }
-        requests += 2 + segments.len();
+    renditions
+}
+
+/// Downloads a rendition of a started playback in full: its playlist, its init segment and
+/// every segment the playlist names. Returns a hash of all their bytes, and how many requests
+/// that took.
+fn download(server: &Running, info: &Value, rendition: &str, what: &str) -> (u64, usize) {
+    use std::hash::{Hash, Hasher};
+
+    let session = info["sessionId"].as_str().unwrap();
+    let folder = format!("/api/v1/playback/{session}/{rendition}");
+    let get = |file: &str| fetch_file(server, &format!("{folder}/{file}"), what);
+    let playlist = get("index.m3u8");
+    let mut bytes = std::hash::DefaultHasher::new();
+    playlist.hash(&mut bytes);
+    let playlist = String::from_utf8_lossy(&playlist);
+    let segments = playlist.lines().map(str::trim);
+    let segments: Vec<&str> = segments.filter(|line| line.ends_with(".m4s")).collect();
+    assert!(!segments.is_empty(), "{what}: {playlist}");
+    get("init.mp4").hash(&mut bytes);
+    for segment in &segments {
+        get(segment).hash(&mut bytes);
     }
-    (renditions.len(), requests)
+    (bytes.finish(), 2 + segments.len())
 }
 
 /// `prepare` and a playback have to describe a rendition alike, down to each ffmpeg argument
 /// and segment cut: a folder is found only under the name both give it. So a store is filled
 /// by the command, and a server that scanned the same folder, converts nothing and has no
 /// ffmpeg is asked for every request shape the command made it for. One value that differs
-/// between the two sides leaves a rendition unfound, and its playback refused.
+/// between the two sides leaves a rendition unfound: its playback is refused, or offers one
+/// quality less.
+///
+/// The server looks a playback's renditions up in the store when it starts, and the master
+/// playlist lists those it found. So each shape starts a playback and reads that list, and a
+/// rendition is downloaded in full only where it is met first. At the end every folder
+/// `prepare` made has to have been downloaded.
 #[test]
 #[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
 fn every_request_shape_plays_from_what_prepare_made() {
@@ -1375,6 +1393,10 @@ fn every_request_shape_plays_from_what_prepare_made() {
     let (mut asked, mut requests, mut session) = (0, 0, None::<String>);
     let mut modes = std::collections::BTreeMap::<String, usize>::new();
     let (mut switching, mut drawn, mut tracks) = (0, 0, 0);
+    // The renditions met so far, as far as a client can tell them apart, and the ids of those
+    // downloaded, by a hash of their bytes.
+    let mut met = std::collections::HashSet::new();
+    let mut downloaded = std::collections::BTreeMap::<u64, String>::new();
     for (file, shapes) in found.iter().zip(&shapes) {
         let path = file.path.to_str().unwrap();
         let (title, _) = titles
@@ -1410,24 +1432,44 @@ fn every_request_shape_plays_from_what_prepare_made() {
             if mode == "direct" {
                 continue;
             }
-            let (renditions, fetched) = fetch_all(&server, &info, &what);
-            requests += fetched;
-            switching += usize::from(renditions > 1);
+            let renditions = offered(&server, &info, &what);
+            requests += 1;
+            switching += usize::from(renditions.len() > 1);
+            for (id, described) in renditions {
+                // The mode is part of it: below a copied video, a rendition of the same id is
+                // cut where the copy is, and has a folder of its own.
+                if !met.insert((*title, mode.to_owned(), id.clone(), described)) {
+                    continue;
+                }
+                let (bytes, fetched) = download(&server, &info, &id, &what);
+                requests += fetched;
+                downloaded.insert(bytes, id);
+            }
         }
     }
     if let Some(session) = &session {
         let (status, _) = server.request("DELETE", &format!("/playback/{session}"), None);
         assert_eq!(status, 204);
     }
+    // Every folder was downloaded. One the server never finds may only make ladders shorter,
+    // and of two that look alike in `met` only one is read: nothing else notices either.
+    let folders: Vec<&String> = made.iter().map(|line| &line[1]).collect();
+    assert_eq!(
+        downloaded.len(),
+        folders.len(),
+        "`prepare` made {folders:#?}, and the server gave {:#?}",
+        downloaded.values()
+    );
     // The proof covered each kind of playback, not only the file as it is.
     assert!(modes.get("transcode").is_some_and(|n| *n > 0), "{modes:?}");
     assert!(modes.get("remux").is_some_and(|n| *n > 0), "{modes:?}");
     assert!(switching > 0 && drawn > 0 && tracks > 0);
     eprintln!(
         "{} folders made in {prepared:.1?}; {asked} playbacks ({modes:?}; {switching} with \
-         qualities to switch between, {drawn} with a subtitle drawn in), {requests} playlists \
-         and segments, {:.1?} in all",
+         qualities to switch between, {drawn} with a subtitle drawn in), {} renditions \
+         downloaded, {requests} playlists and segments, {:.1?} in all",
         made.len(),
+        met.len(),
         started.elapsed()
     );
 }
