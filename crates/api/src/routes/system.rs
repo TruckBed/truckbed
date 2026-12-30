@@ -23,8 +23,9 @@ use truckbed_library::scan::{MISSING_GRACE_DAYS, folder_available};
 use utoipa::IntoParams;
 
 use crate::dto::{LogParams, Problem, Severity};
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Query};
+use crate::routes::settings::broken_config;
 use crate::routes::{libraries, playback};
 use crate::state::{AnyArea, AppState, CurrentUser, LogsArea};
 
@@ -177,12 +178,26 @@ pub async fn problems(
     if let Some(s) = &state.settings {
         let registry = s.registry.clone();
         let path = s.config_file.clone();
-        let saved = tokio::task::spawn_blocking(move || registry.load(Some(&path))).await;
-        if let Ok(Ok(saved)) = saved
-            && s.registry
-                .restart_pending(&saved.settings.to_json(), &s.running)
-        {
-            out.push(Problem::new("restart_required", Severity::Warning));
+        let loaded = tokio::task::spawn_blocking(move || registry.load(Some(&path)))
+            .await
+            .map_err(ApiError::internal)?;
+        match loaded {
+            Ok(saved) => {
+                let saved = saved.settings.to_json();
+                if s.registry.restart_pending(&saved, &s.running) {
+                    out.push(Problem::new("restart_required", Severity::Warning));
+                }
+            }
+            // Not logged: clients ask for this list again and again, and an error in the log is
+            // a problem on it.
+            Err(e) => {
+                let file = s.config_file.display().to_string();
+                let problem = Problem::new("config_unreadable", Severity::Error);
+                out.push(Problem {
+                    detail: broken_config(&e),
+                    ..problem.param("file", file)
+                });
+            }
         }
     }
 

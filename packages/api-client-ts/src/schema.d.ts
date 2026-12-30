@@ -4688,10 +4688,12 @@ export interface components {
              *     `library_folders_overlap`, `scan_failures`, `library_titles_missing`,
              *     `errors_logged`, `restart_required`, `email_links_unavailable`, `plugins_unavailable`,
              *     `plugin_needs_approval`, `plugin_misconfigured`, `plugin_stopped`, `plugin_file_invalid`,
-             *     `notification_failing`, `setting_fallback` (the server started with a setting's
-             *     default), `setting_unknown` (it started without a key that names no setting; `place` is
-             *     the file or the environment variable it is in). New codes may be added; show a generic
-             *     text for unknown ones.
+             *     `notification_failing`, `config_unreadable` (the config `file` is broken, so settings
+             *     can't be read or saved and the server wouldn't start with it; `detail` says where, when
+             *     it's known), `setting_fallback` (the server started with a setting's default),
+             *     `setting_unknown` (it started without a key that names no setting; `place` is the file or
+             *     the environment variable it is in). New codes may be added; show a generic text for
+             *     unknown ones.
              */
             code: string;
             detail?: string | null;
