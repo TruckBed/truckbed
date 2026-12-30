@@ -4,7 +4,9 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -492,6 +494,20 @@ pub async fn wait_for<T>(
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+}
+
+/// Sends `request` and goes away, as a client that hangs up, as soon as `done` says a step of
+/// it is made: the server drops the handler there and never runs it on.
+pub async fn hang_up_once(done: impl Fn() -> bool, request: impl Future<Output = Resp>) {
+    let mut request = pin!(request);
+    std::future::poll_fn(|cx| {
+        if done() {
+            return Poll::Ready(());
+        }
+        let answer = request.as_mut().poll(cx);
+        answer.map(|r| panic!("answered before it was dropped: {}", r.text()))
+    })
+    .await;
 }
 
 /// Opens the caller's event stream and returns its body, positioned after `ready`.

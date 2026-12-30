@@ -2,11 +2,13 @@
 //! tables take `manage_plugins` and are checked and logged like a plugin's own settings page,
 //! and the saved email password goes only to the mail server it was entered for.
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::common::{Harness, Resp};
+use crate::common::{Harness, Resp, hang_up_once, wait_for};
 use crate::settings_areas::{AREAS, harness, holder, refused, registry};
 
 const IMPORT: &str = "/api/v1/settings/import";
@@ -349,4 +351,39 @@ async fn a_broken_config_file_is_the_servers_error_and_says_where() {
     assert_eq!(view["values"]["library"]["value"], 1);
     let export = h.get(EXPORT, Some(&admin)).await;
     assert_eq!(export.status, StatusCode::OK, "{}", export.text());
+}
+
+/// A client that goes away once its change is in the config file: the change is in the settings
+/// history and in effect all the same, whether a section was saved or a file imported.
+#[tokio::test]
+async fn a_change_whose_client_goes_away_is_not_half_made() {
+    let h = harness().await;
+    let admin = h.admin().await;
+    let is_whole = async |host: &str, logged: usize| {
+        let whole = async || {
+            let (entries, smtp) = (entries(&h, &admin).await, h.state.accounts.policy().smtp);
+            let runs_with = smtp.map(|s| s.host);
+            if entries == logged && runs_with.as_deref() == Some(host) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{entries} entries in the history, and the server runs with {runs_with:?}"
+                ))
+            }
+        };
+        wait_for("the change to be whole", Duration::from_secs(5), whole).await;
+    };
+
+    let save = h.put(
+        "/api/v1/settings/email",
+        Some(&admin),
+        json!({"smtp_host": "saved.example.com"}),
+    );
+    hang_up_once(|| saved(&h).contains("saved.example.com"), save).await;
+    is_whole("saved.example.com", 1).await;
+
+    let file = "[email]\nsmtp_host = \"imported.example.com\"\n";
+    let imported = || saved(&h).contains("imported.example.com");
+    hang_up_once(imported, import(&h, &admin, file)).await;
+    is_whole("imported.example.com", 2).await;
 }

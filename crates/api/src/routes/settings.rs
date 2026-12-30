@@ -20,7 +20,7 @@ use truckbed_db::audit::AuditAction;
 use truckbed_db::users::User;
 use truckbed_settings::{SettingChange, SettingsRegistry};
 
-use super::plugins;
+use super::{plugins, to_its_end};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path, Query};
 use crate::state::{
@@ -436,8 +436,20 @@ pub async fn put_section(
     headers: HeaderMap,
     Json(values): Json<Map<String, Value>>,
 ) -> ApiResult<Json<SettingsView>> {
-    let s = admin(&state)?;
-    reject_env_overrides(s, &format!("{section}."), &values)?;
+    reject_env_overrides(admin(&state)?, &format!("{section}."), &values)?;
+    let saved = async move { save_section(&state, &user, section, &headers, values).await };
+    to_its_end(saved).await.map(Json)
+}
+
+/// Saves what [`put_section`] was sent, puts it into effect and records the change.
+async fn save_section(
+    state: &AppState,
+    user: &CurrentUser,
+    section: String,
+    headers: &HeaderMap,
+    values: Map<String, Value>,
+) -> ApiResult<SettingsView> {
+    let s = admin(state)?;
     let _guard = s.write_lock.lock().await;
     let before = load_saved(s).await?;
     if headers.contains_key(header::IF_MATCH) {
@@ -445,7 +457,7 @@ pub async fn put_section(
         let current = versions
             .get(&section)
             .ok_or_else(|| ApiError::not_found("settings section"))?;
-        check_if_match(&headers, current, &section)?;
+        check_if_match(headers, current, &section)?;
     }
     let path = s.config_file.clone();
     let registry = s.registry.clone();
@@ -454,11 +466,10 @@ pub async fn put_section(
             .await
             .map_err(ApiError::internal)?
             .map_err(invalid)?;
-    apply_live(&state, s, &saved.settings);
+    apply_live(state, s, &saved.settings);
     let changes = s.registry.diff(&before, &saved.settings);
-    audit(&state, s, &user, AuditAction::Save, &changes).await?;
-    let scope = Scope::of(&user.user);
-    Ok(Json(view(&state, s, &saved.settings, scope).await?))
+    audit(state, s, user, AuditAction::Save, &changes).await?;
+    view(state, s, &saved.settings, Scope::of(&user.user)).await
 }
 
 /// Recent changes to the server settings, newest first: who changed what, and when. Needs a
@@ -621,10 +632,22 @@ pub async fn import(
     }
     let file = s.registry.read_import(&req.toml).map_err(invalid)?;
     check_import(s, &user.user, &file)?;
+    let imported = async move { save_import(&state, &user, file).await };
+    to_its_end(imported).await.map(Json)
+}
+
+/// Saves the `file` that [`import`] read and checked, puts it into effect and records the
+/// changes.
+async fn save_import(
+    state: &AppState,
+    user: &CurrentUser,
+    file: BTreeMap<String, Map<String, Value>>,
+) -> ApiResult<SettingsView> {
+    let s = admin(state)?;
     let _guard = s.write_lock.lock().await;
     let before = load_saved(s).await?;
     let ids = file.get(plugins::TABLE).into_iter().flat_map(Map::keys);
-    let tables = plugins::ImportedTables::new(&state, s, ids).await?;
+    let tables = plugins::ImportedTables::new(state, s, ids).await?;
     let path = s.config_file.clone();
     let registry = s.registry.clone();
     let (saved, tables) = tokio::task::spawn_blocking(move || {
@@ -639,12 +662,11 @@ pub async fn import(
     .await
     .map_err(ApiError::internal)?
     .map_err(invalid)?;
-    apply_live(&state, s, &saved.settings);
+    apply_live(state, s, &saved.settings);
     let mut changes = s.registry.diff(&before, &saved.settings);
-    changes.extend(tables.apply(&state, s).await?);
-    audit(&state, s, &user, AuditAction::Import, &changes).await?;
-    let scope = Scope::of(&user.user);
-    Ok(Json(view(&state, s, &saved.settings, scope).await?))
+    changes.extend(tables.apply(state, s).await?);
+    audit(state, s, user, AuditAction::Import, &changes).await?;
+    view(state, s, &saved.settings, Scope::of(&user.user)).await
 }
 
 /// Restarts the server, to apply settings that need it. Open connections get the shutdown

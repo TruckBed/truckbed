@@ -4,10 +4,9 @@
 //! built plugins.
 
 use std::path::PathBuf;
-use std::task::Poll;
 use std::time::Duration;
 
-use crate::common::{Harness, Resp, wait_for};
+use crate::common::{Harness, Resp, hang_up_once, wait_for};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
 use serde_json::{Value, json};
@@ -912,18 +911,8 @@ async fn a_dropped_settings_save_is_not_half_made() {
         let config = std::fs::read_to_string(&h.config_file).unwrap_or_default();
         config.contains("count = 7")
     };
-    {
-        let uri = "/api/v1/plugins/probe/settings";
-        let mut save = std::pin::pin!(h.put(uri, Some(&admin), json!({"count": 7})));
-        std::future::poll_fn(|cx| {
-            if in_the_file() {
-                return Poll::Ready(());
-            }
-            let answer = save.as_mut().poll(cx);
-            answer.map(|r| panic!("answered before it was dropped: {}", r.text()))
-        })
-        .await;
-    }
+    let uri = "/api/v1/plugins/probe/settings";
+    hang_up_once(in_the_file, h.put(uri, Some(&admin), json!({"count": 7}))).await;
     let host = h.state.plugins.as_ref().unwrap();
     wait_for("the save to be whole", Duration::from_secs(5), async || {
         let history = truckbed_db::audit::list(&h.state.db, 10, None).await;

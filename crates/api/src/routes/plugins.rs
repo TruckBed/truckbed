@@ -21,6 +21,7 @@ use truckbed_plugin_host::{
 use utoipa::ToSchema;
 
 use super::settings::{check_if_match, record_changes, reject_env_overrides};
+use super::to_its_end;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Bytes, Json, Path};
 use crate::state::{AppState, CurrentUser, ManagePlugins};
@@ -716,12 +717,8 @@ pub async fn put_plugin_settings(
         .settings_schema(&id)
         .ok_or_else(|| ApiError::not_found("plugin"))?;
     reject_env_overrides(settings_admin(&state)?, &format!("{TABLE}.{id}."), &values)?;
-    // In a task of its own: once the file is written, the history and the running plugin follow
-    // also when the client goes away.
-    tokio::spawn(async move { save_settings(&state, &user, &id, schema, &headers, values).await })
-        .await
-        .map_err(ApiError::internal)?
-        .map(Json)
+    let saved = async move { save_settings(&state, &user, &id, schema, &headers, values).await };
+    to_its_end(saved).await.map(Json)
 }
 
 /// Saves what [`put_plugin_settings`] was sent, records the change and restarts the plugin with
