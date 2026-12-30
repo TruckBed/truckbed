@@ -14,7 +14,7 @@ import {
   User as UserIcon,
   type LucideIcon,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, NavigationType, NavLink, useLocation, useNavigate, useNavigationType } from "react-router";
 import { usePluginPages } from "@/api/extensions";
@@ -32,7 +32,7 @@ import { platform } from "@/platform";
 import type { ShellTab, ShellTabBar } from "@/platform/bridge";
 import { AccountButton } from "./AccountButton";
 import { Badge } from "./Badge";
-import { Optional } from "./Boundary";
+import { deferred, Optional } from "./Boundary";
 import { IconButton } from "./Button";
 import { Icon } from "./Icon";
 import s from "./AppShell.module.css";
@@ -42,11 +42,11 @@ import { Tooltip } from "./Tooltip";
 
 // Secondary to first paint: the problems indicator (Radix popover, for any settings area) and the
 // live event stream load after the shell.
-const ProblemsIndicator = lazy(() => import("./ProblemsIndicator").then((m) => ({ default: m.ProblemsIndicator })));
-const LiveEvents = lazy(() => import("./LiveEvents"));
+const ProblemsIndicator = deferred(async () => ({ default: (await import("./ProblemsIndicator")).ProblemsIndicator }));
+const LiveEvents = deferred(() => import("./LiveEvents"));
 // The command palette and the shortcut cheat sheet load on first use (DESIGN.md §10).
-const CommandPalette = lazy(() => import("./CommandPalette"));
-const ShortcutSheet = lazy(() => import("./ShortcutSheet"));
+const CommandPalette = deferred(() => import("./CommandPalette"));
+const ShortcutSheet = deferred(() => import("./ShortcutSheet"));
 
 /** The phone Libraries tab covers the libraries, playlists and plugin pages, which phones reach through it. */
 const inLibraries = (path: string) =>

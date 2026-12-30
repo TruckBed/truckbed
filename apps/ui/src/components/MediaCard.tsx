@@ -1,6 +1,6 @@
 import type { ItemSummary } from "@truckbed/api-client";
 import { Check, Ellipsis, Play } from "lucide-react";
-import { lazy, useContext, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { useContext, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { usePreferences, useRefreshItem } from "@/api/queries";
@@ -15,6 +15,7 @@ import { SelectionContext, useIsSelected, useSelecting } from "@/lib/selection";
 import { isTv } from "@/lib/tv";
 import { isWatched, useWatchedToggle } from "@/lib/useWatchedToggle";
 import { Artwork, type ArtShape } from "./Artwork";
+import { deferred } from "./Boundary";
 import { Icon } from "./Icon";
 import shared from "@/styles/shared.module.css";
 import s from "./MediaCard.module.css";
@@ -24,7 +25,7 @@ import { Requested } from "./Requested";
 import { toast } from "./Toast";
 
 // The add-to-playlist picker loads when a menu opens it.
-const AddToPlaylist = lazy(() => import("./AddToPlaylist"));
+const AddToPlaylist = deferred(() => import("./AddToPlaylist"));
 
 /** Fraction watched, for the progress bar (0 when unstarted or finished). */
 export function progressOf(item: Pick<ItemSummary, "userData" | "runtimeMs">): number {

@@ -1,12 +1,13 @@
 import { itemImageUrl, type ChildItem, type ItemDetail, type ItemSummary, type MediaFile } from "@truckbed/api-client";
 import { Check, ChevronDown, Ellipsis, Play } from "lucide-react";
-import { lazy, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { isApiError } from "@/api/client";
 import { useChildren, useItem, usePreferences, useRefreshItem, useSimilar, useUpdatePreferences } from "@/api/queries";
 import { useNextEpisode } from "@/api/seriesPlayback";
 import { Artwork } from "@/components/Artwork";
+import { deferred } from "@/components/Boundary";
 import { Button, IconButton } from "@/components/Button";
 import { Icon } from "@/components/Icon";
 import { MediaCard, ProgressBar, progressOf } from "@/components/MediaCard";
@@ -31,8 +32,8 @@ import { isWatched, useWatchedToggle } from "@/lib/useWatchedToggle";
 import { bestVersion, versionLabels } from "@/lib/versions";
 import s from "./Item.module.css";
 
-const AddToPlaylist = lazy(() => import("@/components/AddToPlaylist"));
-const FixMatch = lazy(() => import("@/components/FixMatch"));
+const AddToPlaylist = deferred(() => import("@/components/AddToPlaylist"));
+const FixMatch = deferred(() => import("@/components/FixMatch"));
 
 /** Details page (DESIGN.md §7.4): movie, series or episode. Seasons redirect to their series. */
 export default function Item({ id }: { id: number }) {

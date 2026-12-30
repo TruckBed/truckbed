@@ -1,9 +1,9 @@
 import type { HardwareInfo } from "@truckbed/api-client";
 import { Activity, Bell, ChartColumn, Cpu, FolderCog, Info, MonitorPlay, Network, Palette, Puzzle, ScrollText, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
-import { lazy } from "react";
 import { useTranslation } from "react-i18next";
 import { useHardware, useSettings } from "@/api/queries";
 import { Badge } from "@/components/Badge";
+import { deferred } from "@/components/Boundary";
 import { Facts } from "@/components/Facts";
 import { ErrorState } from "@/components/States";
 import { TestEmailButton } from "@/components/TestEmail";
@@ -17,16 +17,16 @@ import { SettingsForm } from "./SettingsForm";
 import s from "./Settings.module.css";
 import "@/i18n/admin";
 
-const AdminLibraries = lazy(() => import("@/routes/admin/AdminLibraries"));
-const AdminUsers = lazy(() => import("@/routes/admin/AdminUsers"));
-const AdminRoles = lazy(() => import("@/routes/admin/AdminRoles"));
-const AppearancePage = lazy(() => import("@/routes/admin/Appearance"));
-const ActivityPage = lazy(() => import("./Activity"));
-const LogsPage = lazy(() => import("./Logs"));
-const AboutPage = lazy(() => import("./About"));
-const PluginsPage = lazy(() => import("@/routes/admin/Plugins"));
-const StatisticsPage = lazy(() => import("@/routes/admin/Statistics"));
-const NotificationsPage = lazy(() => import("@/routes/admin/Notifications"));
+const AdminLibraries = deferred(() => import("@/routes/admin/AdminLibraries"));
+const AdminUsers = deferred(() => import("@/routes/admin/AdminUsers"));
+const AdminRoles = deferred(() => import("@/routes/admin/AdminRoles"));
+const AppearancePage = deferred(() => import("@/routes/admin/Appearance"));
+const ActivityPage = deferred(() => import("./Activity"));
+const LogsPage = deferred(() => import("./Logs"));
+const AboutPage = deferred(() => import("./About"));
+const PluginsPage = deferred(() => import("@/routes/admin/Plugins"));
+const StatisticsPage = deferred(() => import("@/routes/admin/Statistics"));
+const NotificationsPage = deferred(() => import("@/routes/admin/Notifications"));
 
 /** A page that is its settings form and nothing else. */
 const settingsPage = (id: string, title: string) => (

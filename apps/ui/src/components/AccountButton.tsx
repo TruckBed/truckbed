@@ -1,18 +1,18 @@
 import { Slot } from "radix-ui";
-import { lazy, Suspense, useEffect, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { Suspense, useEffect, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { afterPress } from "@/lib/afterPress";
 import { sayPartMissing } from "@/lib/chunkErrors";
 import { cx } from "@/lib/cx";
 import { useUser } from "@/lib/session";
 import shared from "@/styles/shared.module.css";
 import s from "./AccountButton.module.css";
-import { Optional } from "./Boundary";
+import { deferred, Optional } from "./Boundary";
 import type { ControlProps } from "./Tooltip";
 
 // Menus (Radix + floating-ui) load after first paint; the account menu is the shell's only one.
-const ProfileMenu = lazy(() => import("./ProfileMenu").then((m) => ({ default: m.ProfileMenu })));
+const ProfileMenu = deferred(async () => ({ default: (await import("./ProfileMenu")).ProfileMenu }));
 
 /**
  * A user's profile picture, or their initial without one (or while it fails to load).
@@ -51,7 +51,9 @@ export function AccountButton() {
   const [open, setOpen] = useState(false);
   /** A press from before the menu's code was here: the button, and whether a key pressed it. */
   const [asked, setAsked] = useState<{ button: HTMLElement; byKey: boolean } | null>(null);
-  const [gone, setGone] = useState(false);
+  const page = useLocation().key;
+  /** The page the menu's code couldn't be loaded on: going to another one tries again. */
+  const [goneOn, setGoneOn] = useState<string | null>(null);
 
   // In an effect: the menu is placed by the button, which has to have its props first.
   const arrived = control !== null;
@@ -65,7 +67,7 @@ export function AccountButton() {
 
   const avatar = <Avatar name={name} src={user.avatarUrl} />;
   const look = cx(s.trigger, shared.fingertip);
-  if (gone)
+  if (goneOn === page)
     return (
       <Link to="/settings" className={look} aria-label={t("nav.profile")}>
         {avatar}
@@ -93,7 +95,7 @@ export function AccountButton() {
       </Slot.Root>
       <Optional
         onFailed={() => {
-          setGone(true);
+          setGoneOn(page);
           if (asked) sayPartMissing();
         }}
       >

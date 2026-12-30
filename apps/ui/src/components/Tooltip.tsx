@@ -1,10 +1,10 @@
 import { Slot } from "radix-ui";
-import { lazy, Suspense, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
-import { Optional } from "./Boundary";
+import { Suspense, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { deferred, Optional } from "./Boundary";
 
 // Radix Tooltip and floating-ui load after first paint. Until then, or without them, children render normally:
 // every tooltip is supplementary to an accessible label, never the only way to use a control.
-const TooltipImpl = lazy(() => import("./TooltipImpl").then((m) => ({ default: m.TooltipImpl })));
+const TooltipImpl = deferred(async () => ({ default: (await import("./TooltipImpl")).TooltipImpl }));
 
 /** What the tooltip gives its control: a ref, handlers and ARIA. */
 export type ControlProps = ComponentProps<typeof Slot.Root>;

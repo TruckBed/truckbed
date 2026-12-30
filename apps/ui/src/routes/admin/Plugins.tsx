@@ -1,10 +1,11 @@
 import { FolderSync, Puzzle, Upload } from "lucide-react";
-import { lazy, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
 import { isApiError } from "@/api/client";
 import { MAX_PLUGIN_BYTES, usePluginMutations, usePlugins, type BrokenPlugin, type Plugin } from "@/api/plugins";
 import { useSettings } from "@/api/queries";
+import { deferred } from "@/components/Boundary";
 import { Button } from "@/components/Button";
 import { CopyValue } from "@/components/CopyValue";
 import { Icon } from "@/components/Icon";
@@ -22,7 +23,7 @@ import { PluginControls, PluginProblem, providesList, StateBadge } from "./Plugi
 import s from "./Plugins.module.css";
 import "@/i18n/admin";
 
-const PluginDetail = lazy(() => import("./PluginDetail"));
+const PluginDetail = deferred(() => import("./PluginDetail"));
 
 /** The wiki's page on plugins, when the settings schema doesn't say (it links it from "Run plugins"). */
 const PLUGINS_DOCS = "https://github.com/TruckBed/truckbed/wiki/Plugins";

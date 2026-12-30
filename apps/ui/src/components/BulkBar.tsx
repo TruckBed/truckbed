@@ -1,6 +1,6 @@
 import type { BulkResult } from "@truckbed/api-client";
 import { Check, EyeOff, ListPlus, RefreshCw, X } from "lucide-react";
-import { lazy, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { libraryIds, useBulkActions } from "@/api/queries";
 import { announce } from "@/lib/announce";
@@ -13,12 +13,13 @@ import { useCan, usePlaylistsOn } from "@/lib/session";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import shared from "@/styles/shared.module.css";
 import s from "./BulkBar.module.css";
+import { deferred } from "./Boundary";
 import { Button, IconButton } from "./Button";
 import { Dialog } from "./Dialog";
 import { Requested } from "./Requested";
 import { toast } from "./Toast";
 
-const AddToPlaylist = lazy(() => import("./AddToPlaylist"));
+const AddToPlaylist = deferred(() => import("./AddToPlaylist"));
 
 type Action = "watched" | "unwatched" | "refresh" | "playlist";
 
