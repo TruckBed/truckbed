@@ -114,6 +114,12 @@ export type PlaybackFailure = {
   exhausted?: boolean;
 };
 
+/**
+ * Why the server has no stream for a choice: it converts no video, and the choice is subtitles only
+ * it can draw, or another quality or sound (`stream`); or it is converting all it can (`busy`).
+ */
+export type RefusedChoice = "subtitles" | "stream" | "busy";
+
 /** The failure a refused start leads to, by the server's code; any other refusal is `server`. */
 const REFUSALS: ReadonlyMap<string, PlaybackFailure["kind"]> = new Map([
   ["remote_stream_limit", "remoteLimit"],

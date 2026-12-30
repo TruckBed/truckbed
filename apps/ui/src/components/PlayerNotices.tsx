@@ -2,14 +2,9 @@ import { useTranslation } from "react-i18next";
 import type { PlayerMessage } from "@/api/playback";
 import type { ServerStopping } from "@/api/playerEvents";
 import { cx } from "@/lib/cx";
+import type { RefusedChoice } from "@/player/decisions";
 import { Button } from "./Button";
 import s from "./PlayerNotices.module.css";
-
-/**
- * Why the server has no stream for a choice: it converts no video, and the choice is subtitles only
- * it can draw, or another quality or sound (`stream`); or it is converting all it can (`busy`).
- */
-export type RefusedChoice = "subtitles" | "stream" | "busy";
 
 const REFUSED = {
   subtitles: "player.subtitlesNeedConversion",
