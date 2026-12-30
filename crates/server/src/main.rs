@@ -66,7 +66,24 @@ enum Command {
     },
 }
 
+/// The stack the command runs on. A debug build takes more than 1 MiB of it to build the
+/// API's router.
+const STACK_SIZE: usize = 8 * 1024 * 1024;
+
+/// Runs the command on a thread of its own. The first thread's stack is as large as the
+/// system says (`ulimit -s`), which can be too small, so nothing else happens on it.
 fn main() -> anyhow::Result<()> {
+    let command = std::thread::Builder::new()
+        .name("main".into())
+        .stack_size(STACK_SIZE)
+        .spawn(run)
+        .context("cannot start the thread the command runs on")?;
+    command
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn run() -> anyhow::Result<()> {
     let Cli {
         config_dir,
         data_dir,
@@ -150,8 +167,9 @@ fn main() -> anyhow::Result<()> {
                 .into_iter()
                 .chain(unknown.map(truckbed_server::startup::setting_unknown))
                 .collect();
-            let lock = truckbed_server::startup::FolderLock::take(&dirs)?;
-            let restart = runtime.block_on(serve(&dirs, &loaded.settings, logs, problems))?;
+            let lock = truckbed_server::startup::FolderLock::take(&dirs, &loaded.settings)?;
+            let running = serve(&dirs, &loaded.settings, &lock, logs, problems);
+            let restart = runtime.block_on(running)?;
             // Connections, encoders and the database are closed by now; background workers
             // (scans) get a moment to notice, then are dropped.
             runtime.shutdown_timeout(Duration::from_secs(5));
@@ -170,6 +188,7 @@ fn main() -> anyhow::Result<()> {
 async fn serve(
     dirs: &Dirs,
     settings: &truckbed_settings::Settings,
+    lock: &truckbed_server::startup::FolderLock,
     logs: truckbed_events::LogBuffer,
     problems: Vec<Problem>,
 ) -> anyhow::Result<bool> {
@@ -187,7 +206,7 @@ async fn serve(
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .with_context(|| format!("cannot listen on {bind}"))?;
-    let started = truckbed_server::startup::start(dirs, settings, logs, problems).await?;
+    let started = truckbed_server::startup::start(dirs, settings, lock, logs, problems).await?;
     tracing::info!(addr = %listener.local_addr()?, "listening");
     let app = truckbed_server::app(started.state.clone(), &server);
     // Queued before the first connection is taken, so no answer comes before it.

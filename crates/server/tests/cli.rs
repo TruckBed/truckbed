@@ -92,6 +92,16 @@ fn a_password_of_digits_works_from_the_environment_and_is_never_printed() {
     assert!(!printed.contains("12345678"), "{printed}");
 }
 
+/// Writes the config file of a server that [`Running::run`] can follow, with `settings` added:
+/// it listens on a free port and logs as JSON.
+fn configure(dir: &Path, settings: &str) {
+    std::fs::write(
+        dir.join("truckbed.toml"),
+        format!("server.bind = \"127.0.0.1:0\"\nlogging.format = \"json\"\n{settings}"),
+    )
+    .unwrap();
+}
+
 /// A running server, stopped when dropped.
 struct Running {
     child: Child,
@@ -122,12 +132,13 @@ impl Running {
 
     /// [`start`](Self::start) without creating the admin.
     fn launch(dir: &Path, settings: &str, env: &[(&str, &str)]) -> Self {
-        std::fs::write(
-            dir.join("truckbed.toml"),
-            format!("server.bind = \"127.0.0.1:0\"\nlogging.format = \"json\"\n{settings}"),
-        )
-        .unwrap();
-        let mut child = server(dir, env)
+        configure(dir, settings);
+        Self::run(server(dir, env))
+    }
+
+    /// Runs `server`, whose folder is [`configure`]d, and waits until it listens.
+    fn run(mut server: Command) -> Self {
+        let mut child = server
             .env("TRUCKBED__TRANSCODING__HARDWARE_ACCELERATION", "none")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -158,10 +169,7 @@ impl Running {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let Ok(line) = self.lines.recv_timeout(left) else {
-                let _ = self.child.kill();
-                let mut stderr = String::new();
-                let pipe = self.child.stderr.as_mut().unwrap();
-                pipe.read_to_string(&mut stderr).unwrap();
+                let stderr = self.stop();
                 panic!(
                     "the server didn't start listening: {stderr}\n{:#?}",
                     self.log
@@ -176,6 +184,15 @@ impl Running {
                 return;
             }
         }
+    }
+
+    /// Kills the server, unless it has ended; what it wrote to stderr.
+    fn stop(&mut self) -> String {
+        let _ = self.child.kill();
+        let mut stderr = String::new();
+        let pipe = self.child.stderr.as_mut().unwrap();
+        pipe.read_to_string(&mut stderr).unwrap();
+        stderr
     }
 
     /// Creates the first admin with the setup token in the config folder.
@@ -401,14 +418,20 @@ fn healthy(dir: &Path, addr: SocketAddr) -> bool {
         .success()
 }
 
+/// Puts a playback's folder into a conversion folder; the segment in it.
+fn add_playback(conversions: &Path) -> PathBuf {
+    let segment = conversions.join("session-1/0.m4s");
+    std::fs::create_dir_all(segment.parent().unwrap()).unwrap();
+    std::fs::write(&segment, "video").unwrap();
+    segment
+}
+
 #[test]
 fn a_second_server_on_the_same_folders_is_refused_and_touches_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let mut first = Running::launch(dir.path(), "", &[]);
     let token = std::fs::read_to_string(dir.path().join("setup-token")).unwrap();
-    let segment = dir.path().join("cache/transcodes/session-1/0.m4s");
-    std::fs::create_dir_all(segment.parent().unwrap()).unwrap();
-    std::fs::write(&segment, "video").unwrap();
+    let segment = add_playback(&dir.path().join("cache/transcodes"));
 
     let same = first.addr.to_string();
     let other = tempfile::tempdir().unwrap();
@@ -450,6 +473,128 @@ fn a_second_server_on_the_same_folders_is_refused_and_touches_nothing() {
     assert!(healthy(dir.path(), again.addr));
 }
 
+/// A server deletes the playbacks it finds in its conversion folder when it starts. Two servers
+/// with folders of their own can still be given one conversion folder: the one the first
+/// server's settings name, or the one it has in its cache. The second leaves it alone, says so
+/// and converts in its own cache folder.
+#[test]
+fn a_second_server_on_the_same_conversion_folder_starts_on_its_own() {
+    for named in [true, false] {
+        let (first_dir, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (settings, folder) = if named {
+            let folder = first_dir.path().join("conversions");
+            let settings = format!("transcoding.transcode_dir = {}\n", json!(folder));
+            (settings, folder)
+        } else {
+            (String::new(), first_dir.path().join("cache/transcodes"))
+        };
+        let first = Running::launch(first_dir.path(), &settings, &[]);
+        let segment = add_playback(&folder);
+        // A file made in the folder and removed again changes this too.
+        let changed = || std::fs::metadata(&folder).unwrap().modified().unwrap();
+        let before = changed();
+
+        let shared = format!("transcoding.transcode_dir = {}\n", json!(folder));
+        let left_over = add_playback(&dir.path().join("cache/transcodes"));
+        let second = Running::start(dir.path(), &shared, &[]);
+        assert!(healthy(dir.path(), second.addr));
+        assert!(segment.exists(), "the playback's folder is gone");
+        assert_eq!(changed(), before, "the second server wrote into the folder");
+        assert!(healthy(first_dir.path(), first.addr));
+        assert!(!left_over.exists(), "the second server has another folder");
+
+        let problems = second.fallbacks();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0]["severity"], "warning");
+        assert_eq!(
+            problems[0]["params"],
+            json!({"setting": "transcoding.transcode_dir"})
+        );
+        let reason = format!("{}: in use by another TruckBed server", folder.display());
+        assert_eq!(problems[0]["detail"], json!(reason));
+        assert!(second.warned("transcoding.transcode_dir can't be used"));
+
+        // What a killed server leaves behind blocks nothing.
+        let token = second.token.clone();
+        drop((first, second));
+        let mut second = Running::launch(dir.path(), &shared, &[]);
+        second.token = token;
+        assert!(healthy(dir.path(), second.addr));
+        assert_eq!(second.fallbacks(), [] as [Value; 0]);
+        assert!(!segment.exists(), "a playback that is over is still there");
+    }
+}
+
+/// Another server's settings can name the conversion folder this one has in its cache. There
+/// is no other to use then, also where this one's settings name the same.
+#[test]
+fn a_server_whose_default_conversion_folder_another_has_is_refused_and_touches_nothing() {
+    let (first_dir, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folder = dir.path().join("cache/transcodes");
+    let named = format!("transcoding.transcode_dir = {}\n", json!(folder));
+    let first = Running::launch(first_dir.path(), &named, &[]);
+    let segment = add_playback(&folder);
+    for settings in ["", &named] {
+        configure(dir.path(), settings);
+        let printed = refused(server(dir.path(), &[]));
+        let wanted = format!(
+            "{} is in use by another TruckBed server: stop that one",
+            folder.display()
+        );
+        assert!(printed.contains(&wanted), "{printed}");
+        assert!(segment.exists(), "the playback's folder is gone");
+        assert!(!dir.path().join("data/truckbed.db").exists());
+        assert!(!dir.path().join("setup-token").exists());
+        assert!(healthy(first_dir.path(), first.addr));
+    }
+}
+
+/// A server doesn't use a conversion folder another one has, so it can't be saved. The server's
+/// own can, and a new one is the server's from its restart on.
+#[test]
+fn a_conversion_folder_is_saved_unless_another_server_has_it() {
+    let (first_dir, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folder = first_dir.path().join("conversions");
+    let settings = format!("transcoding.transcode_dir = {}\n", json!(folder));
+    let mut first = Running::start(first_dir.path(), &settings, &[]);
+    let second = Running::start(dir.path(), "", &[]);
+    let file = dir.path().join("truckbed.toml");
+    let before = std::fs::read_to_string(&file).unwrap();
+    let save = |server: &Running, folder: &Path| {
+        let fields = json!({"transcode_dir": folder});
+        server.request("PUT", "/settings/transcoding", Some(fields))
+    };
+    let import = json!({"toml": settings});
+    for (status, error) in [
+        save(&second, &folder),
+        second.request("POST", "/settings/import", Some(import)),
+    ] {
+        assert_eq!(status, 400, "{error}");
+        let message = error["message"].as_str().unwrap();
+        let wanted = format!("transcode_dir: `{}` is in use by another", folder.display());
+        assert!(message.contains(&wanted), "{message}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    }
+
+    let (status, view) = save(&first, &folder);
+    assert_eq!(status, 200, "{view}");
+    let new = first_dir.path().join("new");
+    let (status, view) = save(&first, &new);
+    assert_eq!(status, 200, "{view}");
+    let (status, error) = save(&second, &folder);
+    assert_eq!(
+        status, 400,
+        "it is the first server's until that restarts: {error}"
+    );
+    let (status, _) = first.request("POST", "/system/restart", None);
+    assert_eq!(status, 202);
+    first.wait_until_listening();
+    let (status, error) = save(&second, &new);
+    assert_eq!(status, 400, "{error}");
+    let (status, view) = save(&second, &folder);
+    assert_eq!(status, 200, "{view}");
+}
+
 /// The restarted server is the same process, so the test can follow it.
 #[test]
 fn a_restart_takes_the_folders_again() {
@@ -460,6 +605,39 @@ fn a_restart_takes_the_folders_again() {
     server.wait_until_listening();
     assert!(healthy(dir.path(), server.addr));
     assert!(refused(self::server(dir.path(), &[])).contains("is in use by another"));
+}
+
+/// `server`, started where the system gives a process's first thread 1 MiB of stack.
+fn with_a_small_stack(server: &Command) -> Command {
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", "ulimit -s 1024 && exec \"$0\" \"$@\""])
+        .arg(server.get_program())
+        .args(server.get_args());
+    for (key, value) in server.get_envs() {
+        match value {
+            Some(value) => shell.env(key, value),
+            None => shell.env_remove(key),
+        };
+    }
+    shell
+}
+
+/// Building the API's router and describing the API each take more than that in a debug build.
+#[test]
+fn a_small_stack_from_the_system_is_enough() {
+    let dir = tempfile::tempdir().unwrap();
+    configure(dir.path(), "");
+    let mut running = Running::run(with_a_small_stack(&server(dir.path(), &[])));
+    let answers = healthy(dir.path(), running.addr);
+    assert!(answers, "it doesn't answer: {}", running.stop());
+
+    let mut openapi = server(dir.path(), &[]);
+    openapi.arg("openapi");
+    let out = with_a_small_stack(&openapi).output().unwrap();
+    assert!(out.status.success(), "{}: {}", out.status, said(&out));
+    let contract: Value = serde_json::from_slice(&out.stdout).expect("the contract is JSON");
+    assert!(contract["paths"].is_object());
 }
 
 /// Docker kills a container 10 seconds after asking it to stop. A connection that never
@@ -1075,7 +1253,8 @@ fn library(dir: &Path, samples_in: &[&str]) -> PathBuf {
 fn converts_nothing(store: &Path) -> String {
     format!(
         "transcoding.prepared_dir = {}\ntranscoding.software_preset = \"ultrafast\"\n\
-         transcoding.max_cpu_transcodes = 0\ntranscoding.max_gpu_transcodes = 0\n",
+         transcoding.max_cpu_transcodes = 0\ntranscoding.max_gpu_transcodes = 0\n\
+         transcoding.hardware_acceleration = \"none\"\n",
         json!(store)
     )
 }
@@ -1100,7 +1279,7 @@ fn printed(out: &std::process::Output) -> Vec<Vec<String>> {
     lines.lines().map(fields).collect()
 }
 
-/// What `prepare` said beside its lines.
+/// What a command said beside what it printed.
 fn said(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
@@ -1341,14 +1520,15 @@ fn download(server: &Running, info: &Value, rendition: &str, what: &str) -> (u64
 /// quality less.
 ///
 /// The server looks a playback's renditions up in the store when it starts, and the master
-/// playlist lists those it found. So each shape starts a playback and reads that list, and a
-/// rendition is downloaded in full only where it is met first. At the end every folder
-/// `prepare` made has to have been downloaded.
+/// playlist lists those it found. So each shape starts a playback and reads that list, which
+/// has to be the ladder `prepare` plans for the shape, and a rendition is downloaded in full
+/// only where it is met first. At the end every folder `prepare` made has to have been
+/// downloaded.
 #[test]
 #[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
 fn every_request_shape_plays_from_what_prepare_made() {
-    use truckbed_library::{ScanOptions, scan};
-    use truckbed_server::prepare::{Analyzer, Shape, Shapes};
+    use truckbed_server::config::{self, Dirs};
+    use truckbed_server::prepare::ladders;
 
     let started = Instant::now();
     let dir = tempfile::tempdir().unwrap();
@@ -1367,9 +1547,21 @@ fn every_request_shape_plays_from_what_prepare_made() {
     let server = Running::start(dir.path(), &settings, &no_ffmpeg);
     assert_eq!(server.problems("ffmpeg_missing").len(), 1);
     let films = server.add_movies("Films", &library);
-    let found = scan::walk(&library).files;
-    assert_eq!(found.len(), 2);
-    server.wait_until_indexed(found.len());
+
+    // Every shape of each file with its ladder, as `prepare` plans them: from the file, not
+    // from the server.
+    let dirs = Dirs {
+        config: dir.path().to_owned(),
+        data: dir.path().join("data"),
+        cache: dir.path().join("cache"),
+    };
+    let loaded = config::registry().load(Some(&dirs.config_file())).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let planned = ladders(&dirs, &loaded.settings, std::slice::from_ref(&library));
+    let planned = runtime.block_on(planned).unwrap();
+    assert_eq!(planned.len(), 2);
+
+    server.wait_until_indexed(planned.len());
     let (status, page) = server.request("GET", &format!("/libraries/{films}/items"), None);
     assert_eq!(status, 200, "{page}");
     let titles = page["items"].as_array().unwrap().iter();
@@ -1382,18 +1574,6 @@ fn every_request_shape_plays_from_what_prepare_made() {
         })
         .collect();
 
-    // Every shape of each file, as `prepare` lists them: from the file, not from the server.
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let shapes: Vec<Vec<Shape>> = runtime.block_on(async {
-        let list = Shapes::built_in().unwrap();
-        let analyzer = Analyzer::new(ScanOptions::default()).await.unwrap();
-        let mut shapes = Vec::new();
-        for file in &found {
-            shapes.push(list.of(&analyzer.analyze(file).await.unwrap().streams));
-        }
-        shapes
-    });
-
     let (mut asked, mut requests, mut session) = (0, 0, None::<String>);
     let mut modes = std::collections::BTreeMap::<String, usize>::new();
     let (mut switching, mut drawn, mut tracks) = (0, 0, 0);
@@ -1401,14 +1581,15 @@ fn every_request_shape_plays_from_what_prepare_made() {
     // downloaded, by a hash of their bytes.
     let mut met = std::collections::HashSet::new();
     let mut downloaded = std::collections::BTreeMap::<u64, String>::new();
-    for (file, shapes) in found.iter().zip(&shapes) {
-        let path = file.path.to_str().unwrap();
+    for (file, ladders) in &planned {
+        let path = file.to_str().unwrap();
         let (title, _) = titles
             .iter()
             .find(|(_, scanned)| scanned == path)
             .unwrap_or_else(|| panic!("{path} isn't in the library: {titles:?}"));
         let mut sent = std::collections::BTreeSet::new();
-        for shape in shapes {
+        for ladder in ladders {
+            let shape = &ladder.shape;
             let mut body = serde_json::to_value(shape).unwrap();
             // Two browsers that say the same send the same request.
             if !sent.insert(body.to_string()) {
@@ -1433,11 +1614,16 @@ fn every_request_shape_plays_from_what_prepare_made() {
                 assert_eq!(info["audioStreamIndex"], audio, "{what}: {info}");
                 tracks += 1;
             }
-            if mode == "direct" {
-                continue;
-            }
-            let renditions = offered(&server, &info, &what);
-            requests += 1;
+            let renditions = if mode == "direct" {
+                Vec::new()
+            } else {
+                requests += 1;
+                offered(&server, &info, &what)
+            };
+            // Each quality planned for the shape. The store can lack one for some shapes that
+            // it has for others, which no other check here notices.
+            let ids: Vec<&String> = renditions.iter().map(|(id, _)| id).collect();
+            assert_eq!(ids, Vec::from_iter(&ladder.renditions), "{what}");
             switching += usize::from(renditions.len() > 1);
             for (id, described) in renditions {
                 // The mode is part of it: below a copied video, a rendition of the same id is
