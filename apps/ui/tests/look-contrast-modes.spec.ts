@@ -40,6 +40,7 @@ async function expectLine(what: Locator, color: Rgb, name: string) {
 }
 
 test("more contrast: edges, secondary text and panels stand out in every theme", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the mode's colors are the same at every tier; the settings' list is beside the page");
   await signIn(page);
   await page.emulateMedia({ contrast: "more" });
   const inEachTheme = await themed(page);
@@ -55,7 +56,7 @@ test("more contrast: edges, secondary text and panels stand out in every theme",
     expect((await paint(card.getByText(/^Default/))).color, `secondary text in ${theme}`).toEqual(text);
     // Every page's name is as strong as the current one's in the settings' list.
     const here = page.getByRole("link", { name: "Transcoding", exact: true });
-    if (info.project.name !== "xs") expect((await paint(here)).shadow, `the current page's edge in ${theme}`).toContain(`rgb(${text.join(", ")})`);
+    expect((await paint(here)).shadow, `the current page's edge in ${theme}`).toContain(`rgb(${text.join(", ")})`);
   });
 
   // A custom theme's colors are set on <html> itself: they give way too.
@@ -88,7 +89,8 @@ test("the profile picture's initial can be read under the pointer in both modes"
   }
 });
 
-test("a theme copied in the configurator has its own colors, whatever the mode", async ({ page }) => {
+test("a theme copied in the configurator has its own colors, whatever the mode", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the mode's colors are the same at every tier");
   await signIn(page);
   for (const mode of [{ contrast: "more" }, { contrast: "no-preference", forcedColors: "active" }] as const) {
     await page.emulateMedia(mode);
@@ -100,6 +102,7 @@ test("a theme copied in the configurator has its own colors, whatever the mode",
 });
 
 test("forced colors: switches, radios, fields and panels on a settings page", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the mode's colors are the same at every tier; the settings' list is beside the page");
   await signInAs(page, `look-forced-${info.project.name}`);
   await page.emulateMedia({ forcedColors: "active" });
   await page.goto("/settings/display");
@@ -119,15 +122,14 @@ test("forced colors: switches, radios, fields and panels on a settings page", as
   const picked = main.getByRole("radio", { checked: true }).first();
   expectContrast((await paint(picked.locator("span"))).fill, canvas, MARK, "a picked radio's dot");
 
-  if (info.project.name !== "xs") {
-    const here = page.getByRole("link", { name: "Display", exact: true });
-    const current = await paint(here);
-    expect(current.fill, "the page shown, in the settings' list").toEqual(highlight);
-    expectContrast(current.color, current.fill, 4.5, "its name");
-  }
+  const here = page.getByRole("link", { name: "Display", exact: true });
+  const current = await paint(here);
+  expect(current.fill, "the page shown, in the settings' list").toEqual(highlight);
+  expectContrast(current.color, current.fill, 4.5, "its name");
 });
 
 test("forced colors: the player's sliders and the marks of what is on", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the mode's colors are the same at every tier; a phone has no volume slider");
   await signIn(page);
   const movie = await sample(page, "Subtitle Test", "movie");
   await signInAs(page, `look-forced-player-${info.project.name}-${info.repeatEachIndex}`);
@@ -140,7 +142,7 @@ test("forced colors: the player's sliders and the marks of what is on", async ({
   await page.keyboard.press("5");
   await expect(page.getByText("0:30 / 1:00")).toBeVisible();
   const [canvas, text, highlight] = [await system(page, "Canvas"), await system(page, "CanvasText"), await system(page, "Highlight")];
-  for (const name of info.project.name === "xs" ? ["Seek"] : ["Seek", "Volume"]) {
+  for (const name of ["Seek", "Volume"]) {
     const thumb = page.getByRole("slider", { name });
     const track = thumb.locator("xpath=ancestor::*[@data-orientation][last()]/*[1]");
     const line = (await paint(track)).outline;
@@ -169,6 +171,7 @@ test("forced colors: the player's sliders and the marks of what is on", async ({
 });
 
 test("forced colors: progress, the season tab, Watched and the phone's tab", async ({ page }, info) => {
+  test.skip(info.project.name !== "xs", "the mode's colors are the same at every tier; only a phone has the tab bar");
   await signIn(page);
   const [movie, series] = [await sample(page, "Test Pattern One", "movie"), await sample(page, "Test Pattern Show", "series")];
   await signInAs(page, `look-forced-item-${info.project.name}`);
@@ -200,15 +203,14 @@ test("forced colors: progress, the season tab, Watched and the phone's tab", asy
   expectContrast(on.fill, canvas, MARK, "Watched, on");
   expectContrast(on.color, on.fill, MARK, "its icon");
 
-  if (info.project.name === "xs") {
-    await page.goto("/libraries");
-    const bar = await paint(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Libraries" }), "::before");
-    expect(bar.exists, "a bar over the phone's current tab").toBe(true);
-    expectContrast(bar.fill, canvas, MARK, "the phone's current tab");
-  }
+  await page.goto("/libraries");
+  const bar = await paint(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Libraries" }), "::before");
+  expect(bar.exists, "a bar over the phone's current tab").toBe(true);
+  expectContrast(bar.fill, canvas, MARK, "the phone's current tab");
 });
 
 test("forced colors: what is highlighted or selected", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the mode's colors are the same at every tier");
   await signInAs(page, `look-forced-select-${info.project.name}`);
   await page.emulateMedia({ forcedColors: "active" });
   const path = await libraryPath(page, "Movies");

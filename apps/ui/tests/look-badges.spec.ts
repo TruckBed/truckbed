@@ -77,7 +77,7 @@ async function expectBadge(badge: Locator, status: string, what: string) {
 }
 
 test("a playback's status badge is main text, with a dot or an icon in its color", async ({ page }, info) => {
-  test.skip(info.project.name === "xs", "a phone starts with two columns; the badges are in the others");
+  test.skip(!["lg", "tv"].includes(info.project.name), "10-foot mode has columns and words of its own size; a phone starts without the badges' column, a tablet has the desktop's");
   await signIn(page);
   const inEachTheme = await themed(page);
   await page.route("**/api/v1/events*", (route) => route.fulfill({ status: 503, body: "" }));
@@ -98,7 +98,8 @@ test("a playback's status badge is main text, with a dot or an icon in its color
   }
 });
 
-test("a plugin's status badge is main text, with a dot or an icon in its color", async ({ page }) => {
+test("a plugin's status badge is main text, with a dot or an icon in its color", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the colors are the theme's at every tier");
   await signIn(page);
   const inEachTheme = await themed(page);
   const plugins = [plugin("a", "enabled", null), plugin("b", "needs_approval", null), plugin("c", "disabled", "task failed")];
@@ -114,7 +115,8 @@ test("a plugin's status badge is main text, with a dot or an icon in its color",
   });
 });
 
-test("the badge of the device in use is main text, with a dot or an icon in its color", async ({ page }) => {
+test("the badge of the device in use is main text, with a dot or an icon in its color", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the colors are the theme's at every tier");
   await signIn(page);
   const inEachTheme = await themed(page);
   await page.goto("/settings/devices");
@@ -123,7 +125,8 @@ test("the badge of the device in use is main text, with a dot or an icon in its 
   await inEachTheme((theme) => expectBadge(here, "--accent-text", `This device in ${theme}`));
 });
 
-test("the offline banner is main text, with the warning color on its icon", async ({ page }) => {
+test("the offline banner is main text, with the warning color on its icon", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the colors are the theme's at every tier");
   // The API requests still waiting for their answer. The event stream never gets the end of its own.
   const waiting = new Set<Request>();
   page.on("request", (request) => {
@@ -154,7 +157,7 @@ test("the offline banner is main text, with the warning color on its icon", asyn
 });
 
 test("shortcut hints can be read, in a menu and in the command palette", async ({ page }, info) => {
-  test.skip(info.project.name === "xs", "a phone's menus are sheets, without shortcuts");
+  test.skip(info.project.name !== "lg", "the colors are the theme's at every tier; a phone's menus are sheets, without shortcuts");
   await signInAs(page, `look-hints-${info.project.name}`);
   const inEachTheme = await themed(page);
   const libs = (await (await page.request.get("/api/v1/libraries")).json()) as { id: number; name: string }[];

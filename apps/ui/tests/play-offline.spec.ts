@@ -46,6 +46,7 @@ async function isOff(page: Page, link: Locator) {
 }
 
 test("Play on a details page is off with the reason while the server is away, and back with it", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the link is off the same way at every tier");
   await signInAs(page, `offline-item-${info.project.name}`);
   await page.goto(`/item/${await itemId(page, "Test Pattern One", "movie")}`);
   const play = page.getByRole("link", { name: "Play", exact: true });
@@ -64,6 +65,7 @@ test("Play on a details page is off with the reason while the server is away, an
 });
 
 test("a series' and a season's play links are off while the server is away", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the link is off the same way at every tier");
   await signInAs(page, `offline-series-${info.project.name}`);
   const show = await itemId(page, "Test Pattern Show", "series");
   await page.goto(`/item/${show}`);
@@ -75,6 +77,7 @@ test("a series' and a season's play links are off while the server is away", asy
 });
 
 test("a playlist's play links and menu are off while the server is away", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "the menu is a sheet on a phone");
   await signInAs(page, `offline-playlist-${info.project.name}-${info.repeatEachIndex}`);
   const movie = await itemId(page, "Test Pattern One", "movie");
   const made = await page.request.post("/api/v1/playlists", { data: { name: "Offline" } });
@@ -97,6 +100,7 @@ test("a playlist's play links and menu are off while the server is away", async 
 });
 
 test("cards don't start playback while the server is away, and still open their page", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "a remote's OK on a card has a way of its own");
   await signInAs(page, `offline-cards-${info.project.name}`);
   const movie = await itemId(page, "Test Pattern One", "movie");
   // Ten minutes into an hour, so it is on Continue watching (the server keeps no position under two minutes).

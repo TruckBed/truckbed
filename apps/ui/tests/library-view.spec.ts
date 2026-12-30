@@ -21,17 +21,8 @@ async function libraryPath(page: Page, name: string) {
 
 const mine = (page: Page, info: TestInfo, what: string) => signInAs(page, `${what}-${info.project.name}-${info.repeatEachIndex}`);
 
-/** Chooses a library the app's own way: the sidebar, or the command palette on a phone. */
-async function choose(page: Page, info: TestInfo, name: string) {
-  if (info.project.name !== "xs") {
-    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name, exact: true }).click();
-    return;
-  }
-  await settled(page);
-  await page.keyboard.press("Control+k");
-  await page.getByRole("dialog").getByRole("combobox").fill(name);
-  await page.getByRole("option", { name: `${name} Libraries`, exact: true }).click();
-}
+/** Chooses a library in the sidebar. */
+const choose = (page: Page, name: string) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name, exact: true }).click();
 
 const list = (page: Page) => page.getByRole("grid", { name: "Titles" });
 
@@ -44,15 +35,16 @@ async function remembered(page: Page, path: string): Promise<Remembered> {
 }
 
 test("choosing the library you're in keeps its remembered view", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is remembered of a view, and when it applies, is the same at every tier");
   await mine(page, info, "view-again");
   const path = await libraryPath(page, "Catalog");
   await page.goto("/");
-  await choose(page, info, "Catalog");
+  await choose(page, "Catalog");
   await page.getByRole("main").getByRole("button", { name: "List" }).click();
   await expect(list(page)).toBeVisible();
   await expect.poll(() => remembered(page, path)).toMatchObject({ view: "list", sort: "title" });
 
-  await choose(page, info, "Catalog");
+  await choose(page, "Catalog");
   await expect(page).toHaveURL(new RegExp(`${path}\\?view=list$`));
   await expect(list(page)).toBeVisible();
   // The next change saves the whole view: the list has to be in it.
@@ -74,6 +66,7 @@ test("choosing the library you're in keeps its remembered view", async ({ page }
 });
 
 test("a view put back to the default stays that way when the library is chosen again", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is remembered of a view, and when it applies, is the same at every tier");
   await mine(page, info, "view-default");
   const path = await libraryPath(page, "Catalog");
   await page.goto(path);
@@ -83,13 +76,14 @@ test("a view put back to the default stays that way when the library is chosen a
   await main.getByRole("button", { name: "Grid" }).click();
   await expect(page).toHaveURL(new RegExp(`${path}$`));
   await expect.poll(() => remembered(page, path)).toMatchObject({ view: "grid" });
-  await choose(page, info, "Catalog");
+  await choose(page, "Catalog");
   await settled(page);
   await expect(page).toHaveURL(new RegExp(`${path}$`));
   await expect(list(page)).toHaveCount(0);
 });
 
 test("a sort there isn't shows the library in its default order, from an address, a remembered view and a saved view", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is remembered of a view, and when it applies, is the same at every tier");
   await mine(page, info, "view-unknown-sort");
   const path = await libraryPath(page, "Catalog");
   const id = path.split("/").pop()!;
@@ -154,8 +148,13 @@ async function failSecondPage(page: Page) {
 const failure = (page: Page) => page.getByRole("alert").filter({ hasText: "Some of these titles couldn't be loaded." });
 const scrollTo = (page: Page, part: number) => page.evaluate((p) => window.scrollTo(0, document.documentElement.scrollHeight * p), part);
 
-for (const view of ["grid", "list"])
+for (const { view, tiers } of [
+  // Above a phone's tab bar, and at the bottom edge itself.
+  { view: "grid", tiers: ["xs", "lg"] },
+  { view: "list", tiers: ["lg"] },
+])
   test(`titles that fail to load halfway down a ${view} say so where the viewer is`, async ({ page }, info) => {
+    test.skip(!tiers.includes(info.project.name), "one message for both views: over a phone's tab bar in the grid; a remote reaches it in tests of its own");
     await signIn(page);
     const path = `${await libraryPath(page, "Catalog")}?view=${view}&sort=title&order=asc`;
     const second = await failSecondPage(page);

@@ -7,7 +7,7 @@ import { unique } from "./unique";
 
 /**
  * The power-user layer (DESIGN.md §10): the command palette, global
- * shortcuts and the cheat sheet. Keyboard features, so they run on the desktop tiers.
+ * shortcuts and the cheat sheet. Keyboard features, so they run at the desktop tier.
  */
 
 async function libraryPath(page: Page, name: string) {
@@ -22,10 +22,6 @@ async function ready(page: Page) {
   await expect(page.locator("main#main")).toBeVisible();
   await page.locator("main#main").focus();
 }
-
-test.beforeEach(({ page }, info) => {
-  test.skip(page.viewportSize()!.width < 900 || info.project.name === "md", "keyboard features: lg and tv tiers");
-});
 
 test("the palette finds a title, opens it, and Back returns to where it was opened", async ({ page }) => {
   await signIn(page);

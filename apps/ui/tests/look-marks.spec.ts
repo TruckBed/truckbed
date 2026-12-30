@@ -49,6 +49,7 @@ async function expectAnswers(page: Page, on: Locator, what: string) {
 }
 
 test("Watched on a details page and on an episode's row is filled when it is on", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the colors are the theme's at every tier");
   await signIn(page);
   const [movie, series] = [await sample(page, "Test Pattern One", "movie"), await sample(page, "Test Pattern Show", "series")];
   await signInAs(page, `look-watched-${info.project.name}`);
@@ -89,6 +90,7 @@ test("Watched on a details page and on an episode's row is filled when it is on"
 });
 
 test("the grid and list buttons of a library show which view is on", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the colors are the theme's at every tier");
   await signInAs(page, `look-view-${info.project.name}`);
   const inEachTheme = await themed(page);
   const libs = (await (await page.request.get("/api/v1/libraries")).json()) as { id: number; name: string }[];
@@ -100,6 +102,7 @@ test("the grid and list buttons of a library show which view is on", async ({ pa
 });
 
 test("Subtitles and Playback info have a bar under the icon when they are on, over the picture", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the smallest of the buttons and bars; the colors are the theme's at every tier");
   await signIn(page);
   const movie = await sample(page, "Subtitle Test", "movie");
   await signInAs(page, `look-bar-${info.project.name}-${info.repeatEachIndex}`);

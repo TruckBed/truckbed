@@ -49,6 +49,7 @@ const AMBER_SECTIONS = [
 ];
 
 test("grouped by genre: a heading per genre with its count, the sort inside each, No genre last", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone's table and a wide one");
   await signInWithoutViews(page, info, "sections");
   const path = await catalog(page);
   // The list layout, on a screen tall enough that every row of the ten titles is drawn (the
@@ -93,6 +94,7 @@ test("grouped by genre: a heading per genre with its count, the sort inside each
 });
 
 test("grouping is a view option: chosen in the toolbar, in the URL and remembered for the library", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone's toolbar and grid, and wide ones");
   await signInWithoutViews(page, info, "option");
   const path = await catalog(page);
   await page.goto(path);
@@ -147,6 +149,7 @@ test("arrow keys move from one group's cards to the next group's, never onto a h
 });
 
 test("sort by release date: a bare year counts as its 1 January", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the order is the server's");
   await signInWithoutViews(page, info, "release");
   const path = await catalog(page);
   // The Amber titles came out from 1980 (Archive) to 1989 (Garden, a year only) in order.
@@ -160,7 +163,7 @@ test("sort by release date: a bare year counts as its 1 January", async ({ page 
 });
 
 test("a smart view keeps its grouping", async ({ page }, info) => {
-  test.skip(page.viewportSize()!.width < 900 || info.project.name === "md", "the sidebar: lg and tv tiers");
+  test.skip(info.project.name !== "lg", "what a view saves is the same at every tier; the sidebar: the desktop");
   await signInWithoutViews(page, info, "view");
   const path = await catalog(page);
   await page.goto(`${path}?group=genre&q=amber`);

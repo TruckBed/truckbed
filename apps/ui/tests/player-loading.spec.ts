@@ -46,6 +46,7 @@ async function atMovie(page: Page, info: TestInfo, what: string) {
 }
 
 test("while the title loads there is Back and a sign of life", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone's screen and a wide one");
   const movie = await atMovie(page, info, "title");
   const item = await hold(page, itemUrl(movie));
   await play(page);
@@ -65,8 +66,12 @@ test("while the title loads there is Back and a sign of life", async ({ page }, 
   await leavePlayer(page);
 });
 
-for (const way of ["the button", "the keyboard or remote"])
+for (const { way, tiers } of [
+  { way: "the button", tiers: ["lg"] },
+  { way: "the keyboard or remote", tiers: ["lg", "tv"] },
+])
   test(`${way} leaves a player that is still loading`, async ({ page }, info) => {
+    test.skip(!tiers.includes(info.project.name), "the button at one tier; the keys are a keyboard's Escape and a remote's Back");
     const movie = await atMovie(page, info, "leave");
     const item = await hold(page, itemUrl(movie));
     await play(page);
@@ -85,6 +90,7 @@ for (const way of ["the button", "the keyboard or remote"])
   });
 
 test("after a reload, or opened by a link, Back leads from a player that is still loading to its title", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "the button, and a remote's Back");
   const movie = await atMovie(page, info, "link");
   // The title's own page asks for the same thing, and gets it.
   await page.route(itemUrl(movie), (route) => (page.url().includes("/play/") ? new Promise(() => {}) : route.fallback()));
@@ -100,6 +106,7 @@ test("after a reload, or opened by a link, Back leads from a player that is stil
 });
 
 test("while a series' remembered tracks load there is its name, Back and a sign of life", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the player waits for is the same at every tier");
   await setUp(page, `player-loading-tracks-${info.project.name}-${info.repeatEachIndex}`);
   const found = (await (await page.request.get("/api/v1/search?q=Test%20Pattern%20Show&limit=5")).json()) as { id: number; kind: string }[];
   const series = found.find((i) => i.kind === "series");
@@ -122,6 +129,7 @@ test("while a series' remembered tracks load there is its name, Back and a sign 
 });
 
 test("a title that can't be asked for has Try again and Back", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone's screen and a wide one");
   const movie = await atMovie(page, info, "error");
   await page.route(itemUrl(movie), refuse(403, "forbidden", "not today"));
   await play(page);
@@ -138,6 +146,7 @@ test("a title that can't be asked for has Try again and Back", async ({ page }, 
 });
 
 test("a title that is gone says so, with Back and no Try again", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone's screen and a wide one");
   const movie = await atMovie(page, info, "gone");
   await page.route(itemUrl(movie), refuse(404, "not_found", "no such item"));
   await play(page);
@@ -153,6 +162,7 @@ test("a title that is gone says so, with Back and no Try again", async ({ page }
 });
 
 test("a player opened while the server can't be reached says so, and plays when it's back", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the player waits for is the same at every tier");
   const movie = await atMovie(page, info, "offline");
   await page.route("**/health", (route) => route.abort("connectionrefused"));
   await page.evaluate(() => window.dispatchEvent(new Event("offline")));

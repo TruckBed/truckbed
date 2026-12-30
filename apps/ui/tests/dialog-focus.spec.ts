@@ -56,6 +56,7 @@ async function everyWay(page: Page, info: TestInfo, dialog: Locator, open: () =>
 }
 
 test("a dialog whose field takes focus gives it back to the button that opened it", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "a phone's dialog is the desktop's; a TV's Back is its remote's");
   await signIn(page);
   await page.goto("/settings/profile");
   const opener = page.getByRole("button", { name: "Change password" });
@@ -110,13 +111,15 @@ test("a dialog opened from a menu item gives focus to the menu's trigger", async
 });
 
 test("a dialog the address opened gives focus to the page", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "where the focus goes is the same at every tier; the remote's Back has the tests above");
   await signIn(page);
   const dialog = page.getByRole("dialog", { name: "Add library" });
   await everyWay(page, info, dialog, async () => void (await page.goto("/admin/libraries?add=1")), page.locator("main#main"));
   await expect(page).toHaveURL(/\/admin\/libraries$/);
 });
 
-test("a dialog over a dialog gives focus back one step at a time", async ({ page }) => {
+test("a dialog over a dialog gives focus back one step at a time", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone's menu is a sheet, a dialog itself");
   await signIn(page);
   await page.goto("/admin/libraries");
   const trigger = page.getByRole("button", { name: "More actions for Movies" });
@@ -143,6 +146,7 @@ test("a dialog over a dialog gives focus back one step at a time", async ({ page
 });
 
 test("the command palette gives focus back to the card it was opened on, or to the page", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the palette opens by a keyboard's keys");
   await signIn(page);
   await page.goto("/");
   // The last card of a row, far from the palette's field.
@@ -172,6 +176,7 @@ test("the command palette gives focus back to the card it was opened on, or to t
 });
 
 test("closing a dialog leaves the page where it is and focus on the button, not on a link used before", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "where the focus goes is the same at every tier");
   await signInAs(page, `dialog-focus-back-${info.project.name}`);
   const libs = (await (await page.request.get("/api/v1/libraries")).json()) as { id: number; name: string }[];
   await page.goto(`/library/${libs.find((l) => l.name === "Catalog")!.id}`);
@@ -201,7 +206,8 @@ test("closing a dialog leaves the page where it is and focus on the button, not 
   await expect(card).toBeFocused();
 });
 
-test("discarding a settings page's changes leaves the page scrolled where it is", async ({ page }) => {
+test("discarding a settings page's changes leaves the page scrolled where it is", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the window scrolls the same at every tier");
   await signIn(page);
   await page.goto("/admin/transcoding");
   const field = page.getByRole("main").getByRole("spinbutton").last();

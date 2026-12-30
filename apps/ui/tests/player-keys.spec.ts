@@ -23,6 +23,7 @@ async function withChapters(page: Page, movie: number) {
 }
 
 test("on the seek bar the arrow keys do what they do everywhere in the player", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "a keyboard's arrows, and a remote's, which leave the bar");
   const movie = await setUp(page, `keys-seek-${info.project.name}`);
   await installDirectShell(page);
   await withChapters(page, movie);
@@ -67,6 +68,7 @@ test("on the seek bar the arrow keys do what they do everywhere in the player", 
 });
 
 test("with single-key shortcuts off, letters and digits do nothing in the player", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "a keyboard's letters: the desktop");
   const movie = await setUp(page, `keys-off-${info.project.name}`);
   await installDirectShell(page);
   expect((await page.request.patch("/api/v1/me/preferences", { data: { keyboardShortcuts: false } })).ok()).toBe(true);

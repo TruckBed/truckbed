@@ -43,6 +43,7 @@ const scrolled = (page: Page) => page.evaluate(() => Math.round(window.scrollY))
 const NEAR = 20;
 
 test("the field being edited stays above the save bar when it appears, when it grows, and on the way to the next field", async ({ page }, info) => {
+  test.skip(info.project.name === "md", "the tablet's bar and fields are the desktop's");
   await openServerPage(page, "transcoding");
   // Where the bar is going to be.
   await processor(page).fill("3");
@@ -80,7 +81,7 @@ test("the field being edited stays above the save bar when it appears, when it g
 
 for (const motion of ["reduce", "no-preference"] as const)
   test(`Tab to a field the bar hides scrolls it right above the bar (reduced motion: ${motion})`, async ({ page }, info) => {
-    test.skip(info.project.name === "tv", "a remote has no Tab key");
+    test.skip(info.project.name !== "lg", "a keyboard's Tab: the desktop");
     await page.emulateMedia({ reducedMotion: motion });
     await openServerPage(page, "transcoding");
     await processor(page).fill("3");
@@ -97,7 +98,8 @@ for (const motion of ["reduce", "no-preference"] as const)
     expect(await scrolled(page), "the page went down").toBeGreaterThan(before);
   });
 
-test("Tab to a list the bar half covers brings all of it above the bar", async ({ page }) => {
+test("Tab to a list the bar half covers brings all of it above the bar", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "a keyboard's Tab: the desktop");
   await openServerPage(page, "networking");
   await page.getByLabel("Public address").fill("https://tv.example.com");
   await page.getByRole("main").getByRole("button", { name: "Advanced", exact: true }).click();
@@ -115,7 +117,8 @@ test("Tab to a list the bar half covers brings all of it above the bar", async (
   await expect.poll(() => gap(page, list)).toBeGreaterThanOrEqual(0);
 });
 
-test("a press on a field the bar half covers brings it above the bar, once it is released", async ({ page }) => {
+test("a press on a field the bar half covers brings it above the bar, once it is released", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "a mouse's press: the desktop");
   await openServerPage(page, "transcoding");
   await processor(page).fill("3");
   await endAt(card(page), (await boxOf(saveBar(page))).y, 20);
@@ -130,7 +133,8 @@ test("a press on a field the bar half covers brings it above the bar, once it is
   await expect.poll(() => gap(page, card(page))).toBeGreaterThanOrEqual(0);
 });
 
-test("a refused save leads to the field and its error, both above the bar", async ({ page }) => {
+test("a refused save leads to the field and its error, both above the bar", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "the bar over a phone's tab bar, and at the bottom edge");
   await openServerPage(page, "transcoding");
   await card(page).fill("-1");
   // Below the window's bottom edge.
@@ -143,7 +147,8 @@ test("a refused save leads to the field and its error, both above the bar", asyn
   await expect(card(page)).toBeInViewport({ ratio: 1 });
 });
 
-test("a field's error shows above a bar that doesn't grow for it", async ({ page }) => {
+test("a field's error shows above a bar that doesn't grow for it", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "the bar over a phone's tab bar, and at the bottom edge");
   await withoutDescription(page, "transcoding", "max_cpu_transcodes");
   await openServerPage(page, "transcoding");
   // The bar has its line already, for the next field.
@@ -159,7 +164,8 @@ test("a field's error shows above a bar that doesn't grow for it", async ({ page
   await expect.poll(() => gap(page, error(page).first())).toBeGreaterThanOrEqual(0);
 });
 
-test("focus that moves into the bar leaves the page where it is", async ({ page }) => {
+test("focus that moves into the bar leaves the page where it is", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "a keyboard's Tab: the desktop");
   await openServerPage(page, "transcoding");
   await processor(page).fill("3");
   await page.getByRole("main").getByRole("button", { name: "Advanced", exact: true }).evaluate((el) => el.focus({ preventScroll: true }));

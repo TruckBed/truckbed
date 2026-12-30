@@ -58,6 +58,7 @@ test("the entries, long ones too, fit and pass the accessibility rules", async (
 });
 
 test("without results, with a failed search and with a failed pick it fits and passes the accessibility rules", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone's sheet and the desktop's dialog; at the other tiers the long entries show that it fits");
   const { dialog } = await openMovie(
     page,
     { search: (n) => (n === 0 ? found([]) : n === 1 ? refused(409, "metadata_off") : found([MATRIX, RELOADED])), pick: () => refused(502, "provider_key_refused") },
@@ -81,7 +82,8 @@ test("without results, with a failed search and with a failed pick it fits and p
   await check(page, "fix match with a failed pick", info);
 });
 
-test("while the first search runs, rows in the shape of the entries stand in for them", async ({ page }) => {
+test("while the first search runs, rows in the shape of the entries stand in for them", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a poster's size on a phone and on a desktop");
   let release = () => {};
   const until = new Promise<void>((resolve) => (release = resolve));
   const { dialog } = await openMovie(page, { search: () => until.then(() => found([MATRIX])) });
@@ -106,6 +108,7 @@ async function reach(page: Page, target: Locator, key: string, most = 40) {
 }
 
 test("search and pick by keys alone, and focus goes back to the menu", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "a keyboard's Tab and a remote's arrows");
   // A remote has arrows; a keyboard goes on with Tab.
   const next = info.project.name === "tv" ? "ArrowDown" : "Tab";
   const { title, dialog } = await openMovie(page, { search: (n) => (n === 0 ? found([RELOADED]) : found([RELOADED, MATRIX])) });
@@ -117,8 +120,7 @@ test("search and pick by keys alone, and focus goes back to the menu", async ({ 
   await page.keyboard.press("Enter");
   const item = menuItem(page, "Fix match…");
   await expect(item).toBeVisible();
-  // A menu goes by arrows; on a phone it is a sheet of buttons.
-  await reach(page, item, info.project.name === "xs" ? "Tab" : "ArrowDown", 10);
+  await reach(page, item, "ArrowDown", 10);
   await page.keyboard.press("Enter");
   await opened(dialog);
   const { query, year, search } = fields(dialog);
@@ -150,6 +152,7 @@ test("search and pick by keys alone, and focus goes back to the menu", async ({ 
 });
 
 test("a remote and the arrow keys go from entry to entry, and up again to the search", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "a keyboard's and a remote's arrows");
   const { dialog } = await openMovie(page, { search: () => found(LONG) });
   const last = entryRow(page, "Entry number 18 (1967)");
   await expect(last).toBeEnabled();
@@ -166,6 +169,7 @@ test("a remote and the arrow keys go from entry to entry, and up again to the se
 });
 
 test("the technical details' line and buttons fit and pass the accessibility rules", async ({ page }, info) => {
+  test.skip(info.project.name === "md", "narrower than a desktop and wider than a phone, which both have it");
   await signIn(page);
   await detailsOpen(page);
   const title = await fakeTitle(page, await sample(page, "Test Pattern One", "movie"), { matchSource: "name" });

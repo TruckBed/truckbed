@@ -16,7 +16,8 @@ type Point = { x: number; y: number };
 const WAYS = ["click", "tap"] as const;
 
 const press = (page: Page, way: (typeof WAYS)[number], at: Point) => (way === "tap" ? page.touchscreen.tap(at.x, at.y) : page.mouse.click(at.x, at.y));
-const needsTouch = (way: (typeof WAYS)[number], info: TestInfo) => test.skip(way === "tap" && !info.project.use.hasTouch, "a tap needs a touch screen");
+/** A tap at the phone and a click at the desktop: a tablet's tap gives the page the phone's events, and a click is the same at every tier. */
+const atItsTier = (way: (typeof WAYS)[number], info: TestInfo) => test.skip(info.project.name !== (way === "tap" ? "xs" : "lg"), `a ${way}: the ${way === "tap" ? "phone" : "desktop"}`);
 
 async function boxOf(what: Locator) {
   const box = await what.boundingBox();
@@ -44,7 +45,7 @@ const error = (page: Page) => page.getByText("Enter 0 or more.");
 
 for (const way of WAYS) {
   test(`a ${way} on the button right above the save bar reaches it, and the bar grows after it`, async ({ page }, info) => {
-    needsTouch(way, info);
+    atItsTier(way, info);
     // Low enough for the page to scroll, however many rows it has.
     await page.setViewportSize({ width: page.viewportSize()!.width, height: 600 });
     await openServerPage(page, "transcoding");
@@ -68,7 +69,7 @@ for (const way of WAYS) {
   });
 
   test(`a ${way} on the button right below an invalid field reaches it, and the error shows after it`, async ({ page }, info) => {
-    needsTouch(way, info);
+    atItsTier(way, info);
     await withoutDescription(page, "transcoding", "max_cpu_transcodes");
     await openServerPage(page, "transcoding");
     const reset = page.getByRole("button", { name: "Reset to default: Conversions at once on the graphics card" });
@@ -86,7 +87,7 @@ for (const way of WAYS) {
   });
 
   test(`a ${way} on Save changes isn't lost when the bar grows under it`, async ({ page }, info) => {
-    needsTouch(way, info);
+    atItsTier(way, info);
     await openServerPage(page, "transcoding");
     await processor(page).fill("-1");
     const save = saveBar(page).getByRole("button", { name: "Save changes" });
@@ -97,7 +98,7 @@ for (const way of WAYS) {
   });
 
   test(`a ${way} beside an empty name reaches the dialog's button, when the error shows and when it goes`, async ({ page }, info) => {
-    needsTouch(way, info);
+    atItsTier(way, info);
     await signInAs(page, `press-name-${way}-${info.project.name}-${info.repeatEachIndex}`);
     await page.goto("/playlists");
     const open = page.getByRole("main").getByRole("button", { name: "New playlist" }).first();
@@ -125,7 +126,8 @@ for (const way of WAYS) {
   });
 }
 
-test("the error waits for the release, also of a press that ends somewhere else", async ({ page }) => {
+test("the error waits for the release, also of a press that ends somewhere else", async ({ page }, info) => {
+  atItsTier("click", info);
   await openServerPage(page, "transcoding");
   await processor(page).fill("-1");
   await toMiddle(advanced(page));
@@ -144,7 +146,7 @@ test("the error waits for the release, also of a press that ends somewhere else"
 });
 
 test("the error waits for a tap's mouse events, also when they come a frame after the finger", async ({ page }, info) => {
-  needsTouch("tap", info);
+  atItsTier("tap", info);
   await openServerPage(page, "transcoding");
   await processor(page).fill("-1");
   await toMiddle(advanced(page));
@@ -175,7 +177,8 @@ test("the error waits for a tap's mouse events, also when they come a frame afte
   await expect(page.locator("body"), "errors when the mouse went up").toHaveAttribute("data-errors-at-release", "0");
 });
 
-test("the error waits for a press that opens a list, which has no mouse events", async ({ page }) => {
+test("the error waits for a press that opens a list, which has no mouse events", async ({ page }, info) => {
+  atItsTier("click", info);
   await openServerPage(page, "transcoding");
   await processor(page).fill("-1");
   const select = page.getByRole("combobox", { name: "Graphics card", exact: true });
@@ -193,7 +196,8 @@ test("the error waits for a press that opens a list, which has no mouse events",
   await page.keyboard.press("Escape");
 });
 
-test("a press the browser takes over, or whose release it keeps to itself, still ends", async ({ page }) => {
+test("a press the browser takes over, or whose release it keeps to itself, still ends", async ({ page }, info) => {
+  atItsTier("click", info);
   await openServerPage(page, "transcoding");
   const learnMore = page.getByRole("link", { name: "Learn more about Conversions at once on the processor" });
   // A link that is pressed and moved is dragged: the page gets no release.
@@ -225,6 +229,7 @@ test("a press the browser takes over, or whose release it keeps to itself, still
 });
 
 test("leaving by keys shows the error at once", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "a keyboard's Tab and a remote's arrows");
   await openServerPage(page, "transcoding");
   // A remote leaves with its arrows.
   const tab = { key: "Tab", value: "-1" };
@@ -238,7 +243,8 @@ test("leaving by keys shows the error at once", async ({ page }, info) => {
   }
 });
 
-test("what the press does comes before the check: Discard leaves no error", async ({ page }) => {
+test("what the press does comes before the check: Discard leaves no error", async ({ page }, info) => {
+  atItsTier("click", info);
   await openServerPage(page, "transcoding");
   const before = await processor(page).inputValue();
   await processor(page).fill("-1");

@@ -3,7 +3,7 @@ import { audit, signIn } from "./fixtures";
 import { empty, LATEST, nothing, RESUME } from "./home-empty";
 import { test } from "./test";
 
-/** Home with nothing in its libraries (DESIGN.md §9), as a page at each layout tier. */
+/** Home with nothing in its libraries (DESIGN.md §9), as a page on a phone and on a desktop. */
 
 test("someone who manages libraries is told a scan may be running, and where to look", async ({ page }, info) => {
   await signIn(page);
