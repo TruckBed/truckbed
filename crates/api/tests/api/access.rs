@@ -240,13 +240,20 @@ fn rows() -> Vec<Row> {
             // One the sender may add doesn't carry the other in with it.
             |x: &Ids| json!({"itemIds": [x.home, x.movie]}),
         ]
-        .map(|body| {
-            row(
+        .into_iter()
+        .flat_map(|body| {
+            let add = row(
                 "POST /api/v1/playlists/{id}/items",
                 NotFound,
                 OK,
                 move |x| with(format!("/api/v1/playlists/{}/items", x.playlist), body(x)),
-            )
+            );
+            let create = row("POST /api/v1/playlists", NotFound, CREATED, move |x| {
+                let mut body = body(x);
+                body["name"] = json!("New");
+                with("/api/v1/playlists".into(), body)
+            });
+            [add, create]
         }),
     );
     // The entry of a title the sender's playlist doesn't hold. One it does hold, from a

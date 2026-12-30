@@ -105,8 +105,12 @@ pub trait SettingsSection:
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
     /// What figment says, without the values of secrets (see [`load_error`]).
-    #[error("invalid settings: {0}")]
-    Load(String),
+    #[error("invalid settings: {message}")]
+    Load {
+        message: String,
+        /// `None` when it isn't known, or the file couldn't be read as text.
+        place: Option<Place>,
+    },
     #[error("invalid settings in [{section}]: {message}")]
     Invalid {
         section: &'static str,
@@ -154,6 +158,19 @@ pub enum SettingsError {
     Io(#[from] std::io::Error),
 }
 
+/// Where the settings can't be used. It names lines and settings and never what is there, which
+/// can be a secret in the wrong place, so it may be shown to whoever manages settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// The config file isn't TOML from here on. Both count from 1, the column in characters.
+    Position { line: usize, column: usize },
+    /// A section, and which of its settings when it is one the section has.
+    Setting {
+        section: String,
+        key: Option<String>,
+    },
+}
+
 /// Checks a reserved table (`[plugin.<id>]`), given its id and the values it would have; the
 /// error says what is wrong.
 pub type TableCheck<'a> = &'a dyn Fn(&str, &Map<String, Value>) -> Result<(), String>;
@@ -175,18 +192,35 @@ struct Entry {
 impl Entry {
     /// Whether the section has this key.
     fn has(&self, field: &str) -> bool {
-        self.schema["properties"].get(field).is_some()
+        has_field(&self.schema, field)
     }
 }
 
 /// The `TRUCKBED__SECTION__KEY` environment variables, as a figment provider. figment reads
 /// each value as a number, a boolean, a list or text, whichever it looks like; a text
-/// setting takes the text whatever it looks like.
-struct Environment<'a>(&'a BTreeMap<&'static str, Entry>);
+/// setting takes the text whatever it looks like. The type of a setting in a reserved table
+/// (`TRUCKBED__PLUGIN__<ID>__<KEY>`) isn't known here, so all but a list is given as text: the
+/// table's owner reads numbers and booleans out of it, and no text can be read back out of a
+/// number (`007`).
+struct Environment<'a>(&'a SettingsRegistry);
 
 impl Environment<'_> {
     fn variables() -> Env {
         Env::prefixed(ENV_PREFIX).split(ENV_SEPARATOR)
+    }
+
+    /// Whether the setting at `path` takes the variable's text instead of what figment `read`.
+    fn takes_text(&self, path: &[&str], read: &figment::value::Value) -> bool {
+        use figment::value::Value as Read;
+        match path {
+            _ if matches!(read, Read::String(..)) => false,
+            [root, _, _] if self.0.reserved.contains(root) => !matches!(read, Read::Array(..)),
+            [section, field] => {
+                let entry = self.0.sections.get(section);
+                entry.is_some_and(|entry| is_text(&entry.schema, field))
+            }
+            _ => false,
+        }
     }
 }
 
@@ -201,22 +235,17 @@ impl figment::Provider for Environment<'_> {
         use figment::value::Value as Read;
         let mut data = Self::variables().data()?;
         for (key, text) in Self::variables().iter() {
-            let Some((section, field)) = key.as_str().split_once('.') else {
-                continue;
-            };
-            if !self
-                .0
-                .get(section)
-                .is_some_and(|entry| is_text(&entry.schema, field))
-            {
-                continue;
-            }
+            let path: Vec<&str> = key.as_str().split('.').collect();
             for sections in data.values_mut() {
-                if let Some(Read::Dict(_, fields)) = sections.get_mut(section)
-                    && let Some(value) = fields.get_mut(field)
-                    && !matches!(value, Read::String(..))
-                {
-                    *value = Read::from(text.trim());
+                let mut read = sections.get_mut(path[0]);
+                for part in &path[1..] {
+                    read = match read {
+                        Some(Read::Dict(_, fields)) => fields.get_mut(*part),
+                        _ => None,
+                    };
+                }
+                if let Some(read) = read.filter(|read| self.takes_text(&path, read)) {
+                    *read = Read::from(text.trim());
                 }
             }
         }
@@ -396,7 +425,12 @@ impl SettingsRegistry {
             figment = figment.merge(file);
         }
         unknown.extend(self.unknown_variables());
-        let loaded = self.load_from(&figment.merge(self.environment()))?;
+        let loaded = self
+            .load_from(&figment.merge(self.environment()))
+            .map_err(|e| match config_file.map(std::fs::read_to_string) {
+                Some(Ok(text)) => with_position(e, &text),
+                _ => e,
+            })?;
         Ok(Loaded { unknown, ..loaded })
     }
 
@@ -407,7 +441,7 @@ impl SettingsRegistry {
 
     /// The settings environment variables set.
     fn environment(&self) -> Known {
-        self.known(&Environment(&self.sections))
+        self.known(&Environment(self))
     }
 
     /// The environment variables that name a registered section and no setting of it.
@@ -560,7 +594,7 @@ impl SettingsRegistry {
             &self
                 .defaults()
                 .merge(Toml::string(&old_text))
-                .merge(Environment(&self.sections)),
+                .merge(Environment(self)),
         )?;
         for (key, values) in sections {
             if self.reserved.contains(key.as_str()) {
@@ -830,22 +864,34 @@ impl SettingsRegistry {
     }
 
     /// `[root.name]` as the config file's `text` gives it, with environment variables on top.
+    /// Empty when it isn't there; an error when something else than a table is.
     fn reserved_table(
         &self,
         text: &str,
         root: &str,
         name: &str,
     ) -> Result<Map<String, Value>, SettingsError> {
-        let all: Value = Figment::from(Toml::string(text))
-            .merge(Environment(&self.sections))
+        let mut all: Map<String, Value> = Figment::from(Toml::string(text))
+            .merge(Environment(self))
             .extract()
-            .map_err(|e| load_error(root, |_| true, e))?;
-        Ok(all
-            .get(root)
-            .and_then(|t| t.get(name))
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default())
+            .map_err(|e| with_position(load_error(root, None, e), text))?;
+        let not_a_table = |table: &str, key: Option<&str>| SettingsError::Load {
+            message: format!("[{table}] is not a table"),
+            place: Some(Place::Setting {
+                section: root.to_owned(),
+                key: key.map(str::to_owned),
+            }),
+        };
+        let mut tables = match all.remove(root) {
+            Some(Value::Object(tables)) => tables,
+            Some(_) => return Err(not_a_table(root, None)),
+            None => return Ok(Map::new()),
+        };
+        match tables.remove(name) {
+            Some(Value::Object(table)) => Ok(table),
+            Some(_) => Err(not_a_table(&format!("{root}.{name}"), Some(name))),
+            None => Ok(Map::new()),
+        }
     }
 
     /// Writes fields of `[root.name]` (a [`reserve`](Self::reserve)d table): each field in
@@ -961,14 +1007,38 @@ fn without_excerpt(message: &str) -> String {
     lines.join(": ")
 }
 
+/// `error` with the position where `text` stops being TOML, when it is about no setting.
+fn with_position(error: SettingsError, text: &str) -> SettingsError {
+    match error {
+        SettingsError::Load {
+            message,
+            place: None,
+        } => SettingsError::Load {
+            message,
+            place: not_toml_from(text),
+        },
+        error => error,
+    }
+}
+
+/// Where `text` stops being TOML; `None` for a text that is. It asks the parser the settings
+/// are read with: another one may take what that one refuses.
+fn not_toml_from(text: &str) -> Option<Place> {
+    let error = Toml::from_str::<serde::de::IgnoredAny>(text).err()?;
+    let before = text.get(..error.span()?.start)?;
+    let line = before.rsplit('\n').next().unwrap_or_default();
+    Some(Place::Position {
+        line: before.matches('\n').count() + 1,
+        column: line.chars().count() + 1,
+    })
+}
+
 /// The error for settings of `section` figment can't read: it names the setting and where
-/// it was set, and leaves out the value when the setting is `secret`.
-fn load_error(
-    section: &str,
-    secret: impl Fn(&str) -> bool,
-    error: figment::Error,
-) -> SettingsError {
+/// it was set, and leaves out the value when the section's `schema` says it is secret. Without
+/// a schema every value is.
+fn load_error(section: &str, schema: Option<&Value>, error: figment::Error) -> SettingsError {
     use figment::error::Kind;
+    let mut place = None;
     let messages: Vec<String> = error
         .into_iter()
         .map(|mut e| {
@@ -976,7 +1046,17 @@ fn load_error(
             if e.path.last().is_some_and(|last| last == section) {
                 e.path.rotate_right(1);
             }
-            if e.path.get(1).is_some_and(|field| secret(field)) {
+            let field = e.path.get(1);
+            if !e.path.is_empty() {
+                place.get_or_insert_with(|| Place::Setting {
+                    section: section.to_owned(),
+                    key: field
+                        .filter(|field| schema.is_some_and(|s| has_field(s, field)))
+                        .cloned(),
+                });
+            }
+            let secret = |field: &String| schema.is_none_or(|s| is_secret(s, field));
+            if field.is_some_and(secret) {
                 e.kind = Kind::Message(match e.kind {
                     Kind::InvalidType(_, expected) | Kind::InvalidValue(_, expected) => {
                         format!("expected {expected}")
@@ -987,7 +1067,10 @@ fn load_error(
             without_excerpt(&e.to_string())
         })
         .collect();
-    SettingsError::Load(messages.join("\n"))
+    SettingsError::Load {
+        message: messages.join("\n"),
+        place,
+    }
 }
 
 /// Sets fields of the table at `path` (`["server"]`, `["plugin", "webhook"]`) in the config
@@ -1157,10 +1240,9 @@ fn toml_value(value: &Value) -> Option<toml_edit::Value> {
 }
 
 fn extract_section<S: SettingsSection>(figment: &Figment) -> Result<Value, SettingsError> {
-    let section: S = figment.extract_inner(S::KEY).map_err(|e| {
-        let schema = section_schema::<S>();
-        load_error(S::KEY, |field| is_secret(&schema, field), e)
-    })?;
+    let section: S = figment
+        .extract_inner(S::KEY)
+        .map_err(|e| load_error(S::KEY, Some(&section_schema::<S>()), e))?;
     section
         .validate()
         .map_err(|message| SettingsError::Invalid {
@@ -1249,6 +1331,11 @@ fn join_lines(text: &str) -> String {
         .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// Whether a section's schema has this field.
+fn has_field(schema: &Value, field: &str) -> bool {
+    schema["properties"].get(field).is_some()
 }
 
 fn is_secret(schema: &Value, field: &str) -> bool {
@@ -1965,6 +2052,51 @@ mod tests {
         });
     }
 
+    /// Nothing here knows the type of a plugin's setting: the plugin host reads a number or a
+    /// boolean out of the text, and text that looks like one has to reach it as it is.
+    #[test]
+    fn a_reserved_table_gets_environment_values_as_text() {
+        Jail::expect_with(|jail| {
+            let path = jail.directory().join("truckbed.toml");
+            let mut reg = registry();
+            reg.reserve("plugin");
+            jail.create_file(
+                "truckbed.toml",
+                "[plugin.hook]\npin = \"file\"\ncount = 3\n",
+            )?;
+            for (value, read) in [
+                ("1984", json!("1984")),
+                ("007", json!("007")),
+                ("1.50", json!("1.50")),
+                ("-3", json!("-3")),
+                ("true", json!("true")),
+                ("{a=1}", json!("{a=1}")),
+                (" 12 ", json!("12")),
+                ("\"1984\"", json!("1984")),
+                ("plain, text", json!("plain, text")),
+                // A list setting can't be told from a text one, and only the list is read here.
+                ("[a, \"1\"]", json!(["a", "1"])),
+            ] {
+                jail.set_env("TRUCKBED__PLUGIN__HOOK__PIN", value);
+                let table = reg.table(Some(&path), "plugin", "hook").unwrap();
+                assert_eq!(table["pin"], read, "{value}");
+                assert_eq!(table["count"], 3, "the file's types stay");
+                // The check of a save and of an import sees the same.
+                let sees = |table: &Map<String, Value>| {
+                    assert_eq!(table["pin"], read, "{value}");
+                    Ok(())
+                };
+                let count = json!({"count": 3}).as_object().unwrap().clone();
+                reg.save_table(&path, "plugin", "hook", &count, &[], sees)
+                    .unwrap();
+                let sections = reg.read_import("[plugin.hook]\ncount = 3\n").unwrap();
+                reg.import(&path, &sections, &|_, _| false, &|_, table| sees(table))
+                    .unwrap();
+            }
+            Ok(())
+        });
+    }
+
     /// The file has to load once an environment variable is gone. One that already doesn't
     /// load without its environment can still be saved.
     #[test]
@@ -2045,6 +2177,62 @@ mod tests {
                 error.contains("high") && error.contains("demo.port"),
                 "{error}"
             );
+            Ok(())
+        });
+    }
+
+    /// Where a file is broken is data, not something to read out of a message: the position
+    /// where it stops being TOML, or the section and, when the section has it, the setting.
+    #[test]
+    fn a_broken_file_has_a_place() {
+        Jail::expect_with(|jail| {
+            let path = jail.directory().join("truckbed.toml");
+            let mut reg = both();
+            reg.reserve("plugin");
+            let place = |error: SettingsError| match error {
+                SettingsError::Load { place, .. } => place,
+                other => panic!("not a load error: {other}"),
+            };
+            let at = |line, column| Some(Place::Position { line, column });
+            let setting = |section: &str, key: Option<&str>| {
+                Some(Place::Setting {
+                    section: section.into(),
+                    key: key.map(str::to_owned),
+                })
+            };
+            for (file, expected) in [
+                ("oops", at(1, 5)),
+                ("[demo]\nport = 1\n[extras]\nkey = hunter2\n", at(4, 7)),
+                ("[demo]\nname = \"é\" oops\n", at(2, 12)),
+                ("[demo]\nport = 1\nport = 2\n", at(3, 1)),
+                // An inline table over several lines is TOML 1.1, and settings are read as 1.0.
+                ("demo = {\n  port = 1,\n}\n", at(1, 9)),
+                ("[demo]\nport = \"high\"\n", setting("demo", Some("port"))),
+                ("[extras]\nkey = [1]\n", setting("extras", Some("key"))),
+                ("demo = 3\n", setting("demo", None)),
+            ] {
+                std::fs::write(&path, file).unwrap();
+                let error = reg.load(Some(&path)).unwrap_err();
+                assert_eq!(place(error), expected, "{file}");
+                if matches!(expected, Some(Place::Position { .. })) {
+                    let table = reg.table(Some(&path), "plugin", "hook");
+                    assert_eq!(place(table.unwrap_err()), expected, "{file}");
+                }
+            }
+            for (file, expected) in [
+                ("plugin = 3\n", setting("plugin", None)),
+                ("[plugin]\nhook = 3\n", setting("plugin", Some("hook"))),
+            ] {
+                std::fs::write(&path, file).unwrap();
+                let table = reg.table(Some(&path), "plugin", "hook");
+                assert_eq!(place(table.unwrap_err()), expected, "{file}");
+                assert_eq!(
+                    reg.table(Some(&path), "plugin", "other").is_ok(),
+                    file.contains("hook")
+                );
+            }
+            std::fs::write(&path, b"# \xff\n").unwrap();
+            assert_eq!(place(reg.load(Some(&path)).unwrap_err()), None);
             Ok(())
         });
     }

@@ -44,11 +44,16 @@ where
         let axum::Json(Object { value, unknown }) = axum::Json::from_request(req, state).await?;
         match unknown {
             None => Ok(Self(value)),
-            Some(field) => Err(ApiError::bad_request(format!(
-                "unknown field `{field}`: this request doesn't take it"
-            ))),
+            Some(field) => Err(unknown_field(&field)),
         }
     }
+}
+
+/// 400 for a `field` the request doesn't define.
+pub(crate) fn unknown_field(field: &str) -> ApiError {
+    ApiError::bad_request(format!(
+        "unknown field `{field}`: this request doesn't take it"
+    ))
 }
 
 /// A `T` read from a JSON object only. serde also takes an array for a struct, as its fields

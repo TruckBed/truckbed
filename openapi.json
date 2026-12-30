@@ -6771,13 +6771,13 @@
         "tags": [
           "playlists"
         ],
-        "summary": "Makes an empty playlist.",
+        "summary": "Makes a playlist, empty or with titles in it: when a title is refused, no playlist is made.\nWith a `requestKey` it is safe to repeat.",
         "operationId": "create_playlist",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PlaylistRequest"
+                "$ref": "#/components/schemas/CreatePlaylistRequest"
               }
             }
           },
@@ -6785,6 +6785,7 @@
         },
         "responses": {
           "201": {
+            "description": "The new playlist, or the one an earlier request with the same `requestKey` made",
             "content": {
               "application/json": {
                 "schema": {
@@ -6821,8 +6822,18 @@
               }
             }
           },
+          "404": {
+            "description": "A title you can't see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "`playlist_limit`: you keep as many playlists as an account may",
+            "description": "`playlist_limit`: you keep as many playlists as an account may; `playlist_full`: the titles are more than a playlist holds",
             "content": {
               "application/json": {
                 "schema": {
@@ -6967,7 +6978,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PlaylistRequest"
+                "$ref": "#/components/schemas/RenamePlaylistRequest"
               }
             }
           },
@@ -8265,16 +8276,6 @@
               }
             }
           },
-          "400": {
-            "description": "`invalid_settings`: the config file can't be read",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            }
-          },
           "401": {
             "content": {
               "application/json": {
@@ -8294,6 +8295,16 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`config_unreadable`: the server's config file is broken, and the `message` says where",
             "content": {
               "application/json": {
                 "schema": {
@@ -8407,6 +8418,16 @@
           },
           "412": {
             "description": "Changed by someone else since it was loaded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`config_unreadable`: the server's config file is broken, and the `message` says where",
             "content": {
               "application/json": {
                 "schema": {
@@ -12051,6 +12072,37 @@
               "type": "string"
             },
             "description": "Absolute folder paths as seen by the server (inside the container, if any)."
+          }
+        }
+      },
+      "CreatePlaylistRequest": {
+        "type": "object",
+        "description": "A new playlist.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "itemIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Titles it starts with, by the rules of `itemIds` in `POST /playlists/{id}/items`.\n`null`, or left out: it starts empty."
+          },
+          "name": {
+            "type": "string",
+            "description": "1-80 characters, on one line. Names needn't be unique."
+          },
+          "requestKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Makes the request safe to send again when its answer didn't arrive: 1-64 characters you\nmake up for this playlist, a random id for example, and send with every try. Once a\nrequest with the key has made a playlist, another one from your account makes none: its\nanswer is that playlist as it is by then, whatever else the request says. Deleting the\nplaylist frees the key."
           }
         }
       },
@@ -16125,19 +16177,6 @@
           }
         }
       },
-      "PlaylistRequest": {
-        "type": "object",
-        "description": "A new playlist, or a playlist's new name.",
-        "required": [
-          "name"
-        ],
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "1-80 characters, on one line. Names needn't be unique."
-          }
-        }
-      },
       "PluginDto": {
         "type": "object",
         "required": [
@@ -16485,7 +16524,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "`gpu_unavailable`, `ffmpeg_missing`, `ffprobe_missing`, `library_folder_missing`,\n`library_folders_overlap`, `scan_failures`, `library_titles_missing`,\n`errors_logged`, `restart_required`, `email_links_unavailable`, `plugins_unavailable`,\n`plugin_needs_approval`, `plugin_misconfigured`, `plugin_stopped`, `plugin_file_invalid`,\n`notification_failing`, `setting_fallback` (the server started with a setting's\ndefault), `setting_unknown` (it started without a key that names no setting; `place` is\nthe file or the environment variable it is in). New codes may be added; show a generic\ntext for unknown ones."
+            "description": "`gpu_unavailable`, `ffmpeg_missing`, `ffprobe_missing`, `library_folder_missing`,\n`library_folders_overlap`, `scan_failures`, `library_titles_missing`,\n`errors_logged`, `restart_required`, `email_links_unavailable`, `plugins_unavailable`,\n`plugin_needs_approval`, `plugin_misconfigured`, `plugin_stopped`, `plugin_file_invalid`,\n`notification_failing`, `config_unreadable` (the config `file` is broken, so settings\ncan't be read or saved and the server wouldn't start with it; `detail` says where, when\nit's known), `setting_fallback` (the server started with a setting's default),\n`setting_unknown` (it started without a key that names no setting; `place` is the file or\nthe environment variable it is in). New codes may be added; show a generic text for\nunknown ones."
           },
           "detail": {
             "type": [
@@ -16746,6 +16785,19 @@
         "properties": {
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "RenamePlaylistRequest": {
+        "type": "object",
+        "description": "A playlist's new name.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1-80 characters, on one line. Names needn't be unique."
           }
         }
       },

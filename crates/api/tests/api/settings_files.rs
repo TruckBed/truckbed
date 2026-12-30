@@ -2,11 +2,13 @@
 //! tables take `manage_plugins` and are checked and logged like a plugin's own settings page,
 //! and the saved email password goes only to the mail server it was entered for.
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::common::{Harness, Resp};
+use crate::common::{Harness, Logged, Resp, hang_up_once, wait_for};
 use crate::settings_areas::{AREAS, harness, holder, refused, registry};
 
 const IMPORT: &str = "/api/v1/settings/import";
@@ -349,4 +351,80 @@ async fn a_broken_config_file_is_the_servers_error_and_says_where() {
     assert_eq!(view["values"]["library"]["value"], 1);
     let export = h.get(EXPORT, Some(&admin)).await;
     assert_eq!(export.status, StatusCode::OK, "{}", export.text());
+}
+
+/// The problems list names a config file that can't be used, where it is broken and nothing of
+/// what it has there. Asking for the list, which open clients do all day, logs nothing.
+#[tokio::test]
+async fn a_broken_config_file_is_a_problem_until_it_is_mended() {
+    let h = harness().await;
+    let admin = h.admin().await;
+    let logged = Logged::start();
+    let listed = async || {
+        let r = h.get("/api/v1/system/problems", Some(&admin)).await;
+        let problems = r.json_ok();
+        let found = problems.as_array().unwrap().iter();
+        let mut found = found.filter(|p| p["code"] == "config_unreadable");
+        (found.next().cloned(), found.count())
+    };
+    assert_eq!(listed().await, (None, 0), "there is no file yet");
+
+    for (broken, place) in [
+        (
+            "[email]\nsmtp_password = hunter2\n",
+            "it isn't valid TOML at line 2, column 17",
+        ),
+        (
+            "[library]\nvalue = \"hunter2\"\n",
+            "the value of `library.value` can't be used",
+        ),
+    ] {
+        std::fs::write(&h.config_file, broken).unwrap();
+        let problem = json!({
+            "code": "config_unreadable",
+            "severity": "error",
+            "params": {"file": h.config_file.to_str().unwrap()},
+            "detail": format!("the server's config file is broken: {place}"),
+        });
+        assert_eq!(listed().await, (Some(problem), 0), "{broken}");
+    }
+    assert_eq!(logged.lines("config file"), Vec::<String>::new());
+
+    std::fs::write(&h.config_file, "[library]\nvalue = 1\n").unwrap();
+    assert_eq!(listed().await, (None, 0), "mended");
+}
+
+/// A client that goes away once its change is in the config file: the change is in the settings
+/// history and in effect all the same, whether a section was saved or a file imported.
+#[tokio::test]
+async fn a_change_whose_client_goes_away_is_not_half_made() {
+    let h = harness().await;
+    let admin = h.admin().await;
+    let is_whole = async |host: &str, logged: usize| {
+        let whole = async || {
+            let (entries, smtp) = (entries(&h, &admin).await, h.state.accounts.policy().smtp);
+            let runs_with = smtp.map(|s| s.host);
+            if entries == logged && runs_with.as_deref() == Some(host) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{entries} entries in the history, and the server runs with {runs_with:?}"
+                ))
+            }
+        };
+        wait_for("the change to be whole", Duration::from_secs(5), whole).await;
+    };
+
+    let save = h.put(
+        "/api/v1/settings/email",
+        Some(&admin),
+        json!({"smtp_host": "saved.example.com"}),
+    );
+    hang_up_once(|| saved(&h).contains("saved.example.com"), save).await;
+    is_whole("saved.example.com", 1).await;
+
+    let file = "[email]\nsmtp_host = \"imported.example.com\"\n";
+    let imported = || saved(&h).contains("imported.example.com");
+    hang_up_once(imported, import(&h, &admin, file)).await;
+    is_whole("imported.example.com", 2).await;
 }

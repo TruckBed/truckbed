@@ -1605,14 +1605,6 @@ pub struct PlaylistDetailDto {
     pub entries: Vec<PlaylistEntryDto>,
 }
 
-/// A new playlist, or a playlist's new name.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PlaylistRequest {
-    /// 1-80 characters, on one line. Names needn't be unique.
-    pub name: String,
-}
-
 /// Titles to add to a playlist.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1665,10 +1657,12 @@ pub struct Problem {
     /// `library_folders_overlap`, `scan_failures`, `library_titles_missing`,
     /// `errors_logged`, `restart_required`, `email_links_unavailable`, `plugins_unavailable`,
     /// `plugin_needs_approval`, `plugin_misconfigured`, `plugin_stopped`, `plugin_file_invalid`,
-    /// `notification_failing`, `setting_fallback` (the server started with a setting's
-    /// default), `setting_unknown` (it started without a key that names no setting; `place` is
-    /// the file or the environment variable it is in). New codes may be added; show a generic
-    /// text for unknown ones.
+    /// `notification_failing`, `config_unreadable` (the config `file` is broken, so settings
+    /// can't be read or saved and the server wouldn't start with it; `detail` says where, when
+    /// it's known), `setting_fallback` (the server started with a setting's default),
+    /// `setting_unknown` (it started without a key that names no setting; `place` is the file or
+    /// the environment variable it is in). New codes may be added; show a generic text for
+    /// unknown ones.
     pub code: String,
     pub severity: Severity,
     /// Values for the message, e.g. `library` and `path`.

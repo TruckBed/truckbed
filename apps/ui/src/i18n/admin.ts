@@ -808,6 +808,7 @@ export const enAdmin = {
   problems: {
     plugins_unavailable: "Plugins couldn't start, so none of them run: their folder {{path}} can't be used.",
     setting_fallback: "The value of {{setting}} can't be used, so the server started with the default. Change the setting, then restart the server.",
+    config_unreadable: "The server's config file {{file}} is broken. Until it's corrected, settings can't be shown or saved, and the server won't start again.",
     setting_unknown: "This server has no setting {{setting}}, so it's ignored. It comes from {{place}}: correct or remove it there, then restart the server.",
     plugin_needs_approval: "{{plugin}} asks for more than you approved, so it's paused until you approve it.",
     plugin_misconfigured: "{{plugin}} isn't running: its settings aren't valid.",

@@ -1,11 +1,13 @@
 //! Playlists: private to their account, a series or season added as its episodes in order,
 //! each title once, ordered by moves, hidden (not removed) outside the account's libraries,
-//! capped, and switched off per role.
+//! capped, switched off per role, and made once however often the request is sent.
 
 use crate::common::{Harness, movie, role, series, user};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use truckbed_db::sqlx;
+
+const LISTS: &str = "/api/v1/playlists";
 
 async fn create(h: &Harness, token: &str, name: &str) -> i64 {
     let r = h
@@ -229,6 +231,157 @@ async fn bad_requests_and_other_peoples_playlists() {
     // Signed out: 401.
     let r = h.get("/api/v1/playlists", None).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+/// A new playlist takes the titles it starts with, by the rules for adding them later. When
+/// they are refused, no playlist is made.
+#[tokio::test]
+async fn a_playlist_is_made_with_its_titles_or_not_at_all() {
+    let h = Harness::new().await;
+    let admin = h.admin().await;
+    let (films, alien) = movie(&h, "Alien").await;
+    let (_, brazil) = movie(&h, "Brazil").await;
+    let (_, show, _, [s1e1, s1e2, s2e1, s2e2]) = series(&h, "Show").await;
+    let limited = json!({"libraryAccess": "own", "libraryIds": [films]});
+    let (_, sam) = user(&h, &admin, "sam", limited).await;
+    let ask = async |token: &str, body: Value| h.post(LISTS, Some(token), body).await;
+
+    let body = json!({"name": " Mixed ", "itemIds": [s1e2, alien, show, alien]});
+    let made = ask(&admin, body).await.json_at(StatusCode::CREATED);
+    assert_eq!(made["name"], "Mixed");
+    assert_eq!(made["itemCount"], 5);
+    let id = made["id"].as_i64().unwrap();
+    let entries = order(&h, &admin, id).await;
+    assert_eq!(entries, [s1e2, alien, s1e1, s2e1, s2e2]);
+    let made = ask(
+        &admin,
+        json!({"name": "Bare", "itemIds": null, "requestKey": null}),
+    )
+    .await;
+    assert_eq!(made.json_at(StatusCode::CREATED)["itemCount"], 0);
+
+    let too_many = vec![alien; truckbed_db::playlists::MAX_ENTRIES as usize + 1];
+    let (bad, missing) = (StatusCode::BAD_REQUEST, StatusCode::NOT_FOUND);
+    for (what, status, body) in [
+        ("no titles", bad, json!({"itemIds": []})),
+        ("too many titles", bad, json!({"itemIds": too_many})),
+        (
+            "no such title",
+            missing,
+            json!({"itemIds": [alien, 999_999]}),
+        ),
+        (
+            "a hidden title",
+            missing,
+            json!({"itemIds": [alien, brazil]}),
+        ),
+        ("an empty key", bad, json!({"requestKey": ""})),
+        ("a long key", bad, json!({"requestKey": "é".repeat(65)})),
+        (
+            "a bad name",
+            bad,
+            json!({"name": " ", "itemIds": [alien], "requestKey": "k"}),
+        ),
+    ] {
+        let mut request = json!({"name": "Sam's"});
+        let fields = body.as_object().unwrap().clone();
+        request.as_object_mut().unwrap().extend(fields);
+        let r = ask(&sam, request).await;
+        assert_eq!(r.status, status, "{what}: {}", r.text());
+    }
+    let kept = h.get(LISTS, Some(&sam)).await.json_ok();
+    assert_eq!(kept, json!([]), "nothing was made");
+    let longest = json!({"name": "Sam's", "itemIds": [alien], "requestKey": "é".repeat(64)});
+    let made = ask(&sam, longest).await.json_at(StatusCode::CREATED);
+    assert_eq!(made["itemCount"], 1);
+}
+
+/// A client that didn't get its answer sends the request again: it gets the playlist it made,
+/// as it is by then, and nothing changes.
+#[tokio::test]
+async fn a_request_sent_again_answers_with_the_playlist_it_made() {
+    let h = Harness::new().await;
+    let admin = h.admin().await;
+    let (_, alien) = movie(&h, "Alien").await;
+    let (_, brazil) = movie(&h, "Brazil").await;
+    let (pat_id, pat) = user(&h, &admin, "pat", json!({})).await;
+    let request = json!({"name": "Friday", "itemIds": [alien], "requestKey": "k-1"});
+    let ask = async |token: &str, body: &Value| {
+        let r = h.post(LISTS, Some(token), body.clone()).await;
+        r.json_at(StatusCode::CREATED)
+    };
+    let lists = async |token: &str| h.get(LISTS, Some(token)).await.json_ok();
+
+    let made = ask(&pat, &request).await;
+    assert_eq!(ask(&pat, &request).await, made);
+    assert_eq!(lists(&pat).await, json!([made]));
+
+    // Changed since, its title gone from the library and the account at its cap: still that
+    // playlist, as it is.
+    let id = made["id"].as_i64().unwrap();
+    add(&h, &pat, id, json!({"itemIds": [brazil]})).await;
+    let uri = format!("{LISTS}/{id}");
+    let renamed = h.patch(&uri, Some(&pat), json!({"name": "Saturday"})).await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text());
+    let db = h.state.db.pool();
+    let gone = sqlx::query("DELETE FROM items WHERE id = ?").bind(alien);
+    gone.execute(db).await.unwrap();
+    sqlx::query(
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < ?)
+         INSERT INTO playlists (user_id, name, created_at, updated_at)
+         SELECT ?, 'p' || x, 0, 0 FROM n",
+    )
+    .bind(truckbed_db::playlists::MAX_PLAYLISTS - 1)
+    .bind(pat_id)
+    .execute(db)
+    .await
+    .unwrap();
+    let before = lists(&pat).await;
+    let again = ask(&pat, &request).await;
+    assert_eq!(again["id"], id);
+    assert_eq!(
+        (&again["name"], &again["itemCount"]),
+        (&json!("Saturday"), &json!(1))
+    );
+    assert_eq!(lists(&pat).await, before, "nothing changed");
+
+    // The key is the account's own, and goes with its playlist. Without one, every request
+    // makes a playlist.
+    let request = json!({"name": "Friday", "requestKey": "k-1"});
+    let theirs = ask(&admin, &request).await;
+    assert_ne!(theirs["id"], id);
+    let r = h
+        .delete(&format!("{LISTS}/{}", theirs["id"]), Some(&admin))
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    ask(&admin, &request).await;
+    for _ in 0..2 {
+        ask(&admin, &json!({"name": "Friday"})).await;
+    }
+    assert_eq!(lists(&admin).await.as_array().unwrap().len(), 3);
+}
+
+/// SQLite gives the highest account id out again once its account is gone. The new account
+/// that gets it has none of the old one's keys.
+#[tokio::test]
+async fn a_deleted_accounts_key_does_not_come_back_with_its_id() {
+    let h = Harness::new().await;
+    let admin = h.admin().await;
+    let (_, alien) = movie(&h, "Alien").await;
+    let request = json!({"name": "Mine", "requestKey": "k-1"});
+    let (first, token) = user(&h, &admin, "pat", json!({})).await;
+    let made = h.post(LISTS, Some(&token), request.clone()).await;
+    let old = made.json_at(StatusCode::CREATED)["id"].as_i64().unwrap();
+    add(&h, &token, old, json!({"itemIds": [alien]})).await;
+    let gone = h
+        .delete(&format!("/api/v1/users/{first}"), Some(&admin))
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text());
+
+    let (second, token) = user(&h, &admin, "kim", json!({})).await;
+    assert_eq!(second, first, "the id came back");
+    let made = h.post(LISTS, Some(&token), request).await;
+    assert_eq!(made.json_at(StatusCode::CREATED)["itemCount"], 0);
 }
 
 /// An entry in a library the account can't see is left out of the answers, and comes back

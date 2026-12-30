@@ -102,23 +102,75 @@ pub async fn get(
     Ok(qb.build_query_as().fetch_optional(db.pool()).await?)
 }
 
-/// Makes an empty playlist. Refused with [`Refusal::TooManyPlaylists`] when the account
-/// already keeps [`MAX_PLAYLISTS`]: the count and the insert are one statement.
-pub async fn create(db: &Db, user_id: i64, name: &str) -> Result<i64> {
-    let now = now_ms();
+/// A playlist to make.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NewPlaylist<'a> {
+    pub name: &'a str,
+    /// Titles it starts with, as [`add`] takes them.
+    pub item_ids: &'a [i64],
+    /// Names the request that asks for it, among the account's own.
+    pub request_key: Option<&'a str>,
+}
+
+/// An empty playlist with this name, asked for without a key.
+impl<'a> From<&'a str> for NewPlaylist<'a> {
+    fn from(name: &'a str) -> Self {
+        Self {
+            name,
+            ..Self::default()
+        }
+    }
+}
+
+/// Makes a playlist with its titles and returns its id. When the account has one that was made
+/// with the same `request_key`, that one's id is the answer and nothing changes. Refused, and
+/// nothing is made, with [`Refusal::TooManyPlaylists`] when the account already keeps
+/// [`MAX_PLAYLISTS`] and with [`Refusal::PlaylistFull`] when the titles are more than
+/// [`MAX_ENTRIES`].
+pub async fn create<'a>(db: &Db, user_id: i64, new: impl Into<NewPlaylist<'a>>) -> Result<i64> {
+    let new = new.into();
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(key) = new.request_key
+        && let Some(made) = made_with(&mut *tx, user_id, key).await?
+    {
+        return Ok(made);
+    }
     let id: Option<i64> = sqlx::query_scalar(
-        "INSERT INTO playlists (user_id, name, created_at, updated_at)
-         SELECT ?1, ?2, ?3, ?3
-         WHERE (SELECT COUNT(*) FROM playlists WHERE user_id = ?1) < ?4
+        "INSERT INTO playlists (user_id, name, request_key, created_at, updated_at)
+         SELECT ?1, ?2, ?3, ?4, ?4
+         WHERE (SELECT COUNT(*) FROM playlists WHERE user_id = ?1) < ?5
          RETURNING id",
     )
     .bind(user_id)
-    .bind(name)
-    .bind(now)
+    .bind(new.name)
+    .bind(new.request_key)
+    .bind(now_ms())
     .bind(MAX_PLAYLISTS)
-    .fetch_optional(db.pool())
+    .fetch_optional(&mut *tx)
     .await?;
-    Ok(id.ok_or(Refusal::TooManyPlaylists)?)
+    let id = id.ok_or(Refusal::TooManyPlaylists)?;
+    add_in(&mut tx, id, new.item_ids, None).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// The account's playlist that was made with this request key, while it keeps it.
+pub async fn made_with_key(db: &Db, user_id: i64, request_key: &str) -> Result<Option<i64>> {
+    made_with(db.pool(), user_id, request_key).await
+}
+
+async fn made_with(
+    db: impl sqlx::SqliteExecutor<'_>,
+    user_id: i64,
+    request_key: &str,
+) -> Result<Option<i64>> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM playlists WHERE user_id = ? AND request_key = ?")
+            .bind(user_id)
+            .bind(request_key)
+            .fetch_optional(db)
+            .await?,
+    )
 }
 
 /// `false` when there is no such playlist of the account's.
@@ -240,17 +292,29 @@ pub async fn add(
     if !owns(&mut tx, user_id, playlist_id).await? {
         return Ok(None);
     }
+    let added = add_in(&mut tx, playlist_id, item_ids, before).await?;
+    tx.commit().await?;
+    Ok(Some(added))
+}
+
+/// [`add`] inside a transaction that is committed only when this isn't refused.
+async fn add_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    playlist_id: i64,
+    item_ids: &[i64],
+    before: Option<i64>,
+) -> Result<Added> {
     let held: std::collections::HashSet<i64> =
         sqlx::query_scalar("SELECT item_id FROM playlist_entries WHERE playlist_id = ?")
             .bind(playlist_id)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut **tx)
             .await?
             .into_iter()
             .collect();
     let mut seen = std::collections::HashSet::new();
     let (mut new, mut already) = (Vec::new(), 0);
     for id in item_ids {
-        for entry in playable(&mut tx, *id).await? {
+        for entry in playable(tx, *id).await? {
             if !seen.insert(entry) {
                 continue;
             }
@@ -274,7 +338,7 @@ pub async fn add(
                 )
                 .bind(playlist_id)
                 .bind(item)
-                .fetch_optional(&mut *tx)
+                .fetch_optional(&mut **tx)
                 .await?,
                 None => None,
             };
@@ -287,7 +351,7 @@ pub async fn add(
                 .bind(count)
                 .bind(playlist_id)
                 .bind(at)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
                 at
             }
@@ -297,7 +361,7 @@ pub async fn add(
                      WHERE playlist_id = ?",
                 )
                 .bind(playlist_id)
-                .fetch_one(&mut *tx)
+                .fetch_one(&mut **tx)
                 .await?
             }
         };
@@ -311,16 +375,15 @@ pub async fn add(
             .bind(item)
             .bind(start + offset)
             .bind(now)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         }
-        touch(&mut tx, playlist_id).await?;
+        touch(tx, playlist_id).await?;
     }
-    tx.commit().await?;
-    Ok(Some(Added {
+    Ok(Added {
         added: count,
         already,
-    }))
+    })
 }
 
 /// Takes a title out of one of the account's playlists; `false` when it wasn't in one of
@@ -625,6 +688,40 @@ mod tests {
         );
     }
 
+    /// One request sent several times at once, over connections of their own: one of them
+    /// makes the playlist, and all of them get it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_request_key_makes_one_playlist_over_many_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("truckbed.db")).await.unwrap();
+        let user = test_support::user(&db, "a", BuiltinRole::Default).await;
+        let lib = test_support::library(&db, LibraryKind::Movies).await;
+        let film = item(&db, lib, None, ItemKind::Movie, "a", None).await;
+        let start = std::sync::Arc::new(tokio::sync::Barrier::new(8));
+        let requests: Vec<_> = (0..8)
+            .map(|_| {
+                let (db, start) = (db.clone(), start.clone());
+                tokio::spawn(async move {
+                    start.wait().await;
+                    let new = NewPlaylist {
+                        name: "Once",
+                        item_ids: &[film],
+                        request_key: Some("key"),
+                    };
+                    create(&db, user, new).await.unwrap()
+                })
+            })
+            .collect();
+        let mut made = Vec::new();
+        for request in requests {
+            made.push(request.await.unwrap());
+        }
+        let kept = list(&db, user, None).await.unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(made, [kept[0].id; 8]);
+        assert_eq!(kept[0].item_count, 1);
+    }
+
     #[tokio::test]
     async fn the_caps_hold() {
         let db = test_support::db().await;
@@ -673,6 +770,20 @@ mod tests {
         let e = add(&db, other, full, &[a, b], None).await.unwrap_err();
         assert_eq!(refusal(e), Refusal::PlaylistFull);
         assert_eq!(order(&db, full).await.len(), 4999);
+        // One made with more titles than fit isn't made, and its key is free.
+        let mut titles = order(&db, full).await;
+        titles.extend([a, b]);
+        let mut new = NewPlaylist {
+            name: "Too many",
+            item_ids: &titles,
+            request_key: Some("key"),
+        };
+        let e = create(&db, other, new).await.unwrap_err();
+        assert_eq!(refusal(e), Refusal::PlaylistFull);
+        assert_eq!(list(&db, other, None).await.unwrap().len(), 1);
+        new.item_ids = &titles[1..];
+        let made = create(&db, other, new).await.unwrap();
+        assert_eq!(order(&db, made).await, titles[1..]);
         let done = add(&db, other, full, &[a], None).await.unwrap();
         assert_eq!(
             done,
