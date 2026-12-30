@@ -546,6 +546,7 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **How often:** the waits are 1, 2, 4, 8 and 16 hours. When the try after the last wait fails too, the title stops waiting until someone refreshes it or its library's metadata.
 - **A plugin that keeps failing rests:** after three failed lookups in a row it isn't asked for ten minutes, and titles refreshed meanwhile get a next try as if it had failed. Then one lookup is tried.
 - **A plugin that is turned on, or whose settings are saved,** has its waiting titles tried at the next scan; a title that has stopped waiting needs a refresh. Removing the plugin forgets them.
+- **A lookup that is stopped** (the plugin's settings were saved, or it was turned on again, updated or turned off meanwhile) is neither a failure nor an answer: its title is due at the next scan and keeps its count of failures.
 - **Why:** a failure is usually the plugin's service, not the title, and a failed lookup can take the plugin's whole request time. Asking again at every scan would look up every title at every scan while a plugin is misconfigured.
 - **Rejected:** marking the title as not refreshed (every scan asks every provider again), and a time limit per plugin kept in memory (a restart forgets it, and one title a working plugin can't read is asked for forever).
 - **Consequences:** a try is a whole refresh of the title, the built-in provider included. A title waits for the first scan after its time, so with scans six hours apart the first tries come with each scan.
