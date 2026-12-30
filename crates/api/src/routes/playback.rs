@@ -21,6 +21,7 @@ use truckbed_transcode::{PlannedRendition, SessionInfo};
 use utoipa::ToSchema;
 
 use super::items::{serve_file, visible_item};
+use super::to_its_end;
 use crate::dto::{
     ChapterDto, MESSAGE_MAX_CHARS, MessageRequest, MessageSent, StopReason, StopRequest,
 };
@@ -543,7 +544,7 @@ async fn own_session(
                 && let Some(ended) = state.playbacks.end(id)
             {
                 tracing::info!(session = %id, "the account doesn't see the title any more, playback ended");
-                close(state, ended).await;
+                close(state, ended).await?;
             }
             Err(e)
         }
@@ -551,11 +552,17 @@ async fn own_session(
 }
 
 /// Ends a playback taken out of the live list, and its HLS session with it: the encoders stop,
-/// the slot is free and the files go. A direct-play one has none.
-async fn close(state: &AppState, ended: Playback) {
-    let id = ended.id.clone();
-    finish(state, ended);
-    state.transcoder.stop(&id).await;
+/// the slot is free and the files go. A direct-play one has none. A player that closes rarely
+/// waits for that.
+async fn close(state: &AppState, ended: Playback) -> ApiResult<()> {
+    let state = state.clone();
+    to_its_end(async move {
+        let id = ended.id.clone();
+        finish(&state, ended);
+        state.transcoder.stop(&id).await;
+        Ok(())
+    })
+    .await
 }
 
 /// The caller's own playback. Someone else's is answered as if there were none.
@@ -741,7 +748,7 @@ pub async fn stop_playback(
 ) -> ApiResult<StatusCode> {
     let playback = own_playback(&state, &current, &session)?;
     if let Some(ended) = state.playbacks.end(&playback.id) {
-        close(&state, ended).await;
+        close(&state, ended).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -792,7 +799,7 @@ pub async fn stop_with_message(
     state
         .playbacks
         .mark_stopped(&ended, StopReason::Stopped, message);
-    close(&state, ended).await;
+    close(&state, ended).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

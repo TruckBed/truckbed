@@ -16,6 +16,7 @@ mod credentials;
 mod demo;
 mod direct_play;
 mod flows;
+mod hang_ups;
 mod history;
 mod items;
 mod keyframe_index;

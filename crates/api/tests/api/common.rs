@@ -5,6 +5,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::{Duration, Instant};
@@ -24,7 +25,9 @@ use truckbed_core::model::{ImageKind, StreamKind};
 use truckbed_db::media::{self, MediaStream, ProbeResult};
 use truckbed_db::{Db, images, sqlx};
 use truckbed_events::EventBus;
-use truckbed_library::{LibraryManager, MetadataRefresher, NoMetadata, ScanOptions};
+use truckbed_library::{
+    LibraryManager, LibraryWatcher, MetadataRefresher, NoMetadata, ScanOptions,
+};
 use truckbed_metadata::tmdb::TmdbClient;
 use truckbed_metadata::{MetadataOptions, MetadataService};
 use truckbed_settings::SettingsRegistry;
@@ -68,6 +71,7 @@ pub struct HarnessBuilder {
     tmdb: Option<String>,
     match_limit: Option<Duration>,
     restartable: bool,
+    watched: bool,
 }
 
 impl HarnessBuilder {
@@ -142,6 +146,12 @@ impl HarnessBuilder {
     /// A server that can restart itself (`Lifecycle::request_restart` works).
     pub fn restartable(mut self) -> Self {
         self.restartable = true;
+        self
+    }
+
+    /// Watches the libraries' folders for changes.
+    pub fn watched(mut self) -> Self {
+        self.watched = true;
         self
     }
 
@@ -237,9 +247,9 @@ impl HarnessBuilder {
             server_name: "Test".into(),
             db,
             bus,
+            watcher: self.watched.then(|| LibraryWatcher::start(library.clone())),
             library,
             metadata,
-            watcher: None,
             auth: AuthConfig {
                 session_ttl: Duration::from_secs(3600),
                 secure_cookies: false,
@@ -348,6 +358,7 @@ impl Harness {
             tmdb: None,
             match_limit: None,
             restartable: false,
+            watched: false,
         }
     }
 
@@ -508,6 +519,52 @@ pub async fn hang_up_once(done: impl Fn() -> bool, request: impl Future<Output =
         answer.map(|r| panic!("answered before it was dropped: {}", r.text()))
     })
     .await;
+}
+
+/// Sends `request` and goes away as soon as it commits `step` to the database (a trigger's event
+/// and table, such as `DELETE ON users`): the server drops the handler at its wait for that
+/// commit, so the step is made and nothing that comes after it. The commit waits until the
+/// request is gone.
+pub async fn hang_up_after(h: &Harness, step: &str, request: impl Future<Output = Resp>) {
+    let db = h.state.db.pool();
+    for statement in [
+        "CREATE TABLE IF NOT EXISTS step_made (n INTEGER)".to_owned(),
+        "DROP TRIGGER IF EXISTS step".to_owned(),
+        format!("CREATE TRIGGER step AFTER {step} BEGIN INSERT INTO step_made VALUES (1); END"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    let committed = Arc::new(tokio::sync::Notify::new());
+    let (gone, until_gone) = std::sync::mpsc::channel::<()>();
+    {
+        // The hooks are the connection's, and a test's database has only this one.
+        let mut connection = db.acquire().await.unwrap();
+        let mut handle = connection.lock_handle().await.unwrap();
+        let made = Arc::new(AtomicBool::new(false));
+        let (making, tell) = (made.clone(), committed.clone());
+        handle.set_update_hook(move |change| {
+            if change.table == "step_made" {
+                making.store(true, Ordering::SeqCst);
+            }
+        });
+        handle.set_commit_hook(move || {
+            if made.swap(false, Ordering::SeqCst) {
+                tell.notify_one();
+                // Returns when the other end is dropped.
+                let _ = until_gone.recv();
+            }
+            true
+        });
+    }
+    tokio::select! {
+        biased;
+        () = committed.notified() => {}
+        r = request => panic!("answered without `{step}`: {}", r.text()),
+    }
+    drop(gone);
 }
 
 /// Opens the caller's event stream and returns its body, positioned after `ready`.

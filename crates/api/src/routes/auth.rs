@@ -14,6 +14,7 @@ use truckbed_db::sessions;
 use truckbed_db::users::{self, NewUser, User, UserUpdate};
 use utoipa::ToSchema;
 
+use super::to_its_end;
 use super::users::{valid_password, valid_username};
 use crate::accounts::Pending;
 use crate::dto::{
@@ -199,35 +200,36 @@ pub async fn setup(
     valid_password(&req.password)?;
 
     let hash = truckbed_auth::hash_password(req.password).await?;
-    // The check for existing accounts and the insert are one transaction, so two setups at
-    // once create one admin.
-    let id = users::create_first(
-        &state.db,
-        &NewUser {
-            display_name: crate::routes::users::display_name(req.display_name)?
-                .unwrap_or_else(|| req.username.clone()),
-            username: req.username,
-            password_hash: hash,
-            role: BuiltinRole::Admin.into(),
-            library_access: LibraryAccess::Role,
-            library_ids: vec![],
-            email: None,
-            email_verified: false,
-        },
-    )
-    .await?
-    .ok_or_else(|| ApiError::conflict("server is already set up"))?;
-    *state.setup_token.lock().expect("setup lock") = None;
-    if let Some(path) = &state.setup_token_file {
-        let _ = tokio::fs::remove_file(path).await;
-    }
-    state.bus.publish(Event::UserCreated { user_id: id });
-    tracing::info!(user_id = id, "setup complete: first admin created");
+    let new = NewUser {
+        display_name: crate::routes::users::display_name(req.display_name)?
+            .unwrap_or_else(|| req.username.clone()),
+        username: req.username,
+        password_hash: hash,
+        role: BuiltinRole::Admin.into(),
+        library_access: LibraryAccess::Role,
+        library_ids: vec![],
+        email: None,
+        email_verified: false,
+    };
+    to_its_end(async move {
+        // The check for existing accounts and the insert are one transaction, so two setups at
+        // once create one admin.
+        let id = users::create_first(&state.db, &new)
+            .await?
+            .ok_or_else(|| ApiError::conflict("server is already set up"))?;
+        *state.setup_token.lock().expect("setup lock") = None;
+        if let Some(path) = &state.setup_token_file {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+        state.bus.publish(Event::UserCreated { user_id: id });
+        tracing::info!(user_id = id, "setup complete: first admin created");
 
-    let user = users::get(&state.db, id)
-        .await?
-        .ok_or_else(|| ApiError::internal("user vanished"))?;
-    sign_in(&state, user, "Setup", "web", StatusCode::CREATED).await
+        let user = users::get(&state.db, id)
+            .await?
+            .ok_or_else(|| ApiError::internal("user vanished"))?;
+        sign_in(&state, user, "Setup", "web", StatusCode::CREATED).await
+    })
+    .await
 }
 
 /// Signs in. Returns a bearer token and also sets the session cookie for browsers.
@@ -416,17 +418,20 @@ pub async fn change_password(
     }
     valid_password(&req.new_password)?;
     let hash = truckbed_auth::hash_password(req.new_password).await?;
-    users::update(
-        &state.db,
-        current.user.id,
-        &UserUpdate {
-            password_hash: Some(hash),
-            ..Default::default()
-        },
-    )
-    .await?;
-    sessions::delete_for_user(&state.db, current.user.id, current.session_id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        users::update(
+            &state.db,
+            current.user.id,
+            &UserUpdate {
+                password_hash: Some(hash),
+                ..Default::default()
+            },
+        )
+        .await?;
+        sessions::delete_for_user(&state.db, current.user.id, current.session_id).await?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 #[cfg(test)]

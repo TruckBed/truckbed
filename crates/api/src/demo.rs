@@ -13,7 +13,7 @@ use truckbed_db::users::{self, NewVisitor, User};
 
 use crate::dto::Problem;
 use crate::error::{ApiError, ApiResult};
-use crate::playbacks;
+use crate::routes::to_its_end;
 use crate::state::AppState;
 
 /// What a visitor may change, as method and route below `/api/v1`: only what is their own.
@@ -138,31 +138,35 @@ pub async fn enter(state: &AppState, limits: &Limits) -> ApiResult<User> {
         display_name: "Visitor".into(),
         password_hash: truckbed_auth::NO_PASSWORD.into(),
     };
-    let entered = users::enter(&state.db, &new, limits.visitors, ms(limits.replace_after))
-        .await?
-        .ok_or_else(|| {
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "demo_full",
-                "the demo is full right now; try again in a few minutes",
-            )
-            .with_header(header::RETRY_AFTER, TRY_AGAIN)
-        })?;
-    if let Some(role_id) = entered.role_created {
-        state.bus.publish(Event::RoleCreated { role_id });
-    }
-    if let Some(user_id) = entered.replaced {
-        playbacks::end_of(state, user_id).await;
-        state.bus.publish(Event::UserDeleted { user_id });
-    }
-    tracing::info!(
-        user_id = entered.id,
-        replaced = entered.replaced,
-        "a demo visitor entered"
-    );
-    users::get(&state.db, entered.id)
-        .await?
-        .ok_or_else(|| ApiError::internal("visitor vanished"))
+    let (state, limits) = (state.clone(), *limits);
+    to_its_end(async move {
+        let entered = users::enter(&state.db, &new, limits.visitors, ms(limits.replace_after))
+            .await?
+            .ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "demo_full",
+                    "the demo is full right now; try again in a few minutes",
+                )
+                .with_header(header::RETRY_AFTER, TRY_AGAIN)
+            })?;
+        if let Some(role_id) = entered.role_created {
+            state.bus.publish(Event::RoleCreated { role_id });
+        }
+        if let Some(user_id) = entered.replaced {
+            state.end_account(user_id).await;
+            state.bus.publish(Event::UserDeleted { user_id });
+        }
+        tracing::info!(
+            user_id = entered.id,
+            replaced = entered.replaced,
+            "a demo visitor entered"
+        );
+        users::get(&state.db, entered.id)
+            .await?
+            .ok_or_else(|| ApiError::internal("visitor vanished"))
+    })
+    .await
 }
 
 /// Deletes the visitors who have been idle for longer than they are kept, with everything they
@@ -172,7 +176,7 @@ pub async fn clean_up(state: &AppState, limits: &Limits) -> truckbed_db::Result<
     // What they play ends first, its history written: a deleted account's id can go to the next
     // one, which would get what is still running in its name.
     for user_id in users::idle_visitors(&state.db, keep_for).await? {
-        playbacks::end_of(state, user_id).await;
+        state.end_account(user_id).await;
     }
     state.playbacks.flush().await;
     let deleted = users::delete_idle_visitors(&state.db, keep_for).await?;

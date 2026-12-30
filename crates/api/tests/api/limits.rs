@@ -212,7 +212,7 @@ async fn the_role_field_is_bounded_and_fixed_for_the_admin_role() {
 /// A harness whose ffmpeg needs no media: a subtitle conversion (`-f ass`) takes a moment
 /// and writes an empty file; anything else (a session's encoder) starts, writes nothing and
 /// runs until its session kills it. Keep the folder for as long as the harness.
-async fn with_stand_in_ffmpeg() -> (Harness, tempfile::TempDir) {
+pub async fn with_stand_in_ffmpeg() -> (Harness, tempfile::TempDir) {
     use std::os::unix::fs::PermissionsExt;
     let bin = tempfile::tempdir().unwrap();
     let ffmpeg = bin.path().join("ffmpeg");

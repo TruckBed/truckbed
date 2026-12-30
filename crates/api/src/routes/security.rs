@@ -15,6 +15,7 @@ use utoipa::ToSchema;
 use super::account::{
     CEREMONY_TTL, PasskeyType, PasskeyUserVerification, relying_party, stored_passkeys, too_many,
 };
+use super::to_its_end;
 use crate::accounts::Pending;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
@@ -202,14 +203,17 @@ pub async fn totp_confirm(
         ));
     };
     attempt.withdrawn();
-    accounts::use_totp_step(&state.db, user_id, step as i64).await?;
-    let (codes, hashes) = fresh_codes();
-    if !accounts::enable_totp(&state.db, user_id, &hashes).await? {
-        return Err(ApiError::conflict("already set up"));
-    }
-    state.bus.publish(Event::UserUpdated { user_id });
-    tracing::info!(user_id, "authenticator app set up");
-    Ok(Json(RecoveryCodes { codes }))
+    to_its_end(async move {
+        accounts::use_totp_step(&state.db, user_id, step as i64).await?;
+        let (codes, hashes) = fresh_codes();
+        if !accounts::enable_totp(&state.db, user_id, &hashes).await? {
+            return Err(ApiError::conflict("already set up"));
+        }
+        state.bus.publish(Event::UserUpdated { user_id });
+        tracing::info!(user_id, "authenticator app set up");
+        Ok(Json(RecoveryCodes { codes }))
+    })
+    .await
 }
 
 /// Turns the authenticator app off (and its recovery codes).
@@ -227,12 +231,15 @@ pub async fn totp_disable(
     Json(req): Json<PasswordConfirm>,
 ) -> ApiResult<StatusCode> {
     confirm_password(&state, current.user.id, req.password).await?;
-    accounts::disable_totp(&state.db, current.user.id).await?;
-    state.bus.publish(Event::UserUpdated {
-        user_id: current.user.id,
-    });
-    tracing::info!(user_id = current.user.id, "authenticator app turned off");
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        accounts::disable_totp(&state.db, current.user.id).await?;
+        state.bus.publish(Event::UserUpdated {
+            user_id: current.user.id,
+        });
+        tracing::info!(user_id = current.user.id, "authenticator app turned off");
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 /// Replaces your recovery codes with new ones (the old ones stop working).
@@ -529,23 +536,26 @@ pub async fn passkey_register_finish(
             failed()
         })?;
     let json = serde_json::to_string(&key).map_err(ApiError::internal)?;
-    let id = accounts::add_passkey(
-        &state.db,
-        user_id,
-        key.cred_id().as_ref(),
-        &rp_id,
-        &name,
-        &json,
-    )
-    .await?;
-    state.bus.publish(Event::UserUpdated { user_id });
-    tracing::info!(user_id, rp_id = %rp_id, "passkey added");
-    let saved = accounts::passkeys(&state.db, user_id)
-        .await?
-        .into_iter()
-        .find(|k| k.id == id)
-        .ok_or_else(|| ApiError::internal("passkey vanished"))?;
-    Ok((StatusCode::CREATED, Json(saved.into())))
+    to_its_end(async move {
+        let id = accounts::add_passkey(
+            &state.db,
+            user_id,
+            key.cred_id().as_ref(),
+            &rp_id,
+            &name,
+            &json,
+        )
+        .await?;
+        state.bus.publish(Event::UserUpdated { user_id });
+        tracing::info!(user_id, rp_id = %rp_id, "passkey added");
+        let saved = accounts::passkeys(&state.db, user_id)
+            .await?
+            .into_iter()
+            .find(|k| k.id == id)
+            .ok_or_else(|| ApiError::internal("passkey vanished"))?;
+        Ok((StatusCode::CREATED, Json(saved.into())))
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -601,13 +611,16 @@ pub async fn remove_passkey(
         return Err(ApiError::not_found("passkey"));
     }
     confirm_password(&state, current.user.id, req.password).await?;
-    if !accounts::delete_passkey(&state.db, current.user.id, id).await? {
-        return Err(ApiError::not_found("passkey"));
-    }
-    state.bus.publish(Event::UserUpdated {
-        user_id: current.user.id,
-    });
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        if !accounts::delete_passkey(&state.db, current.user.id, id).await? {
+            return Err(ApiError::not_found("passkey"));
+        }
+        state.bus.publish(Event::UserUpdated {
+            user_id: current.user.id,
+        });
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 /// Removes a user's authenticator app, recovery codes and passkeys, for someone who lost
@@ -626,10 +639,13 @@ pub async fn reset_user_mfa(
     ManageUsers(actor): ManageUsers,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
-    if !accounts::reset_mfa(&state.db, id, actor.user.permissions).await? {
-        return Err(ApiError::not_found("user"));
-    }
-    state.bus.publish(Event::UserUpdated { user_id: id });
-    tracing::warn!(user_id = id, by = %actor.user.username, "two-step sign-in reset for a user");
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        if !accounts::reset_mfa(&state.db, id, actor.user.permissions).await? {
+            return Err(ApiError::not_found("user"));
+        }
+        state.bus.publish(Event::UserUpdated { user_id: id });
+        tracing::warn!(user_id = id, by = %actor.user.username, "two-step sign-in reset for a user");
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }

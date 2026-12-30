@@ -1036,6 +1036,40 @@ async fn quick_connect_signs_a_tv_in() {
     );
 }
 
+/// SQLite gives the highest account id out again once that account is gone: a device it let in
+/// with a code doesn't sign in as the next account.
+#[tokio::test]
+async fn an_approved_code_ends_with_the_account_that_approved_it() {
+    let h = harness().await;
+    let admin = h.admin().await;
+    let sam = user(&h, &admin, "sam", None).await;
+    let signed_in = h.login("sam", "user-password").await.json_ok();
+    let shown = h.post("/api/v1/auth/quick-connect", None, json!({})).await;
+    let shown = shown.json_ok();
+    let approve = json!({"code": shown["code"]});
+    let approved = h
+        .post(
+            "/api/v1/me/quick-connect",
+            signed_in["token"].as_str(),
+            approve,
+        )
+        .await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.text());
+
+    let gone = h
+        .delete(&format!("/api/v1/users/{sam}"), Some(&admin))
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text());
+    let kim = user(&h, &admin, "kim", None).await;
+    assert_eq!(kim, sam, "the case this test is about");
+    let poll = json!({"secret": shown["secret"]});
+    let r = h.post("/api/v1/auth/quick-connect/poll", None, poll).await;
+    assert_eq!(
+        r.json_at(StatusCode::NOT_FOUND)["code"],
+        "quick_connect_expired"
+    );
+}
+
 #[tokio::test]
 async fn test_email_uses_the_saved_settings() {
     let h = harness().await;

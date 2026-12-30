@@ -7,7 +7,7 @@ use axum::http::{Method, StatusCode, header};
 use serde_json::{Value, json};
 
 /// A picture of `width` × `height` in `format` (opaque for JPEG, half transparent otherwise).
-fn picture(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+pub fn picture(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
     let rgba = image::RgbaImage::from_pixel(width, height, image::Rgba([30, 120, 200, 128]));
     let img = if format == image::ImageFormat::Jpeg {
         image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(rgba).into_rgb8())

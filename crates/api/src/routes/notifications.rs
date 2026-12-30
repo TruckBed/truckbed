@@ -8,6 +8,7 @@ use truckbed_core::model::{DestinationKind, NotificationEvent};
 use truckbed_db::notifications::{self as db, Destination, DestinationFields};
 
 use super::settings::secret_required;
+use super::to_its_end;
 use crate::dto::{
     CreateDestinationRequest, NotificationDestination, NotificationEventInfo, NotificationOptions,
     NotificationTestResult, UpdateDestinationRequest,
@@ -284,12 +285,15 @@ pub async fn update_destination(
             "the server's address changed: enter the access token again, or remove it",
         ));
     }
-    if !db::update(&state.db, id, &fields).await? {
-        return Err(ApiError::not_found("destination"));
-    }
-    state.notifications.forget(id);
-    tracing::info!(by = %actor.user.username, destination = %fields.name, "notification destination changed");
-    Ok(Json(dto(&state, find(&state, id).await?)))
+    to_its_end(async move {
+        if !db::update(&state.db, id, &fields).await? {
+            return Err(ApiError::not_found("destination"));
+        }
+        state.notifications.forget(id);
+        tracing::info!(by = %actor.user.username, destination = %fields.name, "notification destination changed");
+        Ok(Json(dto(&state, find(&state, id).await?)))
+    })
+    .await
 }
 
 /// Deletes a notification destination.
@@ -307,12 +311,15 @@ pub async fn delete_destination(
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
     let current = find(&state, id).await?;
-    if !db::delete(&state.db, id).await? {
-        return Err(ApiError::not_found("destination"));
-    }
-    state.notifications.forget(id);
-    tracing::info!(by = %actor.user.username, destination = %current.name, "notification destination deleted");
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        if !db::delete(&state.db, id).await? {
+            return Err(ApiError::not_found("destination"));
+        }
+        state.notifications.forget(id);
+        tracing::info!(by = %actor.user.username, destination = %current.name, "notification destination deleted");
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 /// Sends a test notification to a destination now (whether it's on or off), once, and says
