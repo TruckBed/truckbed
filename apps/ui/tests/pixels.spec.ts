@@ -145,12 +145,13 @@ test("pixels: player chrome, paused", async ({ page }) => {
   const { movie } = await ids(page);
   await page.goto(`/play/${movie}?t=0`);
   await expect(page.getByRole("slider", { name: "Seek" })).toBeVisible();
-  // Paused at the start, autoplay off (so it isn't "starting"); a volume event refreshes the
-  // controls' state.
+  // Paused at the start, also when it has played a little by now, autoplay off (so it isn't
+  // "starting"); a volume event refreshes the controls' state.
   await page.evaluate(() => {
     const v = document.querySelector("video")!;
     v.autoplay = false;
     v.pause();
+    v.currentTime = 0;
     v.muted = !v.muted;
     v.muted = !v.muted;
   });
