@@ -233,6 +233,7 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **A role's Playlists switch** (on by default, existing roles included) hides them and makes the routes answer 403. Turning it off deletes nothing.
 - **Consequences:** an entry goes when its title leaves the library. An entry whose title is [missing from disk](#a-scan-never-deletes-at-once), or in a library the account can't see, is hidden, not removed. An account keeps at most 500 playlists and a playlist at most 5000 entries, each cap enforced in one statement or one transaction.
 - The add-to menu and the reordering are shared components, for collections *(planned)* to use.
+- **Creating a playlist can add titles in the same request, and is safe to repeat** *(planned)*: the request takes the titles to add and a key the client makes up. A second request with the same key from the same account answers with the playlist the first one made, so a lost answer and a second try leave one playlist.
 
 ### System metrics
 
@@ -254,6 +255,7 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **Sort by resolution** is a file detail, refused for roles that hide those, like sort by size. A title sorts by the largest picture among its files (its best version): the class (SD, 720p, 1080p, 4K, as the resolution filter counts them), then the width, then the height.
 - A series sorts by its highest-resolution episode. A title with no file, or none read yet, sorts last in both directions (sort by size still counts it as 0 bytes).
 - **Sort by release date** replaces sort by year: `release_date` for `year` in the API, where an old client's `sort=year` gets the usual 400. Stored smart views and remembered library views are converted (migration 0020).
+- **Titles sort by real per-language collation, on the server** *(planned)*: today the server sorts by a key with accents removed and the English leading articles dropped. Which language decides and how other languages' articles are told isn't designed yet.
 - A title with only a year sorts as that year's 1 January; one with neither sorts last.
 - **Group by genre**: a section per genre in alphabetical order, the chosen sort and filters inside each, a title under each of its genres, and titles without a genre in a last "No genre" section. Smart views and remembered library views keep the grouping.
 - Genres that differ only in the case of ASCII letters are one section, spelled as the variant that sorts first byte by byte (capitals first: "Sci-Fi" over "sci-fi").
@@ -262,6 +264,13 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **Rejected:** per-account Continue watching settings, and a default that hides older titles.
 
 ## Streaming
+
+### Deleting a library asks for its name
+
+*2026-12-30*
+
+- **Decision** *(planned)*: the dialog that deletes a library asks for the library's name, typed, before its button works. It is the one typed confirmation in the app: `DESIGN.md` keeps typed confirmation for irreversible server-wide actions, and deleting a library loses its watch history for every account.
+- **Rejected:** typed confirmation for deleting an account or a role as well, and none anywhere.
 
 ### Transcode slots
 
