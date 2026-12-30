@@ -4,11 +4,9 @@
 # Day-to-day cargo and pnpm commands also work on the host, on the toolchain rust-toolchain.toml,
 # .node-version and packageManager pin.
 #   dev/truckbed image               -> build the dev image
-#   dev/truckbed check               -> the check, every step once, with the browser tests on every CPU:
-#                                       lints, licenses, plugins, UI, Rust and real-tool tests, codegen
-#                                       drift, license notices, browser tests. Before work is merged
-#   dev/truckbed check push          -> the same, as CI runs it: the browser tests take a hosted
-#                                       runner's shape (4 workers, on 4 CPUs). Before a push
+#   dev/truckbed check               -> the check, every step once, as CI runs it: lints, licenses,
+#                                       plugins, UI, Rust and real-tool tests, codegen drift, license
+#                                       notices, browser tests. Before work is merged or pushed
 #   dev/truckbed check docs          -> on the host: the two checks that read the docs (spelling, the
 #                                       settings' help links), as CI runs them for a docs-only change
 #   dev/truckbed ui-e2e [args]       -> UI end-to-end only: the Playwright suite (needs the UI built);
@@ -45,9 +43,9 @@ case "${1:-}" in
         ;;
     check)
         case "$#:${2:-}" in
-            1: | 2:push) ;;
+            1:) ;;
             2:docs) exec "$DEV_DIR/scripts/check.sh" docs ;;
-            *) echo "usage: dev/truckbed check [push|docs]" >&2; exit 2 ;;
+            *) echo "usage: dev/truckbed check [docs]" >&2; exit 2 ;;
         esac
         ;;
 esac
@@ -113,11 +111,7 @@ fi
 run() { exec docker run "${common[@]}" "$@"; }
 
 case "${1:-}" in
-    check)
-        # Before a push the browser tests take a hosted CI runner's shape (dev/scripts/ui-e2e.sh).
-        [[ "${2:-}" == push ]] && common+=(-e E2E_RUNNER_SHAPE=1)
-        run "$IMAGE" dev/scripts/check.sh
-        ;;
+    check)    run "$IMAGE" dev/scripts/check.sh ;;
     codegen)  shift; run "$IMAGE" dev/scripts/codegen.sh "$@" ;;
     ui-e2e)   shift; run "$IMAGE" dev/scripts/ui-e2e.sh "$@" ;;
     ui)       shift; run "$IMAGE" sh -c 'pnpm install --frozen-lockfile && pnpm --filter @truckbed/ui build && dev/scripts/notices.sh' ;;
@@ -147,6 +141,6 @@ case "${1:-}" in
             -e TRUCKBED_API_PROXY="${TRUCKBED_API_PROXY:-http://host.docker.internal:8420}" \
             "$IMAGE" pnpm --filter @truckbed/ui dev --host 0.0.0.0 "$@"
         ;;
-    "") echo "usage: dev/truckbed <image|check [push|docs]|codegen|ui|ui-e2e|server|ui-dev|gen-media|command...>" >&2; exit 2 ;;
+    "") echo "usage: dev/truckbed <image|check [docs]|codegen|ui|ui-e2e|server|ui-dev|gen-media|command...>" >&2; exit 2 ;;
     *) run "$IMAGE" "$@" ;;
 esac
