@@ -15,6 +15,8 @@ fn server(dir: &Path, env: &[(&str, &str)]) -> Command {
     server_with(dir, &dir.join("data"), &dir.join("cache"), env)
 }
 
+/// The server binary with these folders and `env` set. It asks nothing of the metadata
+/// provider unless `env` turns that on: a test's result and time must not depend on the network.
 fn server_with(config: &Path, data: &Path, cache: &Path, env: &[(&str, &str)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_truckbed-server"));
     command
@@ -27,7 +29,8 @@ fn server_with(config: &Path, data: &Path, cache: &Path, env: &[(&str, &str)]) -
         .env_remove("RUST_LOG")
         .env_remove("TRUCKBED__LOGGING__LEVEL")
         .env_remove("TRUCKBED__TRANSCODING__TRANSCODE_DIR")
-        .env_remove("TRUCKBED__TRANSCODING__PREPARED_DIR");
+        .env_remove("TRUCKBED__TRANSCODING__PREPARED_DIR")
+        .env("TRUCKBED__METADATA__TMDB_ENABLED", "false");
     for (key, value) in env {
         command.env(key, value);
     }
@@ -689,6 +692,7 @@ fn a_variable_that_names_no_setting_is_left_out() {
     assert_eq!(
         view["envOverrides"],
         json!([
+            "metadata.tmdb_enabled",
             "transcoding.hardware_acceleration",
             "transcoding.max_height"
         ])
