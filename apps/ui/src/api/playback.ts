@@ -1,7 +1,7 @@
 import type { components, PlaybackInfo, PlaybackRequest, SessionInfo } from "@truckbed/api-client";
 import { useQueryClient } from "@tanstack/react-query";
 import { browserTimers } from "@/lib/timers";
-import { api, call } from "./client";
+import { api, call, neverHeld } from "./client";
 import { keys } from "./keys";
 import { createReportQueue } from "./reportQueue";
 
@@ -11,9 +11,11 @@ import { createReportQueue } from "./reportQueue";
  * stopping a session that has ended already does nothing.
  * A title's progress reports are sent one at a time (`./reportQueue.ts`): the server saves what
  * arrives last, so two on their way at once could leave the older position.
+ * None of them waits for a sign-in when the session is over (`neverHeld`): the player that opens
+ * again after it starts a playback of its own, and a position from before is out of date.
  */
 export function startPlayback(itemId: number, body: PlaybackRequest): Promise<PlaybackInfo> {
-  return call(api.POST("/api/v1/items/{id}/playback", { params: { path: { id: itemId } }, body }));
+  return call(api.POST("/api/v1/items/{id}/playback", { params: { path: { id: itemId } }, body, middleware: [neverHeld] }));
 }
 
 export function stopPlayback(sessionId: string | null | undefined) {
@@ -105,7 +107,9 @@ export function useRefreshAfterPlayback() {
 
 async function sendReport(itemId: number, report: ProgressReport, keepalive: boolean, signal: AbortSignal): Promise<ProgressAnswer> {
   try {
-    const data = await call(api.POST("/api/v1/items/{id}/progress", { params: { path: { id: itemId } }, body: report, keepalive, signal }));
+    const data = await call(
+      api.POST("/api/v1/items/{id}/progress", { params: { path: { id: itemId } }, body: report, keepalive, signal, middleware: [neverHeld] }),
+    );
     const fate: SessionFate = data.sessionStopped
       ? "stopped"
       : data.stopReason === "paused_timeout"

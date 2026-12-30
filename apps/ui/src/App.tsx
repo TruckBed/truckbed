@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { Suspense, useEffect, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
-import { isApiError, setMfaSetupRequiredHandler, setReadOnlyHandler, setUnauthorizedHandler } from "@/api/client";
+import { isApiError, setAccount, setMfaSetupRequiredHandler, setReadOnlyHandler, setUnauthorizedHandler } from "@/api/client";
 import { useUiExtensions } from "@/api/extensions";
 import { keys } from "@/api/keys";
 import { useAppearance, useMe, useSetupStatus } from "@/api/queries";
@@ -111,6 +111,19 @@ function Boot() {
   }, [qc]);
 
   const signedIn = Boolean(me.data && !me.data.mfaSetupRequired);
+  // Changes that were refused because the session was over go on once their account is signed in
+  // again (`@/api/client`), also when it has a second step to set up first: that is a change too, and
+  // may have to wait for them. Ids are given out again, so an account is told by its age as well.
+  const account = me.data ? `${me.data.id} ${me.data.createdAt}` : null;
+  const lastAccount = useRef(account);
+  useEffect(() => {
+    if (account !== null) {
+      // Others of that account can be waiting for their turn behind a held one: they aren't this account's to make.
+      if (lastAccount.current !== null && lastAccount.current !== account) qc.getMutationCache().clear();
+      lastAccount.current = account;
+    }
+    void setAccount(account);
+  }, [qc, account, me.dataUpdatedAt]);
   const scripts = <PluginScripts shown={Boolean(signedIn && me.data && shows(me.data, "plugin_routes"))} />;
 
   // Data before errors, here and for `me`: a failed refetch keeps the data and sets `error` too,
