@@ -180,15 +180,17 @@ test("closing a dialog leaves the page where it is and focus on the button, not 
   await settled(page);
   const save = page.getByRole("button", { name: "Save view" });
   const dialog = page.getByRole("dialog", { name: "Save this view" });
-  for (const [way, close] of WAYS) {
-    await card.focus();
-    await save.focus();
-    await page.keyboard.press("Enter");
-    await expect(dialog.getByRole("textbox")).toBeFocused();
-    await close(page, dialog, info);
-    await closed(page, dialog);
-    await expect(save, `closed by ${way}`).toBeFocused();
-  }
+  await everyWay(
+    page,
+    info,
+    dialog,
+    async () => {
+      await card.focus();
+      await save.focus();
+      await page.keyboard.press("Enter");
+    },
+    save,
+  );
   // Leaving for another page and coming back still finds the link that led there.
   await card.focus();
   await page.keyboard.press("Enter");
