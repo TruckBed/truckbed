@@ -8,7 +8,7 @@ use std::time::Instant;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use tracing_subscriber::EnvFilter;
-use truckbed_api::stream_plan::{self, Counted, Folder, PlanError};
+use truckbed_api::stream_plan::{self, Counted, Folder, PlanError, StoredSession};
 use truckbed_core::model::{ItemKind, LibraryKind, StreamKind};
 use truckbed_db::media::{self, MediaFile, MediaStream};
 use truckbed_db::{Db, items, libraries};
@@ -269,6 +269,56 @@ pub async fn run(
     mode: Mode,
     folders: &[PathBuf],
 ) -> anyhow::Result<bool> {
+    let store = store(settings)?;
+    let files = videos(folders, mode).await?;
+    if mode == Mode::Make {
+        tokio::fs::create_dir_all(&store)
+            .await
+            .with_context(|| format!("cannot create {}", store.display()))?;
+    }
+    let go = async |prepare: &Prepare<'_>| prepare.go(mode, &files).await;
+    with_prepare(dirs, settings, &store, go).await
+}
+
+/// What [`run`] plans for one request shape of a file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ladder {
+    pub shape: Shape,
+    /// The ids of the renditions a playback that asks this is offered once the store holds
+    /// them, best first. None where the file is played as it is, or can't be.
+    pub renditions: Vec<String>,
+}
+
+/// The ladders [`run`] makes the renditions of, by the path of each video under `folders`:
+/// one for each request shape, and one more for a remote playback where
+/// `playback.remote_max_bitrate_mbps` limits those. Makes and prints nothing.
+pub async fn ladders(
+    dirs: &Dirs,
+    settings: &Settings,
+    folders: &[PathBuf],
+) -> anyhow::Result<Vec<(PathBuf, Vec<Ladder>)>> {
+    let files = videos(folders, Mode::Check).await?;
+    let plan = async |prepare: &Prepare<'_>| {
+        let mut planned = Vec::new();
+        for found in &files {
+            let mut ladders = Vec::new();
+            let each = |_: &MediaFile, shape: &Shape, session: Option<StoredSession>| {
+                let renditions = session.into_iter().flat_map(|session| session.renditions);
+                ladders.push(Ladder {
+                    shape: shape.clone(),
+                    renditions: renditions.map(|rendition| rendition.id).collect(),
+                });
+            };
+            prepare.playbacks(found, each).await?;
+            planned.push((found.path.clone(), ladders));
+        }
+        Ok(planned)
+    };
+    with_prepare(dirs, settings, &store(settings)?, plan).await
+}
+
+/// The folder of the store these settings name.
+fn store(settings: &Settings) -> anyhow::Result<PathBuf> {
     let transcoding: TranscodingSettings = settings.get();
     let Some(store) = config::folder(&transcoding.prepared_dir) else {
         anyhow::bail!(
@@ -276,18 +326,21 @@ pub async fn run(
              (in truckbed.toml, or as TRUCKBED__TRANSCODING__PREPARED_DIR)"
         );
     };
-    let store = std::path::absolute(store)
-        .with_context(|| format!("{} can't be a folder", store.display()))?;
-    let files = videos(folders, mode).await?;
-    if mode == Mode::Make {
-        tokio::fs::create_dir_all(&store)
-            .await
-            .with_context(|| format!("cannot create {}", store.display()))?;
-    }
+    std::path::absolute(store).with_context(|| format!("{} can't be a folder", store.display()))
+}
+
+/// Does `work` with what plans and makes renditions as a server with these settings would.
+async fn with_prepare<T>(
+    dirs: &Dirs,
+    settings: &Settings,
+    store: &Path,
+    work: impl AsyncFnOnce(&Prepare<'_>) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let transcoding: TranscodingSettings = settings.get();
     // Starting a manager empties its work folder, so the server's own is never used.
-    let work = dirs.cache.join(format!("prepare-{}", std::process::id()));
+    let folder = dirs.cache.join(format!("prepare-{}", std::process::id()));
     let (transcoder, hardware) =
-        startup::transcoder(&transcoding, work.clone(), &dirs.cache).await?;
+        startup::transcoder(&transcoding, folder.clone(), &dirs.cache).await?;
     let library: LibrarySettings = settings.get();
     let done = async {
         let prepare = Prepare {
@@ -295,16 +348,16 @@ pub async fn run(
             shapes: Shapes::built_in()?,
             servers: servers(settings, transcoding.max_height, &hardware),
             transcoder: &transcoder,
-            store: &store,
+            store,
         };
-        prepare.go(mode, &files).await
+        work(&prepare).await
     }
     .await;
     transcoder.stop_all().await;
-    if let Err(e) = tokio::fs::remove_dir_all(&work).await
+    if let Err(e) = tokio::fs::remove_dir_all(&folder).await
         && e.kind() != std::io::ErrorKind::NotFound
     {
-        tracing::warn!(folder = %work.display(), "cannot remove the work folder: {e}");
+        tracing::warn!(folder = %folder.display(), "cannot remove the work folder: {e}");
     }
     done
 }
@@ -462,6 +515,35 @@ impl Prepare<'_> {
 
     /// Every rendition the shapes lead to for one file, looked up in the store.
     async fn plan(&self, found: &FoundFile) -> anyhow::Result<FilePlan> {
+        let mut renditions = BTreeMap::new();
+        let each = |file: &MediaFile, _: &Shape, session: Option<StoredSession>| {
+            let Some(session) = session else { return };
+            for rendition in session.renditions {
+                let name = prepared::folder_name(&rendition.id, &rendition.recipe);
+                renditions.entry(name).or_insert_with(|| Wanted {
+                    bitrate: stream_plan::sent_bitrate(&rendition.decision, file.bitrate),
+                    id: rendition.id,
+                    spec: session.spec.clone(),
+                    prepared: rendition.prepared,
+                });
+            }
+        };
+        let folder = self.playbacks(found, each).await?;
+        Ok(FilePlan {
+            key: folder.key,
+            duration_ms: folder.ends.duration_ms,
+            renditions,
+        })
+    }
+
+    /// Plans the playback each shape leads to for one file, on each server it can meet, and
+    /// hands `each` the shape and the session with what the store holds of it: none where the
+    /// file is played as it is, or can't be. Returns the file's folder in the store.
+    async fn playbacks(
+        &self,
+        found: &FoundFile,
+        mut each: impl FnMut(&MediaFile, &Shape, Option<StoredSession>),
+    ) -> anyhow::Result<Folder<'_>> {
         let analyzed = self.analyzer.analyze(found).await?;
         let file = &analyzed.file;
         // As a playback does: with the facts the store has of the file, once it has them.
@@ -486,7 +568,6 @@ impl Prepare<'_> {
             keyframes: analyzed.keyframes.as_deref(),
         };
         let start = stream_plan::Start::default();
-        let mut renditions = BTreeMap::new();
         for shape in self.shapes.of(&analyzed.streams) {
             let asked = shape.asked();
             for server in &self.servers {
@@ -499,23 +580,10 @@ impl Prepare<'_> {
                     Err(PlanError::Decision(_)) => None,
                     Err(PlanError::Session(e)) => return Err(e.into()),
                 };
-                let Some(session) = session else { continue };
-                for rendition in session.renditions {
-                    let name = prepared::folder_name(&rendition.id, &rendition.recipe);
-                    renditions.entry(name).or_insert_with(|| Wanted {
-                        bitrate: stream_plan::sent_bitrate(&rendition.decision, file.bitrate),
-                        id: rendition.id,
-                        spec: session.spec.clone(),
-                        prepared: rendition.prepared,
-                    });
-                }
+                each(file, &shape, session);
             }
         }
-        Ok(FilePlan {
-            key: folder.key,
-            duration_ms: folder.ends.duration_ms,
-            renditions,
-        })
+        Ok(folder)
     }
 
     /// Makes what the store doesn't hold of one file, one rendition at a time. A making that

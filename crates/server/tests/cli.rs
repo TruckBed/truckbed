@@ -1206,7 +1206,8 @@ fn library(dir: &Path, samples_in: &[&str]) -> PathBuf {
 fn converts_nothing(store: &Path) -> String {
     format!(
         "transcoding.prepared_dir = {}\ntranscoding.software_preset = \"ultrafast\"\n\
-         transcoding.max_cpu_transcodes = 0\ntranscoding.max_gpu_transcodes = 0\n",
+         transcoding.max_cpu_transcodes = 0\ntranscoding.max_gpu_transcodes = 0\n\
+         transcoding.hardware_acceleration = \"none\"\n",
         json!(store)
     )
 }
@@ -1472,14 +1473,15 @@ fn download(server: &Running, info: &Value, rendition: &str, what: &str) -> (u64
 /// quality less.
 ///
 /// The server looks a playback's renditions up in the store when it starts, and the master
-/// playlist lists those it found. So each shape starts a playback and reads that list, and a
-/// rendition is downloaded in full only where it is met first. At the end every folder
-/// `prepare` made has to have been downloaded.
+/// playlist lists those it found. So each shape starts a playback and reads that list, which
+/// has to be the ladder `prepare` plans for the shape, and a rendition is downloaded in full
+/// only where it is met first. At the end every folder `prepare` made has to have been
+/// downloaded.
 #[test]
 #[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
 fn every_request_shape_plays_from_what_prepare_made() {
-    use truckbed_library::{ScanOptions, scan};
-    use truckbed_server::prepare::{Analyzer, Shape, Shapes};
+    use truckbed_server::config::{self, Dirs};
+    use truckbed_server::prepare::ladders;
 
     let started = Instant::now();
     let dir = tempfile::tempdir().unwrap();
@@ -1498,9 +1500,21 @@ fn every_request_shape_plays_from_what_prepare_made() {
     let server = Running::start(dir.path(), &settings, &no_ffmpeg);
     assert_eq!(server.problems("ffmpeg_missing").len(), 1);
     let films = server.add_movies("Films", &library);
-    let found = scan::walk(&library).files;
-    assert_eq!(found.len(), 2);
-    server.wait_until_indexed(found.len());
+
+    // Every shape of each file with its ladder, as `prepare` plans them: from the file, not
+    // from the server.
+    let dirs = Dirs {
+        config: dir.path().to_owned(),
+        data: dir.path().join("data"),
+        cache: dir.path().join("cache"),
+    };
+    let loaded = config::registry().load(Some(&dirs.config_file())).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let planned = ladders(&dirs, &loaded.settings, std::slice::from_ref(&library));
+    let planned = runtime.block_on(planned).unwrap();
+    assert_eq!(planned.len(), 2);
+
+    server.wait_until_indexed(planned.len());
     let (status, page) = server.request("GET", &format!("/libraries/{films}/items"), None);
     assert_eq!(status, 200, "{page}");
     let titles = page["items"].as_array().unwrap().iter();
@@ -1513,18 +1527,6 @@ fn every_request_shape_plays_from_what_prepare_made() {
         })
         .collect();
 
-    // Every shape of each file, as `prepare` lists them: from the file, not from the server.
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let shapes: Vec<Vec<Shape>> = runtime.block_on(async {
-        let list = Shapes::built_in().unwrap();
-        let analyzer = Analyzer::new(ScanOptions::default()).await.unwrap();
-        let mut shapes = Vec::new();
-        for file in &found {
-            shapes.push(list.of(&analyzer.analyze(file).await.unwrap().streams));
-        }
-        shapes
-    });
-
     let (mut asked, mut requests, mut session) = (0, 0, None::<String>);
     let mut modes = std::collections::BTreeMap::<String, usize>::new();
     let (mut switching, mut drawn, mut tracks) = (0, 0, 0);
@@ -1532,14 +1534,15 @@ fn every_request_shape_plays_from_what_prepare_made() {
     // downloaded, by a hash of their bytes.
     let mut met = std::collections::HashSet::new();
     let mut downloaded = std::collections::BTreeMap::<u64, String>::new();
-    for (file, shapes) in found.iter().zip(&shapes) {
-        let path = file.path.to_str().unwrap();
+    for (file, ladders) in &planned {
+        let path = file.to_str().unwrap();
         let (title, _) = titles
             .iter()
             .find(|(_, scanned)| scanned == path)
             .unwrap_or_else(|| panic!("{path} isn't in the library: {titles:?}"));
         let mut sent = std::collections::BTreeSet::new();
-        for shape in shapes {
+        for ladder in ladders {
+            let shape = &ladder.shape;
             let mut body = serde_json::to_value(shape).unwrap();
             // Two browsers that say the same send the same request.
             if !sent.insert(body.to_string()) {
@@ -1564,11 +1567,16 @@ fn every_request_shape_plays_from_what_prepare_made() {
                 assert_eq!(info["audioStreamIndex"], audio, "{what}: {info}");
                 tracks += 1;
             }
-            if mode == "direct" {
-                continue;
-            }
-            let renditions = offered(&server, &info, &what);
-            requests += 1;
+            let renditions = if mode == "direct" {
+                Vec::new()
+            } else {
+                requests += 1;
+                offered(&server, &info, &what)
+            };
+            // Each quality planned for the shape. The store can lack one for some shapes that
+            // it has for others, which no other check here notices.
+            let ids: Vec<&String> = renditions.iter().map(|(id, _)| id).collect();
+            assert_eq!(ids, Vec::from_iter(&ladder.renditions), "{what}");
             switching += usize::from(renditions.len() > 1);
             for (id, described) in renditions {
                 // The mode is part of it: below a copied video, a rendition of the same id is
