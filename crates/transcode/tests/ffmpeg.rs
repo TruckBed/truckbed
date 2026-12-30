@@ -635,20 +635,37 @@ async fn the_last_segment_listed_is_the_last_one_made() {
     }
 }
 
-/// The same file when reading where its video ends takes too long, as on a disk that has to
-/// spin up: the playlist still lists only what is made.
+/// The same when reading where the video ends takes too long, as on a disk that has to spin up,
+/// with sound that goes on for less than a segment after it, and for more than two: the
+/// playlist still lists only what is made.
 #[tokio::test]
 #[ignore = "needs TRUCKBED_SAMPLE_MEDIA (dev/truckbed check sets it)"]
 async fn the_last_segment_exists_when_the_videos_end_is_unknown() {
-    let path = sample("conversion/long-sound.mkv");
-    let (file, streams, keyframes) = probe(&path).await;
+    let dir = tempfile::tempdir().unwrap();
+    let longer = dir.path().join("longer-sound.mkv");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-t", "11.8", "-i"])
+        .arg(sample("conversion/from-zero.mkv"))
+        .args(["-f", "lavfi", "-i", "sine=sample_rate=48000:duration=25"])
+        .args(["-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac"])
+        .arg(&longer)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    for (path, sound_ends) in [(sample("conversion/long-sound.mkv"), 14.0), (longer, 25.0)] {
+        plays_to_the_end_without_the_videos_end(&path, sound_ends).await;
+    }
+}
+
+async fn plays_to_the_end_without_the_videos_end(path: &Path, sound_ends: f64) {
+    let (file, streams, keyframes) = probe(path).await;
     // An ffprobe that doesn't answer; the clock goes on to when the reader gives up.
     let stuck = Prober::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/idle-ffmpeg.sh"
     ));
     tokio::time::pause();
-    let last = tail::last_frame_ms(&stuck, &path, file.duration_ms.unwrap()).await;
+    let last = tail::last_frame_ms(&stuck, path, file.duration_ms.unwrap()).await;
     tokio::time::resume();
     assert_eq!(last, None);
 
@@ -674,7 +691,11 @@ async fn the_last_segment_exists_when_the_videos_end_is_unknown() {
             assert_tracks_aligned(&init, &segment, r.plan.start_ms(i));
             if i == last {
                 let end = last_audio_pts(&init, &segment) - MEDIA_TIME_OFFSET_MS as f64 / 1000.0;
-                assert!((13.8..14.1).contains(&end), "{}: sound to {end} s", r.id);
+                assert!(
+                    (sound_ends - 0.2..sound_ends + 0.1).contains(&end),
+                    "{}: sound to {end} s",
+                    r.id
+                );
             }
         }
     }
@@ -887,6 +908,7 @@ async fn burn_in_image_and_text_subtitles() {
     let path = sample("movies/Subtitle Test (2022)/Subtitle Test (2022).mkv");
     let external = path.with_file_name("Subtitle Test (2022).fr.ass");
     let (file, streams, keyframes) = probe(&path).await;
+    let last_frame_ms = last_frame(&file).await;
     let work = tempfile::tempdir().unwrap();
     let m = manager(work.path()).await;
 
@@ -916,6 +938,7 @@ async fn burn_in_image_and_text_subtitles() {
         // is before the seek point.)
         for (start_ms, index) in [(0, 1), (12_000, 2)] {
             let mut sp = spec(&file, &streams, keyframes.clone(), d.clone());
+            sp.last_frame_ms = last_frame_ms;
             sp.start_ms = start_ms;
             let s = m.create(sp).await.unwrap();
             let init = s.init_segment().await.unwrap();
@@ -1935,10 +1958,9 @@ async fn old_segments_are_deleted_and_made_again() {
         // Idle qualities keep their encoder for longer than a request waits: housekeeping
         // can't be what gets a stuck request going again.
         let m = deleting_manager(&work.path().join("transcodes"), 2 * SEGMENT_WAIT).await;
-        let s = m
-            .create(spec(&file, &streams, keyframes.clone(), d))
-            .await
-            .unwrap();
+        let mut sp = spec(&file, &streams, keyframes.clone(), d);
+        sp.last_frame_ms = last_frame(&file).await;
+        let s = m.create(sp).await.unwrap();
         let r = s.top().clone();
         assert_eq!(r.plan.len(), 60, "{mode:?}");
         let init = r.init_segment().await.unwrap();

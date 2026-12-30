@@ -187,7 +187,8 @@ pub struct SessionSpec {
     /// When the video's last frame is shown, if known ([`crate::tail`]): the sound can go on
     /// for longer, and a converted video has no segments after it ([`SegmentPlan::fixed`]).
     pub last_frame_ms: Option<i64>,
-    /// Source keyframes (ms), required when video is copied.
+    /// Source keyframes (ms), required when video is copied. A converted one's segments go by
+    /// them where the last frame isn't known ([`SegmentPlan::fixed_by_keyframes`]).
     pub keyframes_ms: Option<Vec<i64>>,
     /// A seek in the source finds a position in the file, not a keyframe
     /// ([`crate::decision::seeks_by_position`]).
@@ -426,7 +427,7 @@ impl JobSource<'_> {
             job_id: id,
             start_index: index,
             segments: self.plan.len() - index,
-            long_end: self.plan.segment_duration_ms(self.plan.len() - 1) > segment_ms,
+            last_segment: self.plan.last_segment(segment_ms),
             start_ms,
             preroll_ms: match self.positioned {
                 Some(_) if self.has_lead_in() => lead_in_ms(self.plan, index),
@@ -1873,11 +1874,17 @@ impl TranscodeManager {
         let plan = match (&spec.decision.video, &spec.keyframes_ms) {
             (VideoPlan::Copy, Some(kf)) => SegmentPlan::from_keyframes(kf, spec.duration_ms),
             (VideoPlan::Copy, None) => None,
-            (VideoPlan::Encode { .. }, _) => Some(SegmentPlan::fixed(
-                spec.duration_ms,
-                i64::from(config.segment_secs) * 1000,
-                spec.last_frame_ms,
-            )),
+            (VideoPlan::Encode { .. }, keyframes) => {
+                let (duration_ms, last) = (spec.duration_ms, spec.last_frame_ms);
+                let segment_ms = i64::from(config.segment_secs) * 1000;
+                let by_keyframes = (keyframes.as_deref())
+                    .filter(|_| last.is_none())
+                    .and_then(|kf| SegmentPlan::fixed_by_keyframes(duration_ms, segment_ms, kf));
+                Some(
+                    by_keyframes
+                        .unwrap_or_else(|| SegmentPlan::fixed(duration_ms, segment_ms, last)),
+                )
+            }
         }
         .ok_or_else(|| SessionError::Failed("no keyframe index for stream copy".into()))?;
         let decisions = ladder::ladder(
