@@ -790,8 +790,9 @@ Several controls were told apart only by a faint fill or by color, under the con
 
 ### One check, and its runner shape before a push
 
-- **Decision:** `dev/truckbed check` runs every step once in the dev image: lints, licenses, plugins, the UI, the Rust tests with the ones that run the real ffmpeg, codegen drift, license notices and the browser tests. It must pass on the final tree of a piece of work, before it is merged into `main` or handed over.
+- **Decision:** `dev/truckbed check` runs every step once in the dev image: lints, licenses, plugins, the UI, the Rust tests with the ones that run the real ffmpeg, codegen drift, license notices and the browser tests. It must pass on the final tree of a piece of work, before it is merged into `main` or handed over. Work that is about to be pushed runs `dev/truckbed check push` in its place.
 - **Before a push** it is `dev/truckbed check push`: the same steps with the browser tests in a hosted CI runner's shape (4 workers, held to 4 CPUs), so load and order match CI. It takes longer and runs once, right before a push. A pass on every CPU doesn't stand in for it: tests that only fail under a runner's load have reached CI that way.
+- **Work that is to be pushed runs only that one.** It has every step of the check on every CPU, and the two in a row run each step twice, which takes more time than the first run is worth.
 - **There is no faster second check.** One was added when the check was slow, and regressions only the browser or real-tool tests see then sat in local commits until the push. The check is kept short instead: every step runs once, and a browser spec runs only on the tiers it depends on.
 - **No check gates a single commit.** Commits on the way run the tests and browser specs they touch. Several worktrees building at once do the same, and the check runs once on the merged tree.
 - **CI runs that check:** one Linux x86_64 job runs `dev/truckbed check push`. Linux aarch64 lints and tests with the runner's pinned toolchain, as plain cargo steps. The project is written mostly with AI assistance and has no outside contributors yet, so nothing is kept for a machine without Docker.

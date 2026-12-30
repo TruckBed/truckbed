@@ -57,8 +57,8 @@ There is one check, [`dev/scripts/check.sh`](../dev/scripts/check.sh) ([decision
 
 | Command | What runs | When it must pass |
 |---|---|---|
-| `dev/truckbed check` | Every step once, browser tests on every CPU | On the final tree of work that changes code, scripts, tests or build files, before it is merged or handed over |
-| `dev/truckbed check push` | The same steps, browser tests in a hosted CI runner's shape | Before every push |
+| `dev/truckbed check` | Every step once, browser tests on every CPU | On the final tree of work that changes code, scripts, tests or build files, before it is merged or handed over without a push |
+| `dev/truckbed check push` | The same steps, browser tests in a hosted CI runner's shape | Before every push, in place of `dev/truckbed check`: work that is to be pushed runs this one alone |
 | `dev/truckbed check docs` | On the host: spelling, and that the settings' help links name wiki pages and headings that exist | CI runs it for a docs-only change |
 
 A commit that only touches prose (`*.md`) doesn't need the full check. The full check's steps, in order:

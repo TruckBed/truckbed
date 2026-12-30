@@ -40,11 +40,12 @@ TruckBed is for the owner who wants the last word on what their server does ([de
 - **Separate build folders.** The host builds into `target/`, the dev image into `dev/state/target`. Never point one side at the other's folder: a binary built on one side links that side's libc.
 - **Clean room.** Never copy, translate or consult Jellyfin (or Emby/Plex) source code for implementation. TruckBed is a ground-up design. Jellyfin's *published API docs* may be used only for a future, separate compat layer.
 - **Generated files are never hand-edited:** `openapi.json`, `settings.schema.json`, `packages/api-client-ts/src/schema.d.ts`. Change the Rust source, run `dev/truckbed codegen`, commit both.
-- **`dev/truckbed check` must pass on the final tree of any work that changes code, scripts, tests or build files,** before it is merged into `main` or handed over. A commit that only touches prose docs (`*.md`) doesn't need it.
+- **`dev/truckbed check` must pass on the final tree of any work that changes code, scripts, tests or build files,** before it is merged into `main` or handed over. Work that is about to be pushed runs `dev/truckbed check push` in its place. A commit that only touches prose docs (`*.md`) doesn't need it.
 - **There is one check.** It runs every step once, in the dev image: toolchain pins, spelling, fmt, licenses, clippy, plugins, UI typecheck/lint (with knip)/build, Rust and real-tool tests, codegen drift, license notices, browser tests.
 - **Several worktrees building at once** each run the tests and browser specs their change touches; the check runs once, on the merged tree.
 - **A UI change also runs the specs it touches** before the commit: `dev/truckbed ui-e2e tests/<spec>.ts`.
 - **`dev/truckbed check push` must pass before every push,** and is run only then. It is the same check with the browser tests in a hosted CI runner's shape (4 workers, held to 4 CPUs): what CI runs on Linux x86_64. A pass on every CPU doesn't replace it ([decision](docs/decisions.md#one-check-and-its-runner-shape-before-a-push)).
+- **One run before a push, not two.** When the work is going to be pushed, run `dev/truckbed check push` alone. It has every step of `dev/truckbed check`, so running that one first only repeats them.
 - **Commits and pushes.** Don't push or open PRs unless asked.
 
 ## Conventions
@@ -142,7 +143,7 @@ Comments are documentation, and the repo is public.
 - **Shared e2e server.** Every spec runs against one server, in parallel, except `*.firstrun.spec.ts`, which get a server of their own that isn't set up. A test that changes what other tests' pages show (a server setting, an installed plugin, a paused worker, a theme offered to everyone) goes in a `*.alone.spec.ts` file and restores the server in a `finally`; otherwise fake the answer with `page.route`.
 - **A playback ends with its test.** Specs take `test` from `apps/ui/tests/test.ts` (the lint refuses Playwright's own), which ends what the test's pages played; a context a test makes itself and plays in goes through `playbacks.watch(...)`. A playback left on the shared server fails the phase by name.
 - **Spec routing.** A spec runs at every tier unless `ROUTED` in `apps/ui/playwright.config.ts` names the tiers it depends on: one for behavior that is the same at every size. Pure logic with no page goes in `LOGIC`. A whole spec is never skipped at runtime. `tests/routing.spec.ts` checks the names.
-- **Iterate narrow, finish wide.** While fixing a failing spec, rerun that spec (`dev/truckbed ui-e2e tests/<spec>.ts`), not the whole check. Run the check once, on the final tree, and `dev/truckbed check push` once before the push.
+- **Iterate narrow, finish wide.** While fixing a failing spec, rerun that spec (`dev/truckbed ui-e2e tests/<spec>.ts`), not the whole check. Run one check once, on the final tree: `dev/truckbed check push` when the work is to be pushed, `dev/truckbed check` when it isn't.
 - **Pixel baselines** are updated with a narrowed run (`dev/truckbed ui-e2e tests/pixels.spec.ts --update-snapshots`), for every tier, and the PNGs are looked at before they are committed.
 - **Pin build inputs.** Actions are pinned by commit SHA and base images by version or digest. Dependabot (`.github/dependabot.yml`) updates them.
 - **Toolchain pins move together.** The Rust version in `rust-toolchain.toml` and the Node major in `.node-version` match the `FROM` lines of `dev/Dockerfile` and `docker/Dockerfile`; the check fails when they differ.
