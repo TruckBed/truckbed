@@ -16,7 +16,7 @@ import { PlaybackInfoOverlay } from "@/components/PlaybackInfoOverlay";
 import { PlayerFailure } from "@/components/PlayerFailure";
 import { AudioMenu, QualityMenu, SubtitlesMenu } from "@/components/PlayerMenus";
 import { PlayerNotices, type RefusedChoice } from "@/components/PlayerNotices";
-import { handlePlayerKey, PlayerControls, togglePlay, type PlayerKeyActions } from "@/components/PlayerControls";
+import { PlayerControls, togglePlay, type PlayerKeyActions } from "@/components/PlayerControls";
 import { PortalContainer } from "@/components/portal";
 import { ErrorState, NotFound } from "@/components/States";
 import { cx } from "@/lib/cx";
@@ -24,9 +24,7 @@ import { codecName, containerName, episodeLabel, joinMeta } from "@/lib/format";
 import { usePageTitle } from "@/lib/pageTitle";
 import { queueMessages } from "@/lib/playerMessages";
 import { useUser } from "@/lib/session";
-import { isSingleKey, useShortcutsEnabled } from "@/lib/shortcuts";
-import { arrowDir, closeOverlay, moveFocus } from "@/lib/spatialNav";
-import { isTv } from "@/lib/tv";
+import { useShortcutsEnabled } from "@/lib/shortcuts";
 import { bestVersion } from "@/lib/versions";
 import { platform } from "@/platform";
 import { detectCapabilities, screenHeight } from "@/platform/capabilities";
@@ -34,7 +32,8 @@ import type { PlayerEvent, PlayerLevel } from "@/player";
 import { afterConversionOff, afterFullServer, bestLevelAtMost, levelCap, playbackState, QUALITIES, reportIsNews, reportsAtStart, type PlaybackFailure, type QualityId, type SentReport } from "@/player/decisions";
 import { burnsIn, engineSubtitles, mediaMetadata, withToken } from "@/player/source";
 import { StallWatch } from "@/player/stalls";
-import { useHeldPress } from "@/player/useHeldPress";
+import { useIdleControls } from "@/player/useIdleControls";
+import { usePlayerKeys } from "@/player/usePlayerKeys";
 import { RECONNECT_ATTEMPTS, useReconnect } from "@/player/useReconnect";
 import { useCastAvailable, usePlayerEngine } from "@/player/useEngine";
 import { PlayerScreen, PlayerWaiting } from "./PlayerWaiting";
@@ -52,9 +51,6 @@ const ENGINE_EVENTS = ["ready", "pause", "play", "seeked", "seeking", "ended", "
 
 /** Burned-in subtitle timing restarts the stream this long after the last step. */
 const OFFSET_SETTLE_MS = 800;
-
-/** The controls hide this long after the last input while playing (DESIGN.md §8). */
-const HIDE_CONTROLS_MS = 3000;
 
 /** How long the player says that a choice isn't available, as long as an error toast shows (DESIGN.md §6.8). */
 const REFUSED_CHOICE_MS = 8000;
@@ -91,25 +87,6 @@ export default function Player({ id }: { id: number }) {
     );
   if (!item.data) return <PlayerWaiting onBack={back} />;
   return <PlayerSetup key={id} item={item.data} onBack={back} />;
-}
-
-/**
- * The remote's D-pad in the player (DESIGN.md §8, §12.4). On a control, arrows move between
- * controls (Left/Right on the scrub bar and volume seek and set them instead). With no control
- * focused, Left/Right seek (`handlePlayerKey`); on a TV, Up/Down bring focus to Play/Pause.
- */
-function dpad(e: KeyboardEvent, root: HTMLElement | null): boolean {
-  const dir = arrowDir(e.key);
-  const target = e.target as HTMLElement;
-  if (!dir || !root || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || target.closest("[role=menu]")) return false;
-  if (target !== root && root.contains(target) && target.tabIndex >= 0) {
-    if (target.getAttribute("role") === "slider") return false;
-    moveFocus(dir, target, root);
-    return true;
-  }
-  if (!isTv() || dir === "left" || dir === "right") return false;
-  root.querySelector<HTMLElement>("[data-player-primary]")?.focus();
-  return true;
 }
 
 /** Loads what the viewer chose for this series before the player picks its first tracks. */
@@ -156,13 +133,6 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
   const carryOnAtPlay = useRef<string | null>(null);
   const pendingSeek = useRef(0);
   const triedTranscode = useRef(false);
-  /** `pointer`: a mouse or a pen. */
-  const lastInput = useRef<"pointer" | "touch" | "key">("pointer");
-  /**
-   * When the controls' `HIDE_CONTROLS_MS` started (`performance.now()`): the last input, or what
-   * else starts them. Outside state, because a mouse on the move writes it by the hundred.
-   */
-  const activeAt = useRef(0);
   const [params] = useSearchParams();
   const user = useUser();
   // Playing from a playlist (`?playlist=`): the player holds it as its queue, and the queue's
@@ -221,7 +191,6 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
   const rendition = session && session.id === info?.sessionId ? session.renditions.find((r) => r.height === levelHeight) : undefined;
   const [failure, setFailure] = useState<PlaybackFailure | null>(null);
   const [ended, setEnded] = useState(false);
-  const [idle, setIdle] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   /** Messages for the viewer, oldest first, until dismissed. */
@@ -629,6 +598,8 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
   // Timing works for burned-in subtitles (the server) and for engines that can shift theirs.
   const canTime = Boolean(burnKey) || player?.setSubtitleOffset !== undefined;
 
+  const controls = useIdleControls({ player, root, videoRef, menuOpen, failed: failure !== null });
+  const { idle } = controls;
   // A native engine lifts its subtitles clear of the controls while they show.
   const controlsVisible = !idle && !failure;
   useEffect(() => player?.setControlsVisible?.(controlsVisible), [player, controlsVisible]);
@@ -665,7 +636,6 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
         lastSent.current = { positionMs: pendingSeek.current, state: null };
         break;
       case "pause":
-        setIdle(false);
         report({ always: true });
         break;
       case "play":
@@ -689,7 +659,6 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
         break;
       case "ended":
         setEnded(true);
-        setIdle(false);
         report();
         break;
       case "refused":
@@ -782,116 +751,18 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
     chapters: info?.chapters ?? file?.chapters ?? [],
   };
 
-  /** Input (not a finger's, which has its tap): the controls show, for `HIDE_CONTROLS_MS` from here. */
-  const showControls = () => {
-    activeAt.current = performance.now();
-    // Already `false` while they show, which React ignores: a move of the mouse renders nothing.
-    setIdle(false);
-  };
-
-  // Esc (or a TV remote's Back) dismisses a message, then goes back; in full screen the
-  // browser leaves full screen first, and open menus close themselves. Other keys:
-  // `handlePlayerKey`.
-  const messageShowing = messages.length > 0;
   const singleKeys = useShortcutsEnabled();
-  const onKey = useEffectEvent((e: KeyboardEvent) => {
-    lastInput.current = "key";
-    showControls();
-    if (e.defaultPrevented) return;
-    // The viewer turned them off (DESIGN.md §10): these keys do nothing here either.
-    if (!singleKeys && isSingleKey(e)) return;
-    if ((e.key === "i" || e.key === "I") && !e.altKey && !e.ctrlKey && !e.metaKey) {
-      e.preventDefault();
-      setIdle(false);
-      setShowPlaybackInfo((v) => !v);
-      return;
-    }
-    // A remote's Back (webOS, Tizen, Backspace) works like Esc, but also closes menus and
-    // leaves full screen by leaving the player.
-    if (e.key === "Escape" || platform.isBackKey(e)) {
-      // A message over the picture closes before anything else.
-      if (messageShowing) {
-        e.preventDefault();
-        setMessages((m) => m.slice(1));
-        return;
-      }
-      if (showPlaybackInfo) {
-        setShowPlaybackInfo(false);
-        return;
-      }
-      if (menuOpen) {
-        if (e.key !== "Escape") {
-          e.preventDefault();
-          closeOverlay();
-        }
-        return;
-      }
-      if (platform.fullscreen.active() && e.key === "Escape") return;
-      e.preventDefault();
-      onBack();
-      return;
-    }
-    if (dpad(e, root)) {
-      e.preventDefault();
-      return;
-    }
-    if (handlePlayerKey(e, player, root, keyActions)) e.preventDefault();
+  usePlayerKeys({
+    player,
+    root,
+    actions: keyActions,
+    menuOpen,
+    onKeyDown: controls.onKeyDown,
+    onDismissMessage: messages.length > 0 ? dismissMessage : null,
+    onCloseInfo: showPlaybackInfo ? () => setShowPlaybackInfo(false) : null,
+    onToggleInfo: () => setShowPlaybackInfo((v) => !v),
+    onBack,
   });
-  useEffect(() => {
-    const listener = (e: KeyboardEvent) => onKey(e);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
-
-  // Hide the controls after 3 s without input while playing (DESIGN.md §8). Keyboard and
-  // remote focus keeps them up; focus left behind by a mouse click doesn't.
-  const hideControls = () => {
-    if (!player || player.paused) return;
-    const active = document.activeElement as HTMLElement | null;
-    if (active && root && active !== root && root.contains(active)) {
-      // On a TV the controls hide with focus on the player, so Left/Right seek again.
-      if (isTv()) root.focus({ preventScroll: true });
-      else if (lastInput.current !== "key") active.blur();
-    }
-    setIdle(true);
-  };
-  const hideWhenIdle = useEffectEvent(hideControls);
-  // Over an error the top bar stays (DESIGN.md §8), also one that comes while the controls are hidden.
-  const failed = failure !== null;
-  if (failed && idle) setIdle(false);
-  // The 3 s also start when the controls appear, when a press held on one ends, when a menu closes
-  // or an error is gone, and at every `play`: while paused or starting up there is nothing to hide
-  // them for.
-  const press = useHeldPress();
-  useEffect(() => {
-    if (!player || idle || menuOpen || failed || press.held) return;
-    let timer: number | undefined;
-    // Input meanwhile only moves `activeAt`: what is left of its 3 s is waited for here.
-    const check = () => {
-      const left = activeAt.current + HIDE_CONTROLS_MS - performance.now();
-      if (left > 0) timer = window.setTimeout(check, left);
-      else hideWhenIdle();
-    };
-    const start = () => {
-      window.clearTimeout(timer);
-      activeAt.current = performance.now();
-      check();
-    };
-    start();
-    const offPlay = player.on("play", start);
-    return () => {
-      offPlay();
-      window.clearTimeout(timer);
-    };
-  }, [player, idle, menuOpen, failed, press.held]);
-
-  // A finger on the picture shows the controls, or hides them; playing and pausing is the
-  // button's. A mouse or pen moves over the picture, so its click has a use of its own.
-  const onPictureClick = () => {
-    if (lastInput.current !== "touch") togglePlay(player);
-    else if (idle) setIdle(false);
-    else hideControls();
-  };
 
   const topBar = (
     <div className={s.top}>
@@ -954,19 +825,11 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
         className={cx(s.player, idle && s.idle, underPage && s.underPage)}
         // Over video: dark whatever the theme (styles/themes.css).
         data-on-media=""
-        // Its keys are its own (see `dpad`); the app's remote navigation stays out.
+        // Its keys are its own (`usePlayerKeys`); the app's remote navigation stays out.
         data-nav-manual=""
         tabIndex={-1}
-        // Not for a finger: its tap shows the controls as it ends (`onPictureClick`). Shown as it
-        // begins, they'd be under the finger in time to take the click that follows.
-        onPointerMove={(e) => {
-          if (e.pointerType !== "touch") showControls();
-        }}
-        onPointerDown={(e) => {
-          lastInput.current = e.pointerType === "touch" ? "touch" : "pointer";
-          if (e.pointerType !== "touch") showControls();
-          if (e.target !== videoRef.current) press.hold(e.pointerId);
-        }}
+        onPointerMove={controls.onPointerMove}
+        onPointerDown={controls.onPointerDown}
       >
         {/* The engine adds caption <track>s per session (`@/player/web.ts`); the rule can't see them. */}
         {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
@@ -980,9 +843,14 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
           autoPlay
           playsInline
           preload="auto"
-          onClick={onPictureClick}
+          // Playing and pausing is the button's for a finger. A mouse or pen moves over the picture,
+          // so its click has a use of its own.
+          onClick={() => {
+            if (controls.byTouch()) controls.onTap();
+            else togglePlay(player);
+          }}
           onDoubleClick={() => {
-            if (lastInput.current !== "touch") platform.fullscreen.toggle(root);
+            if (!controls.byTouch()) platform.fullscreen.toggle(root);
           }}
         />
         {topBar}
