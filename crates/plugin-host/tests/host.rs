@@ -1252,7 +1252,7 @@ async fn a_plugin_turned_on_or_given_settings_is_asked_at_once() {
     let wait = async || {
         for (item, plugin) in titles.iter().zip(["probe", "webhook"]) {
             let plugin = [plugin.to_owned()];
-            lookup_retries::record(&f.db, *item, &plugin, &[3_600_000; 9], now_ms())
+            lookup_retries::record(&f.db, *item, &plugin, &[], &[3_600_000; 9], now_ms())
                 .await
                 .unwrap();
         }

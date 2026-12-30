@@ -446,7 +446,7 @@ impl MetadataService {
         let (merged, lookup) = self.with_plugin_metadata(item, metadata).await?;
         items::set_metadata(&self.db, item.id, &merged).await?;
         // With no plugin to ask, too: an item doesn't wait for one that isn't running.
-        lookup_retries::record_with_stopped(
+        lookup_retries::record(
             &self.db,
             item.id,
             &lookup.retry,

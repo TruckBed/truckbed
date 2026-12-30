@@ -4,17 +4,6 @@
 
 use crate::{Db, Result};
 
-/// [`record_with_stopped`] for a refresh in which no lookup was stopped.
-pub async fn record(
-    db: &Db,
-    item_id: i64,
-    failed: &[String],
-    waits_ms: &[i64],
-    now: i64,
-) -> Result<()> {
-    record_with_stopped(db, item_id, failed, &[], waits_ms, now).await
-}
-
 /// Stores what a refresh of an item came to, in place of what was stored for it: the item
 /// waits for the plugins in `failed`, whose lookups failed, and in `stopped`, whose lookups
 /// were stopped before they had an answer, and for no other plugin.
@@ -24,7 +13,7 @@ pub async fn record(
 /// item stops waiting for that plugin. A lookup that was stopped is neither a failure nor an
 /// answer: the item is due at once, with the failures it had. A plugin or an item that was
 /// deleted meanwhile is left out.
-pub async fn record_with_stopped(
+pub async fn record(
     db: &Db,
     item_id: i64,
     failed: &[String],
@@ -141,18 +130,18 @@ mod tests {
         install(&db, &["a"]).await;
         let mut now = 1_000;
         for (failures, wait) in (1..).zip([10, 20, 40]) {
-            record(&db, heat, &ids(&["a"]), &[10, 20, 40], now)
+            record(&db, heat, &ids(&["a"]), &[], &[10, 20, 40], now)
                 .await
                 .unwrap();
             now += wait;
             assert_eq!(stored(&db, heat).await, [row("a", failures, now)]);
         }
-        record(&db, heat, &ids(&["a"]), &[10, 20, 40], now)
+        record(&db, heat, &ids(&["a"]), &[], &[10, 20, 40], now)
             .await
             .unwrap();
         assert_eq!(stored(&db, heat).await, [], "it stops waiting");
         // Whoever refreshes it by hand starts over.
-        record(&db, heat, &ids(&["a"]), &[10, 20, 40], now)
+        record(&db, heat, &ids(&["a"]), &[], &[10, 20, 40], now)
             .await
             .unwrap();
         assert_eq!(stored(&db, heat).await, [row("a", 1, now + 10)]);
@@ -165,10 +154,10 @@ mod tests {
         let pilot = refreshed(&db, lib, ItemKind::Episode, "Pilot").await;
         let finale = refreshed(&db, lib, ItemKind::Episode, "Finale").await;
         install(&db, &["a", "b"]).await;
-        record(&db, pilot, &ids(&["a", "b"]), &[HOUR], now_ms())
+        record(&db, pilot, &ids(&["a", "b"]), &[], &[HOUR], now_ms())
             .await
             .unwrap();
-        record(&db, finale, &ids(&["b"]), &[HOUR], now_ms())
+        record(&db, finale, &ids(&["b"]), &[], &[HOUR], now_ms())
             .await
             .unwrap();
         assert_eq!(picked(&db, lib).await, Vec::<i64>::new(), "not yet");
@@ -206,7 +195,7 @@ mod tests {
         let other = refreshed(&db, lib, ItemKind::Movie, "Other").await;
         install(&db, &["a", "b", "c"]).await;
         let failed = async |item, plugins: &[&str], now| {
-            record(&db, item, &ids(plugins), &[10, 20], now)
+            record(&db, item, &ids(plugins), &[], &[10, 20], now)
                 .await
                 .unwrap();
         };
@@ -236,7 +225,7 @@ mod tests {
         let heat = refreshed(&db, lib, ItemKind::Movie, "Heat").await;
         install(&db, &["a", "b"]).await;
         let refresh = async |failed: &[&str], stopped: &[&str], now| {
-            record_with_stopped(&db, heat, &ids(failed), &ids(stopped), &[HOUR, HOUR], now)
+            record(&db, heat, &ids(failed), &ids(stopped), &[HOUR, HOUR], now)
                 .await
                 .unwrap();
             stored(&db, heat).await
@@ -264,7 +253,7 @@ mod tests {
         let mut writes = tokio::task::JoinSet::new();
         for _ in 0..8 {
             let db = db.clone();
-            writes.spawn(async move { record(&db, heat, &ids(&["a"]), &[10; 8], 100).await });
+            writes.spawn(async move { record(&db, heat, &ids(&["a"]), &[], &[10; 8], 100).await });
         }
         for done in writes.join_all().await {
             done.unwrap();
@@ -281,7 +270,7 @@ mod tests {
         let gone = refreshed(&db, lib, ItemKind::Movie, "Gone").await;
         install(&db, &["a", "b"]).await;
         for item in [heat, gone] {
-            record(&db, item, &ids(&["a", "b"]), &[10, 20], 100)
+            record(&db, item, &ids(&["a", "b"]), &[], &[10, 20], 100)
                 .await
                 .unwrap();
         }
@@ -295,11 +284,11 @@ mod tests {
         assert_eq!(stored(&db, heat).await, [row("b", 1, 110)]);
 
         // Removed while it was asked, or while the title was refreshed.
-        record(&db, heat, &ids(&["a", "b"]), &[10, 20], 200)
+        record(&db, heat, &ids(&["a", "b"]), &[], &[10, 20], 200)
             .await
             .unwrap();
         assert_eq!(stored(&db, heat).await, [row("b", 2, 220)]);
-        record(&db, gone, &ids(&["b"]), &[10, 20], 200)
+        record(&db, gone, &ids(&["b"]), &[], &[10, 20], 200)
             .await
             .unwrap();
         assert_eq!(stored(&db, gone).await, []);
@@ -313,7 +302,7 @@ mod tests {
         let other = refreshed(&db, lib, ItemKind::Movie, "Other").await;
         install(&db, &["a", "b"]).await;
         for item in [heat, other] {
-            record(&db, item, &ids(&["a", "b"]), &[10], 100)
+            record(&db, item, &ids(&["a", "b"]), &[], &[10], 100)
                 .await
                 .unwrap();
         }

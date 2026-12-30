@@ -820,7 +820,7 @@ async fn a_title_whose_lookup_was_stopped_is_due_at_the_next_scan() {
     for failures in [0, LOOKUP_RETRY_WAITS_MS.len() as i64] {
         for _ in 0..failures {
             let probe = ["probe".to_owned()];
-            lookup_retries::record(&db, id, &probe, &LOOKUP_RETRY_WAITS_MS, 0)
+            lookup_retries::record(&db, id, &probe, &[], &LOOKUP_RETRY_WAITS_MS, 0)
                 .await
                 .unwrap();
         }
@@ -890,7 +890,7 @@ async fn a_title_waits_for_no_plugin_when_plugins_are_off() {
     let id = found(&db, lib, None, ItemKind::Movie, "Heat").await;
     let service = service(&db, None);
     service.refresh_item(id).await.unwrap();
-    lookup_retries::record(&db, id, &["probe".into()], &[0], now_ms())
+    lookup_retries::record(&db, id, &["probe".into()], &[], &[0], now_ms())
         .await
         .unwrap();
     assert_eq!(picked(&db, lib).await, [id]);

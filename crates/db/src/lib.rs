@@ -1212,7 +1212,7 @@ mod tests {
 
         let db = Db::open(&path).await.unwrap();
         assert!(items::needing_metadata(&db, 1).await.unwrap().is_empty());
-        lookup_retries::record(&db, 1, &["wikidata".into()], &[0], 1)
+        lookup_retries::record(&db, 1, &["wikidata".into()], &[], &[0], 1)
             .await
             .unwrap();
         let waiting = items::needing_metadata(&db, 1).await.unwrap();

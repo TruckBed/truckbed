@@ -443,9 +443,9 @@ pub async fn list_by_kind(db: &Db, library_id: i64, kind: ItemKind) -> Result<Ve
 }
 
 /// Items whose metadata was never fetched or is to be fetched again: because someone asked
-/// ([`clear_metadata_refreshed`]), or because a plugin's lookup failed and the time to try it
-/// again has come ([`crate::lookup_retries`]). Oldest first. Missing ones wait until they are
-/// back.
+/// ([`clear_metadata_refreshed`]), or because a plugin's lookup failed or was stopped and the
+/// time to try it again has come ([`crate::lookup_retries`]). Oldest first. Missing ones wait
+/// until they are back.
 pub async fn needing_metadata(db: &Db, library_id: i64) -> Result<Vec<Item>> {
     let rows: Vec<ItemRow> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {ITEM_COLUMNS} FROM items
