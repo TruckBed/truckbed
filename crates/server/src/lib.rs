@@ -498,7 +498,7 @@ mod tests {
         )
         .unwrap();
         let settings = config::registry().load(None).unwrap().settings;
-        let _lock = startup::FolderLock::take(&dirs).unwrap();
+        let _lock = startup::FolderLock::take(&dirs, &settings).unwrap();
         let started = startup::start(&dirs, &settings, Default::default(), vec![])
             .await
             .unwrap();
@@ -579,7 +579,7 @@ mod tests {
         )
         .unwrap();
         let settings = config::registry().load(None).unwrap().settings;
-        let _lock = startup::FolderLock::take(&dirs).unwrap();
+        let _lock = startup::FolderLock::take(&dirs, &settings).unwrap();
         let started = startup::start(&dirs, &settings, Default::default(), vec![])
             .await
             .unwrap();

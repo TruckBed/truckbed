@@ -467,6 +467,87 @@ fn a_second_server_on_the_same_folders_is_refused_and_touches_nothing() {
     assert!(healthy(dir.path(), again.addr));
 }
 
+/// A server deletes the playbacks it finds in its conversion folder when it starts. Two servers
+/// with folders of their own can still be given one conversion folder: the one the first
+/// server's settings name, or the one it has in its cache.
+#[test]
+fn a_second_server_on_the_same_conversion_folder_is_refused_and_touches_nothing() {
+    for named in [true, false] {
+        let (first_dir, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (settings, folder) = if named {
+            let folder = first_dir.path().join("conversions");
+            let settings = format!("transcoding.transcode_dir = {}\n", json!(folder));
+            (settings, folder)
+        } else {
+            (String::new(), first_dir.path().join("cache/transcodes"))
+        };
+        let first = Running::launch(first_dir.path(), &settings, &[]);
+        let segment = folder.join("session-1/0.m4s");
+        std::fs::create_dir_all(segment.parent().unwrap()).unwrap();
+        std::fs::write(&segment, "video").unwrap();
+
+        let shared = format!("transcoding.transcode_dir = {}\n", json!(folder));
+        configure(dir.path(), &shared);
+        let printed = refused(server(dir.path(), &[]));
+        let wanted = format!("{} is in use by another", folder.display());
+        assert!(printed.contains(&wanted), "{printed}");
+        assert!(segment.exists(), "the playback's folder is gone");
+        assert!(healthy(first_dir.path(), first.addr));
+
+        // What a killed server leaves behind blocks nothing.
+        drop(first);
+        let second = Running::launch(dir.path(), &shared, &[]);
+        assert!(healthy(dir.path(), second.addr));
+        assert!(!segment.exists(), "a playback that is over is still there");
+    }
+}
+
+/// A conversion folder another server has would end the next start, so it can't be saved. The
+/// server's own can, and a new one is the server's from its restart on.
+#[test]
+fn a_conversion_folder_is_saved_unless_another_server_has_it() {
+    let (first_dir, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folder = first_dir.path().join("conversions");
+    let settings = format!("transcoding.transcode_dir = {}\n", json!(folder));
+    let mut first = Running::start(first_dir.path(), &settings, &[]);
+    let second = Running::start(dir.path(), "", &[]);
+    let file = dir.path().join("truckbed.toml");
+    let before = std::fs::read_to_string(&file).unwrap();
+    let save = |server: &Running, folder: &Path| {
+        let fields = json!({"transcode_dir": folder});
+        server.request("PUT", "/settings/transcoding", Some(fields))
+    };
+    let import = json!({"toml": settings});
+    for (status, error) in [
+        save(&second, &folder),
+        second.request("POST", "/settings/import", Some(import)),
+    ] {
+        assert_eq!(status, 400, "{error}");
+        let message = error["message"].as_str().unwrap();
+        let wanted = format!("transcode_dir: `{}` is in use by another", folder.display());
+        assert!(message.contains(&wanted), "{message}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    }
+
+    let (status, view) = save(&first, &folder);
+    assert_eq!(status, 200, "{view}");
+    let new = first_dir.path().join("new");
+    let (status, view) = save(&first, &new);
+    assert_eq!(status, 200, "{view}");
+    let (status, error) = save(&second, &folder);
+    assert_eq!(
+        status, 400,
+        "it is the first server's until that restarts: {error}"
+    );
+    let (status, _) = first.request("POST", "/system/restart", None);
+    assert_eq!(status, 202);
+    first.wait_until_listening();
+    let (status, error) = save(&second, &new);
+    assert_eq!(status, 400, "{error}");
+    let (status, view) = save(&second, &folder);
+    assert_eq!(status, 200, "{view}");
+}
+
 /// The restarted server is the same process, so the test can follow it.
 #[test]
 fn a_restart_takes_the_folders_again() {

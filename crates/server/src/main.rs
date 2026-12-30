@@ -167,7 +167,7 @@ fn run() -> anyhow::Result<()> {
                 .into_iter()
                 .chain(unknown.map(truckbed_server::startup::setting_unknown))
                 .collect();
-            let lock = truckbed_server::startup::FolderLock::take(&dirs)?;
+            let lock = truckbed_server::startup::FolderLock::take(&dirs, &loaded.settings)?;
             let restart = runtime.block_on(serve(&dirs, &loaded.settings, logs, problems))?;
             // Connections, encoders and the database are closed by now; background workers
             // (scans) get a moment to notice, then are dropped.

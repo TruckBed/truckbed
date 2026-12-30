@@ -1,7 +1,9 @@
 //! Building the running server from settings: database, event bus, metadata, library
 //! worker, watcher and first-run setup.
 
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions, TryLockError};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,44 +29,48 @@ pub struct Started {
     pub db: Db,
 }
 
-/// Keeps other servers off this one's data and cache folders while it lives. A second server
-/// on them would delete the folders of running playbacks and replace the setup token.
+/// Keeps other servers off this one's folders while it lives: the data folder, the cache folder
+/// and the one conversions are written to ([`transcode_dir`]). A second server on them would
+/// delete the folders of running playbacks and replace the setup token.
 ///
 /// The lock is the operating system's, on an empty file that stays behind in each folder, so
 /// it is gone when the process is, however that ended.
 pub struct FolderLock {
-    _files: Vec<File>,
+    files: Vec<(FileId, File)>,
 }
 
+/// The device and inode of a file, which the system tells locks apart by.
+type FileId = (u64, u64);
+
+/// The lock files this process has locked: to the system, a lock of its own is as taken as
+/// another server's.
+static HELD: Mutex<BTreeSet<FileId>> = Mutex::new(BTreeSet::new());
+
 impl FolderLock {
-    /// Creates the server's folders where they don't exist and locks them. Fails when
-    /// another server has one of them. Blocks.
-    pub fn take(dirs: &Dirs) -> anyhow::Result<Self> {
+    /// Creates the folders of a server with these settings where they don't exist and locks
+    /// them. Fails when another server has one of them. Blocks.
+    pub fn take(dirs: &Dirs, settings: &Settings) -> anyhow::Result<Self> {
         dirs.create_all()
             .context("cannot create server directories")?;
-        let mut folders = Vec::new();
-        for dir in [&dirs.data, &dirs.cache] {
-            let dir = dir.canonicalize().unwrap_or_else(|_| dir.clone());
-            // One folder can be both.
-            if !folders.contains(&dir) {
-                folders.push(dir);
-            }
-        }
-        let mut files = Vec::new();
-        for dir in folders {
-            let file = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(dir.join("truckbed.lock"));
-            let locked = file.and_then(|file| match file.try_lock() {
-                Ok(()) => Ok(Some(file)),
-                Err(TryLockError::WouldBlock) => Ok(None),
-                Err(TryLockError::Error(e)) => Err(e),
-            });
-            match locked {
-                Ok(Some(file)) => files.push(file),
-                Ok(None) => anyhow::bail!(
+        let mut transcoding: TranscodingSettings = settings.get();
+        // One that can't be used is left out here too: [`start`] reports it, and the default
+        // stands in for it.
+        transcoding.transcode_dir = crate::config::folder(&transcoding.transcode_dir)
+            .filter(|dir| crate::config::try_folder(dir).is_ok())
+            .map(Path::to_path_buf);
+        let transcodes = transcode_dir(&transcoding, dirs);
+        std::fs::create_dir_all(&transcodes)
+            .with_context(|| format!("cannot create {}", transcodes.display()))?;
+        let mut lock = Self { files: Vec::new() };
+        for dir in [&dirs.data, &dirs.cache, &transcodes] {
+            match try_lock(dir, true) {
+                Ok((id, Some(file))) => {
+                    HELD.lock().expect("not poisoned").insert(id);
+                    lock.files.push((id, file));
+                }
+                // One folder can be several of them.
+                Ok((id, None)) if lock.files.iter().any(|(held, _)| *held == id) => {}
+                Ok((_, None)) => anyhow::bail!(
                     "{} is in use by another TruckBed server: stop that one, or give this one folders of its own",
                     dir.display()
                 ),
@@ -75,7 +81,43 @@ impl FolderLock {
                 ),
             }
         }
-        Ok(Self { _files: files })
+        Ok(lock)
+    }
+}
+
+impl Drop for FolderLock {
+    fn drop(&mut self) {
+        let mut held = HELD.lock().expect("not poisoned");
+        for (id, _) in &self.files {
+            held.remove(id);
+        }
+    }
+}
+
+/// Locks the file in `dir` that stands for the folder, which `create` makes where it isn't
+/// there. Gives its id, and the file while it is open and locked; no file when it is locked
+/// already. Blocks.
+fn try_lock(dir: &Path, create: bool) -> std::io::Result<(FileId, Option<File>)> {
+    let file = OpenOptions::new()
+        .write(true)
+        .create(create)
+        .truncate(false)
+        .open(dir.join("truckbed.lock"))?;
+    let metadata = file.metadata()?;
+    let id = (metadata.dev(), metadata.ino());
+    match file.try_lock() {
+        Ok(()) => Ok((id, Some(file))),
+        Err(TryLockError::WouldBlock) => Ok((id, None)),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// Whether another server has `dir` as one of its folders, as far as locks tell
+/// ([`FolderLock`]). Writes nothing. Blocks.
+pub(crate) fn in_use_by_another(dir: &Path) -> bool {
+    match try_lock(dir, false) {
+        Ok((id, None)) => !HELD.lock().expect("not poisoned").contains(&id),
+        Ok((_, Some(_))) | Err(_) => false,
     }
 }
 
@@ -708,6 +750,26 @@ mod tests {
         assert!(source("other").is_empty());
     }
 
+    /// The folders are told apart by what they are, not by how they are written.
+    #[test]
+    fn one_folder_can_be_all_of_a_servers_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("all");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&folder, &link).unwrap();
+        let file = dir.path().join("truckbed.toml");
+        let transcodes = format!("transcoding.transcode_dir = \"{}\"\n", link.display());
+        std::fs::write(&file, transcodes).unwrap();
+        let settings = crate::config::registry().load(Some(&file)).unwrap();
+        let (data, cache) = (folder.clone(), folder.clone());
+        let dirs = Dirs::resolve(Some(folder.clone()), Some(data), Some(cache)).unwrap();
+        let lock = FolderLock::take(&dirs, &settings.settings).unwrap();
+        assert!(!in_use_by_another(&link), "it is this server's own");
+        assert!(FolderLock::take(&dirs, &settings.settings).is_err());
+        drop(lock);
+        FolderLock::take(&dirs, &settings.settings).unwrap();
+    }
+
     /// The cleanup runs in a server that is no demo any more, too: the first round is at its
     /// start.
     #[tokio::test]
@@ -715,7 +777,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let folder = |name| Some(dir.path().join(name));
         let dirs = Dirs::resolve(folder("config"), folder("data"), folder("cache")).unwrap();
-        let _lock = FolderLock::take(&dirs).unwrap();
+        let settings = crate::config::registry().load(None).unwrap().settings;
+        let _lock = FolderLock::take(&dirs, &settings).unwrap();
         let db = Db::open(&dirs.data.join("truckbed.db")).await.unwrap();
         let mut ids = Vec::new();
         for name in ["visitor-idle", "visitor-active"] {
@@ -735,7 +798,6 @@ mod tests {
             .await
             .unwrap();
 
-        let settings = crate::config::registry().load(None).unwrap().settings;
         let started = start(&dirs, &settings, Default::default(), vec![])
             .await
             .unwrap();

@@ -1193,6 +1193,13 @@ impl SettingsSection for TranscodingSettings {
                     dir.display()
                 )
             })?;
+            // The next start would end there.
+            if crate::startup::in_use_by_another(dir) {
+                return Err(format!(
+                    "transcode_dir: `{}` is in use by another TruckBed server",
+                    dir.display()
+                ));
+            }
         }
         if fields.contains_key("prepared_dir")
             && let Some(dir) = folder(&self.prepared_dir)
