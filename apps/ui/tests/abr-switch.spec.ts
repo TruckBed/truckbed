@@ -88,4 +88,10 @@ test("the player says how the quality on screen plays, not how the stream's best
   await expect.poll(height, { timeout: 30_000 }).toBe(1080);
   await expect(row("Playback mode")).toHaveText(repackaged, { timeout: 15_000 });
   await expect(row("Why the server converted it")).not.toContainText("A lower quality");
+
+  // hls.js has measured its downloads by now: the panel shows its estimate, and a report carries it.
+  await expect(row("Connection speed")).toHaveText(/^[\d.,]+ (kbps|Mbps)$/);
+  const report = page.waitForRequest((r) => /\/items\/\d+\/progress$/.test(r.url()) && typeof (r.postDataJSON() as { bandwidthBps?: unknown } | null)?.bandwidthBps === "number");
+  await page.evaluate(() => document.querySelector("video")?.pause());
+  expect(((await report).postDataJSON() as { bandwidthBps: number }).bandwidthBps).toBeGreaterThan(0);
 });

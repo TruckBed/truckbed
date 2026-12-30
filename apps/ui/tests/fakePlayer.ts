@@ -102,7 +102,7 @@ export function installFakeShell(version: number) {
       log.subtitles.push(key);
     },
     setSubtitleOffset() {},
-    stats: () => ({ dropped: 1, decoded: 240, videoDecoder: { name: "fake.avc.decoder", hardware: true } }),
+    stats: () => ({ dropped: 1, decoded: 240, videoDecoder: { name: "fake.avc.decoder", hardware: true }, bandwidth: 5_400_000 }),
     on(event: string, fn: Fn) {
       (listeners[event] ??= new Set()).add(fn);
       return () => void listeners[event]!.delete(fn);

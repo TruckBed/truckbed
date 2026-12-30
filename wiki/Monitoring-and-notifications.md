@@ -8,6 +8,11 @@ One of `error`, `warn`, `info`, `debug` or `trace`, from quietest to noisiest. I
 
 A word on its own has to be a level; a part of the server always comes with one (`truckbed_api=debug`). A value that can't be read as a filter, a misspelled level included, is refused when you save it. One that got into `truckbed.toml` another way doesn't stop the server: it starts with `info`, and the dashboard says so. Changes apply after a restart.
 
+To see why a playback got the quality it did, set `info,truckbed_transcode=debug,truckbed_api=debug` and play it again:
+
+- **`truckbed_transcode`** logs each conversion's ffmpeg command line, when a conversion is paused for being far enough ahead of the player (`throttling encoder`: it is fast enough) and when one stops because the player moved to another quality.
+- **`truckbed_api`** logs every progress report (`progress report`, about one in ten seconds per playback) with `bandwidth_bps`: how fast the player judges its own connection to be, which is what Auto picks a quality by. The web player shows the same number in Playback information, as Connection speed. A player that measures none sends none.
+
 ## System metrics
 
 `metrics.enabled`: default on. `metrics.retention_days`: default 30 (1–365). Both apply after a restart.

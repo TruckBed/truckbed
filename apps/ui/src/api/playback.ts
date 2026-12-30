@@ -30,6 +30,8 @@ export type ProgressReport = {
   /** The playback the report is from; it keeps a direct-play session alive, and any session while it is paused. */
   sessionId: string | null;
   state: PlaybackState;
+  /** The engine's estimate of the connection, in bits per second, where it has one: for the server's log. */
+  bandwidthBps?: number;
 };
 
 /**

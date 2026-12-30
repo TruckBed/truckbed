@@ -570,7 +570,8 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
     if (!always && !reportIsNews(lastSent.current, positionMs, state)) return;
     lastSent.current = { positionMs, state };
     saidPaused.current = state === "paused";
-    void reportProgress(item.id, { positionMs, durationMs: duration, sessionId, state }, keepalive).then((answer) => {
+    const bandwidth = p.stats().bandwidth;
+    void reportProgress(item.id, { positionMs, durationMs: duration, sessionId, state, ...(bandwidth ? { bandwidthBps: Math.round(bandwidth) } : {}) }, keepalive).then((answer) => {
       if (answer.messages.length) setMessages((queue) => queueMessages(queue, answer.messages));
       if (!sessionId) return;
       if (answer.fate !== "live") sessionGone(sessionId, answer.fate, answer.stopMessage);

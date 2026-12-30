@@ -75,6 +75,12 @@ export function PlaybackInfoOverlay(props: {
         )}
         <dt>{t("player.infoPlaying")}</dt>
         <dd>{joinMeta([levelHeight ? t("player.qualityHeight", { height: levelHeight }) : null, playing && formatBitrate(playing.bitrate), rendition ? converted && rendition.encoder : info.encoder])}</dd>
+        {stats.bandwidth ? (
+          <>
+            <dt>{t("player.infoBandwidth")}</dt>
+            <dd>{formatBitrate(stats.bandwidth)}</dd>
+          </>
+        ) : null}
         <dt>{t("player.infoBuffer")}</dt>
         <dd>{t("player.infoSeconds", { count: Math.round(stats.buffered) })}</dd>
         <dt>{t("player.infoFrames")}</dt>

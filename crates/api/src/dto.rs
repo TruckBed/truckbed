@@ -1198,22 +1198,6 @@ impl ChildItemDto {
     }
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ProgressRequest {
-    /// With `state: paused`, 0 is a title that hasn't been started: its watch state stays as
-    /// it is.
-    pub position_ms: i64,
-    /// Lets the server mark the item played near the end (credits).
-    pub duration_ms: Option<i64>,
-    /// The playback this report is from (`sessionId` of the playback info). It keeps a
-    /// direct-play session alive, and any session while it is paused.
-    pub session_id: Option<String>,
-    /// What the player is doing. A change to or from `paused` is published as
-    /// `playback_paused` or `playback_resumed`.
-    pub state: Option<truckbed_core::model::PlaybackState>,
-}
-
 /// The watch state after a progress report.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

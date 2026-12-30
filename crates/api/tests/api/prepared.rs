@@ -5,9 +5,8 @@
 //! [`truckbed_api::stream_plan`]. The servers that play from it convert nothing and have no
 //! ffmpeg, so an encoder that started would show as an error.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -21,7 +20,7 @@ use truckbed_transcode::decision::{BurnSource, ClientCapabilities};
 use truckbed_transcode::subtitles::SubtitleKey;
 use truckbed_transcode::{Software, TranscodeConfig, TranscodeManager, prepared, tail};
 
-use crate::common::{Harness, Resp, direct, movie};
+use crate::common::{Harness, Logged, Resp, direct, movie};
 
 /// 1080p H.264 in Matroska with two audio tracks: 20 s, a keyframe every 250 frames.
 const PATTERN: &str = "movies/Test Pattern One (2024)/Test Pattern One (2024).mkv";
@@ -250,52 +249,14 @@ async fn playing(h: &Harness, admin: &str) -> Value {
     h.get("/api/v1/playback", Some(admin)).await.json_ok()
 }
 
+/// What the log says of a playback that was refused.
+const REFUSED: &str = "playback refused";
+
 /// The refusal of a playback that needs a conversion nobody made.
 #[track_caller]
 fn assert_conversion_off(answer: &Resp) {
     let error = answer.json_at(StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(error["code"], "conversion_off", "{error}");
-}
-
-/// What the server logs on this thread while this lives, a line per event.
-struct Logged {
-    text: Arc<Mutex<Vec<u8>>>,
-    _guard: tracing::subscriber::DefaultGuard,
-}
-
-/// Writes a log line to the buffer it shares with [`Logged`].
-struct Line(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Line {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl Logged {
-    fn start() -> Self {
-        let text = Arc::new(Mutex::new(Vec::new()));
-        let buffer = text.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer(move || Line(buffer.clone()))
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
-        Self { text, _guard }
-    }
-
-    /// The lines logged since the last call that say a playback was refused.
-    fn refusals(&self) -> Vec<String> {
-        let text = std::mem::take(&mut *self.text.lock().unwrap());
-        let text = String::from_utf8(text).unwrap();
-        let refused = text.lines().filter(|l| l.contains("playback refused"));
-        refused.map(str::to_owned).collect()
-    }
 }
 
 /// A browser that plays H.264 and AAC in MP4, limited to 480 lines: the pattern is converted.
@@ -454,13 +415,13 @@ async fn a_refusal_names_the_folder_the_store_does_not_hold() {
     assert_eq!(info["burnSubtitle"], "s3", "{info}");
     assert_eq!(info["encoder"], "prepared", "{info}");
     fetch_all(&h, &admin, &info).await;
-    assert_eq!(logged.refusals(), Vec::<String>::new());
+    assert_eq!(logged.lines(REFUSED), Vec::<String>::new());
 
     // Half a second later: the timing is a free number, so that one was never made. The
     // rendition has the same id and another folder.
     let late = ask(&h, &admin, film, &burned("s3", 500)).await;
     assert_conversion_off(&late);
-    let lines = logged.refusals();
+    let lines = logged.lines(REFUSED);
     assert_eq!(lines.len(), 1, "{lines:?}");
     let named = |line: &str, field: &str| {
         let (_, value) = line
@@ -488,7 +449,7 @@ async fn a_refusal_names_the_folder_the_store_does_not_hold() {
     // made ahead of time.
     let text = ask(&h, &admin, film, &burned("s2", 0)).await;
     assert_conversion_off(&text);
-    let lines = logged.refusals();
+    let lines = logged.lines(REFUSED);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains(&made.key), "{}", lines[0]);
     let looked_for = named(&lines[0], "folder");
@@ -498,7 +459,7 @@ async fn a_refusal_names_the_folder_the_store_does_not_hold() {
     // rendition by its id.
     let nothing = ask(&h, &admin, unprepared, &at_480p()).await;
     assert_conversion_off(&nothing);
-    let lines = logged.refusals();
+    let lines = logged.lines(REFUSED);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
         lines[0].contains(&format!("item={unprepared} ")),
@@ -527,5 +488,5 @@ async fn a_refusal_without_a_store_names_no_folder() {
     let film = indexed(&h, "Pattern", PATTERN).await;
     let logged = Logged::start();
     assert_conversion_off(&ask(&h, &admin, film, &at_480p()).await);
-    assert_eq!(logged.refusals(), Vec::<String>::new());
+    assert_eq!(logged.lines(REFUSED), Vec::<String>::new());
 }

@@ -16571,6 +16571,15 @@
           "positionMs"
         ],
         "properties": {
+          "bandwidthBps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How fast the player judges its connection to be, in bits per second, where its engine\nmeasures that: what it picks a quality by. The server writes it to its log at debug\ndetail, and does nothing else with it.",
+            "minimum": 0
+          },
           "durationMs": {
             "type": [
               "integer",

@@ -22,8 +22,8 @@ use crate::dto::{
     BulkFailure, BulkIdsRequest, BulkPlayedRequest, BulkResult, ChildItemDto, ExternalId,
     FilterGroup, GenreSectionDto, GenreSections, HomeParams, ImageParams, ItemIds, ItemPage,
     ItemSummaryDto, LibraryFilterOptions, ListItemsParams, MatchKind, MatchRequest, MatchResult,
-    MediaFileDto, ParentRef, ProgressDto, ProgressRequest, Resolution, SearchParams, SortField,
-    SortOrder, StopReason, StreamParams, UserDataDto, file_details_hidden, summaries,
+    MediaFileDto, ParentRef, ProgressDto, Resolution, SearchParams, SortField, SortOrder,
+    StopReason, StreamParams, UserDataDto, file_details_hidden, summaries,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path, Query};
@@ -806,6 +806,26 @@ pub async fn stream(
     Ok(paced(response, state.playbacks.pace(Some(&playback))))
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressRequest {
+    /// With `state: paused`, 0 is a title that hasn't been started: its watch state stays as
+    /// it is.
+    pub position_ms: i64,
+    /// Lets the server mark the item played near the end (credits).
+    pub duration_ms: Option<i64>,
+    /// The playback this report is from (`sessionId` of the playback info). It keeps a
+    /// direct-play session alive, and any session while it is paused.
+    pub session_id: Option<String>,
+    /// What the player is doing. A change to or from `paused` is published as
+    /// `playback_paused` or `playback_resumed`.
+    pub state: Option<PlaybackState>,
+    /// How fast the player judges its connection to be, in bits per second, where its engine
+    /// measures that: what it picks a quality by. The server writes it to its log at debug
+    /// detail, and does nothing else with it.
+    pub bandwidth_bps: Option<u64>,
+}
+
 /// Reports the playback position and what the player is doing (call every ~10 s, paused or
 /// not, and on pause, resume and stop). A title that has played to its end is reported at its
 /// full length once, which marks it watched, and its playback then ended with
@@ -835,6 +855,15 @@ pub async fn progress(
     }
     let duration = req.duration_ms.or(item.runtime_ms);
     let position_ms = req.position_ms.max(0);
+    tracing::debug!(
+        user_id = current.user.id,
+        item_id = id,
+        session = req.session_id.as_deref(),
+        position_ms,
+        state = ?req.state,
+        bandwidth_bps = req.bandwidth_bps,
+        "progress report"
+    );
     // Paused at its very start, a title hasn't been watched: only the playback hears of it.
     let unwatched = position_ms == 0 && req.state == Some(PlaybackState::Paused);
     if !unwatched {

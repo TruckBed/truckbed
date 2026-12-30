@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::common::{Harness, SETUP_TOKEN, direct, role, start, user, wait_for};
+use crate::common::{Harness, Logged, SETUP_TOKEN, direct, role, start, user, wait_for};
 use crate::contract::file_answers;
 use crate::direct_play::film_on_disk;
 use axum::body::Body;
@@ -381,6 +381,41 @@ async fn progress_resumes_and_played_finishes_a_movie() {
     );
     let latest = h.get("/api/v1/items/latest", Some(&admin)).await.json_ok();
     assert_eq!(latest[0]["userData"]["played"], true);
+}
+
+/// A report may carry the player's estimate of its connection, a number of bits per second:
+/// the field is read, not passed over, and the log has it at debug detail.
+#[tokio::test]
+async fn a_progress_report_takes_the_players_connection_speed() {
+    let h = Harness::new().await;
+    let admin = h.admin().await;
+    let (_, item) = heat_library(&h, &admin).await;
+    let uri = format!("/api/v1/items/{item}/progress");
+    let logged = Logged::start();
+
+    let measured = h
+        .post(
+            &uri,
+            Some(&admin),
+            json!({"positionMs": 600_000, "durationMs": 10_000_000, "bandwidthBps": 5_400_000}),
+        )
+        .await;
+    assert_eq!(measured.json_ok()["positionMs"], 600_000);
+    let lines = logged.lines("progress report");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("DEBUG"), "{lines:?}");
+    assert!(lines[0].contains("bandwidth_bps=5400000"), "{lines:?}");
+    assert!(lines[0].contains("position_ms=600000"), "{lines:?}");
+    let unreadable = h
+        .post(
+            &uri,
+            Some(&admin),
+            json!({"positionMs": 900_000, "durationMs": 10_000_000, "bandwidthBps": "fast"}),
+        )
+        .await;
+    assert_eq!(unreadable.status, StatusCode::BAD_REQUEST);
+    let resume = h.get("/api/v1/items/resume", Some(&admin)).await.json_ok();
+    assert_eq!(resume[0]["userData"]["positionMs"], 600_000);
 }
 
 #[tokio::test]

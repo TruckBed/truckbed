@@ -4727,6 +4727,13 @@ export interface components {
         ProgressRequest: {
             /**
              * Format: int64
+             * @description How fast the player judges its connection to be, in bits per second, where its engine
+             *     measures that: what it picks a quality by. The server writes it to its log at debug
+             *     detail, and does nothing else with it.
+             */
+            bandwidthBps?: number | null;
+            /**
+             * Format: int64
              * @description Lets the server mark the item played near the end (credits).
              */
             durationMs?: number | null;

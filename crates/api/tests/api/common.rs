@@ -2,6 +2,7 @@
 //! that keep the status with the body and hold it to the contract, and a polling helper for
 //! background work.
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -757,5 +758,48 @@ pub fn with_live_accounts(h: Harness, policy: truckbed_api::state::AccountPolicy
         outbox,
         config_file,
         _dir,
+    }
+}
+
+/// What the server logs on this thread while this lives, a line per event, debug detail
+/// included.
+pub struct Logged {
+    text: Arc<Mutex<Vec<u8>>>,
+    _guard: tracing::subscriber::DefaultGuard,
+}
+
+/// Writes a log line to the buffer it shares with [`Logged`].
+struct Line(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Line {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Logged {
+    pub fn start() -> Self {
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let buffer = text.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(move || Line(buffer.clone()))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        Self { text, _guard }
+    }
+
+    /// The lines logged since the last call that contain `about`.
+    pub fn lines(&self, about: &str) -> Vec<String> {
+        let text = std::mem::take(&mut *self.text.lock().unwrap());
+        let text = String::from_utf8(text).unwrap();
+        let found = text.lines().filter(|l| l.contains(about));
+        found.map(str::to_owned).collect()
     }
 }

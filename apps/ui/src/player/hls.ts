@@ -10,6 +10,9 @@ export type HlsHandle = {
   currentLevel: number;
   autoLevelEnabled: boolean;
   autoLevelCapping: number;
+  /** Bits per second; `abrEwmaDefaultEstimate` until a download has been measured. */
+  readonly bandwidthEstimate: number;
+  readonly abrEwmaDefaultEstimate: number;
 };
 
 /**

@@ -86,7 +86,9 @@ export interface Player {
   /**
    * Frames decoded and dropped so far, for the playback info overlay. `videoDecoder`: the
    * decoder drawing the picture, where the engine knows it (a native player's codec name, and
-   * whether it runs on the device's video hardware).
+   * whether it runs on the device's video hardware). `bandwidth`: how fast the engine judges
+   * the connection to be, in bits per second, once it has measured a download; an engine that
+   * picks no quality by it leaves it out.
    */
   stats(): PlayerStats;
   /** Sending the stream to another screen, where the engine can (the browser's Remote Playback for plain files). */
@@ -147,7 +149,7 @@ export type PlayerMetadata = {
 
 export type PlayerLevel = { height: number; bitrate: number };
 
-export type PlayerStats = { dropped: number; decoded: number; videoDecoder?: { name: string; hardware?: boolean } | null };
+export type PlayerStats = { dropped: number; decoded: number; videoDecoder?: { name: string; hardware?: boolean } | null; bandwidth?: number | null };
 
 export type PlayerError = {
   kind: "network" | "unsupported";

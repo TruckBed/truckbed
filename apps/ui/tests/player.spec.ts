@@ -63,6 +63,7 @@ test("a shell's player drives the player screen", async ({ page }) => {
   await expect(overlay).toContainText("fake · test-shell");
   await expect(overlay).toContainText("fake.avc.decoder (hardware)");
   await expect(overlay).toContainText("1 dropped of 240 decoded");
+  await expect(overlay.locator("dt", { hasText: "Connection speed" }).locator("xpath=following-sibling::dd[1]")).toHaveText("5.4 Mbps");
   await expect(overlay).toContainText("12 seconds");
   await page.getByRole("button", { name: "Playback information" }).click();
 

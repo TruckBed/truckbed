@@ -240,7 +240,12 @@ export class WebPlayer implements Player {
 
   stats() {
     const q = this.video.getVideoPlaybackQuality?.();
-    return { dropped: q?.droppedVideoFrames ?? 0, decoded: q?.totalVideoFrames ?? 0 };
+    return { dropped: q?.droppedVideoFrames ?? 0, decoded: q?.totalVideoFrames ?? 0, bandwidth: this.measuredBandwidth() };
+  }
+  /** What hls.js picks a rendition by. Before its first measurement it answers with the value it starts from, which says nothing of the connection. */
+  private measuredBandwidth(): number | null {
+    const estimate = this.hls?.bandwidthEstimate;
+    return estimate && Number.isFinite(estimate) && estimate !== this.hls?.abrEwmaDefaultEstimate ? estimate : null;
   }
 
   on(event: PlayerEvent, fn: () => void) {

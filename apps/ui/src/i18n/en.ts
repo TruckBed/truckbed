@@ -640,6 +640,8 @@ export const en = {
     infoDecoder: "Video decoder",
     infoDecoderHardware: "{{name}} (hardware)",
     infoDecoderSoftware: "{{name}} (software)",
+    /** The player's own measurement of its downloads, which Auto picks a quality by. */
+    infoBandwidth: "Connection speed",
     infoBuffer: "Buffer ahead",
     infoSeconds_one: "{{count}} second",
     infoSeconds_other: "{{count}} seconds",
