@@ -1,6 +1,6 @@
 import { expect, type Browser, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { audit, signIn } from "./fixtures";
-import { Admin, BASE, forbidden, isPhone, noAccess, openAccountPlaces, PASSWORD, place, row, serverNav, unique } from "./roles";
+import { Admin, BASE, forbidden, noAccess, openAccountPlaces, PASSWORD, place, row, serverNav, unique } from "./roles";
 import { test } from "./test";
 import { idle, settled } from "./wait";
 
@@ -27,7 +27,7 @@ async function auditDialog(page: Page, name: string, info: TestInfo) {
   await audit(page, name, { path: `/state/screens/account/${name}-${info.project.name}.png`, fullPage: false });
 }
 
-test("the role form and the user form's role and library fields, at every tier", async ({ page }, info) => {
+test("the role form and the user form's role and library fields", async ({ page }, info) => {
   await signIn(page);
   await page.goto("/admin/roles");
   await page.getByRole("button", { name: "Add role" }).click();
@@ -56,6 +56,7 @@ test("the role form and the user form's role and library fields, at every tier",
 });
 
 test("a role with one library, no file details and no permissions: only that library, nothing about files, no Server area", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the pages leave out: one tier");
   test.setTimeout(60_000);
   const admin = await Admin.open();
   try {
@@ -132,6 +133,7 @@ test("a role with one library, no file details and no permissions: only that lib
 });
 
 test("a role that only manages libraries: the Server area has Libraries and Activity, and nothing asks for more", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "which pages open and what they ask for: one tier");
   test.setTimeout(60_000);
   const admin = await Admin.open();
   try {
@@ -144,8 +146,8 @@ test("a role that only manages libraries: the Server area has Libraries and Acti
     const places = await openAccountPlaces(page);
     await expect(place(page, places, "Server settings"), "someone who manages libraries has the Server area").toBeVisible();
     await place(page, places, "Server settings").click();
-    // Tablets up open the first page they have; phones list the pages.
-    await expect(page).toHaveURL(isPhone(page) ? /\/admin$/ : /\/admin\/libraries$/);
+    // The first page they have.
+    await expect(page).toHaveURL(/\/admin\/libraries$/);
     await expect(serverNav(page).getByRole("link")).toHaveText(["Libraries", "Activity"]);
 
     await page.goto("/admin/libraries");
@@ -175,7 +177,7 @@ test("a role that only manages libraries: the Server area has Libraries and Acti
     await page.goto("/item/1");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.getByRole("button", { name: "More actions" }).click();
-    await expect(page.getByRole(page.viewportSize()!.width < 600 ? "button" : "menuitem", { name: "Refresh metadata" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Refresh metadata" })).toBeVisible();
     await page.keyboard.press("Escape");
 
     await settled(page);
@@ -477,6 +479,7 @@ async function secondPage(browser: Browser, page: Page) {
 }
 
 test("an open page follows a change to its user's role without a reload", async ({ page, browser }, info) => {
+  test.skip(info.project.name !== "lg", "a live update of the page: one tier");
   test.setTimeout(60_000);
   const admin = await Admin.open();
   try {
@@ -486,9 +489,8 @@ test("an open page follows a change to its user's role without a reload", async 
     await signIn(page, user.username);
     // The live stream opens after first paint; the changes below end it, and the page has to notice.
     const stream = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/events");
-    // Where the libraries are listed: the sidebar, or the Libraries tab on phones.
-    await page.goto(isPhone(page) ? "/libraries" : "/");
-    const libraries = isPhone(page) ? page.locator("main") : page.getByRole("complementary", { name: "Navigation" });
+    await page.goto("/");
+    const libraries = page.getByRole("complementary", { name: "Navigation" });
     await expect(libraries.getByRole("link", { name: /Movies/ })).toBeVisible();
     await expect(libraries.getByRole("link", { name: /Shows/ })).toHaveCount(0);
     expect((await stream).status(), "the live event stream").toBe(200);

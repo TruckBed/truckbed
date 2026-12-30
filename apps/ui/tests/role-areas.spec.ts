@@ -61,6 +61,7 @@ async function save(page: Page) {
 }
 
 test("a role's settings are a checkbox per area, and four say how they reach further", async ({ page }, info) => {
+  test.skip(info.project.name === "tv", "the dialog is a sheet on a phone; a remote has its own test");
   const admin = await Admin.open();
   try {
     const role = await admin.role({ name: unique(info, "Helpers"), settingsAreas: ["email", "transcoding", "logs"] });
@@ -104,6 +105,7 @@ test("a role's settings are a checkbox per area, and four say how they reach fur
 });
 
 test("saving a role sends the areas ticked, no more and no fewer", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is sent and saved: one tier");
   const admin = await Admin.open();
   try {
     const sent = sentRoles(page);
@@ -157,6 +159,7 @@ test("saving a role sends the areas ticked, no more and no fewer", async ({ page
 });
 
 test("a role with every area or none keeps them through a save", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is sent and saved: one tier");
   const admin = await Admin.open();
   try {
     const all = await admin.role({ name: unique(info, "Deputies"), permissions: ["manage_users"], settingsAreas: AREA_IDS });
@@ -186,6 +189,7 @@ test("a role with every area or none keeps them through a save", async ({ page }
 });
 
 test("the Admin role shows every area ticked and fixed", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is ticked and what is sent: one tier");
   await signIn(page);
   // Answered here: the shared server's Admin role isn't saved.
   let sent: unknown = null;

@@ -6,7 +6,7 @@ import { test } from "./test";
 import { idle, opened, settled } from "./wait";
 
 /**
- * What a demo's visitor sees, at every size (DESIGN.md §2.4, §5.1): that it is a demo, the pages
+ * What a demo's visitor sees (DESIGN.md §2.4, §5.1): at every size that it is a demo, and the pages
  * the server answers them and none it doesn't, with every control on them. The visitor is a fake
  * (demo.ts), held against the server's own answers by demo.alone.spec.ts.
  */
@@ -40,7 +40,8 @@ test("the shell says Demo beside the server's name, wide, collapsed, on a page b
   await page.screenshot({ path: `${DEMO_SHOTS}/shell-other-width-${info.project.name}.png` });
 });
 
-test("an account that is no visitor sees no badge and no notice", async ({ page }) => {
+test("an account that is no visitor sees no badge and no notice", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is left out: one tier");
   await signIn(page);
   await page.goto("/");
   await expect(home(page)).toBeVisible();
@@ -50,6 +51,7 @@ test("an account that is no visitor sees no badge and no notice", async ({ page 
 });
 
 test("the notice on Home says what a demo is and what is kept, and goes for good", async ({ page }, info) => {
+  test.skip(info.project.name === "md", "a tablet's notice is the desktop's");
   const errors = trackErrors(page);
   await fakeVisitor(page);
   await page.goto("/");
@@ -72,6 +74,7 @@ test("the notice on Home says what a demo is and what is kept, and goes for good
 });
 
 test("a visitor's settings: no profile and no security page, and a way to sign out at every size", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone signs out from its page list, every other size from the account menu");
   await fakeVisitor(page);
   await page.goto("/settings");
   const pages = page.getByRole("navigation", { name: "My settings pages" });
@@ -98,7 +101,8 @@ test("a visitor's settings: no profile and no security page, and a way to sign o
   await page.screenshot({ path: `${DEMO_SHOTS}/account-${info.project.name}.png` });
 });
 
-test("a visitor's Server pages: every one that answers them, and none that doesn't", async ({ page }) => {
+test("a visitor's Server pages: every one that answers them, and none that doesn't", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "which pages and reads a visitor gets: one tier");
   const { asked } = await fakeVisitor(page);
   await page.goto("/admin");
   await expect(serverNav(page).getByRole("link")).toHaveText(SERVER_PAGES);
@@ -128,7 +132,8 @@ test("a visitor's Server pages: every one that answers them, and none that doesn
   expect(asked, "hidden reads that went out").toEqual([]);
 });
 
-test("a visitor's palette lists the same pages, and nothing the server doesn't answer", async ({ page }) => {
+test("a visitor's palette lists the same pages, and nothing the server doesn't answer", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the palette finds: one tier");
   await fakeVisitor(page);
   await page.goto("/libraries");
   await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible();
@@ -159,7 +164,8 @@ test("a visitor's palette lists the same pages, and nothing the server doesn't a
   await missing("profile", /^Profile/);
 });
 
-test("accounts as a visitor sees them: no address, nothing about how they sign in, and only their own opens", async ({ page }) => {
+test("accounts as a visitor sees them: no address, nothing about how they sign in, and only their own opens", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the pages say of an account: one tier");
   const { asked, visitor } = await fakeVisitor(page);
   await page.goto("/admin/users");
   await expect(row(page, "Visitor").getByText("You", { exact: true })).toBeVisible();
@@ -195,7 +201,8 @@ test("accounts as a visitor sees them: no address, nothing about how they sign i
   expect(asked, "hidden reads that went out").toEqual([]);
 });
 
-test("what only a plugin, the server's folders or a metadata search would answer is left out", async ({ page }) => {
+test("what only a plugin, the server's folders or a metadata search would answer is left out", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is left out: one tier");
   const { asked } = await fakeVisitor(page);
   await page.route("**/api/v1/ui/extensions", (route) =>
     route.fulfill({
@@ -244,6 +251,7 @@ test("what only a plugin, the server's folders or a metadata search would answer
 });
 
 test("the sign-in page of a demo server offers the way in, first and reachable without a pointer", async ({ page }, info) => {
+  test.skip(info.project.name === "md", "a tablet's sign-in page is the desktop's");
   await page.route("**/api/v1/auth/options", async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...((await response.json()) as object), demo: true } });

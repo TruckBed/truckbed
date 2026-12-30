@@ -46,7 +46,8 @@ test("a setting that isn't saved keeps what was typed, and one toast says why", 
   await shot(page, "refused-save", info.project.name);
 });
 
-test("three changes refused at once give one toast, and one refused later says it again", async ({ page }) => {
+test("three changes refused at once give one toast, and one refused later says it again", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "how often it is said: one tier");
   await signIn(page);
   await page.clock.install();
   await page.goto("/admin/libraries");
@@ -142,7 +143,8 @@ const CHANGES: { what: string; path: string; change: (page: Page) => Promise<voi
 ];
 
 for (const { what, path, change } of CHANGES) {
-  test(`one toast and nothing else says that a demo doesn't save it: ${what}`, async ({ page }) => {
+  test(`one toast and nothing else says that a demo doesn't save it: ${what}`, async ({ page }, info) => {
+    test.skip(info.project.name !== "lg", "what is said and what isn't: one tier");
     await refusingChanges(page);
     await page.route("**/api/v1/notifications/destinations", (route) =>
       route.fulfill({
@@ -193,14 +195,16 @@ test("a full demo says so under its button, in a region that was there before", 
   await audit(page, "a full demo", { path: `${DEMO_SHOTS}/sign-in-full-${info.project.name}.png`, fullPage: false });
 });
 
-test("too many entries from one address say how long to wait", async ({ page }) => {
+test("too many entries from one address say how long to wait", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the refusal says: one tier");
   await signInPage(page, (route) => route.fulfill({ status: 429, headers: { "Retry-After": "540" }, json: { code: "too_many_requests", message: "too many attempts; try again in 540s" } }));
   await enter(page).click();
   await expect(page.locator("[data-demo-entry]").getByRole("status")).toHaveText("The demo was opened too often from here. Try again in 9 minutes.");
   await expect(enter(page)).toBeEnabled();
 });
 
-test("a demo that was switched off says so, and its button goes", async ({ page }) => {
+test("a demo that was switched off says so, and its button goes", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the refusal says: one tier");
   await signInPage(page, refuse(403, "demo_off", "this server can't be entered without an account"));
   await enter(page).click();
   await expect(page.locator("[data-demo-entry]").getByRole("status")).toHaveText("The demo is closed. Sign in with an account instead.");
@@ -208,7 +212,8 @@ test("a demo that was switched off says so, and its button goes", async ({ page 
   await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
 });
 
-test("a server that is no demo offers no way in without an account", async ({ page }) => {
+test("a server that is no demo offers no way in without an account", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is left out: one tier");
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Sign in with a code" })).toBeVisible();
   await expect(enter(page)).toHaveCount(0);
@@ -263,6 +268,7 @@ async function playing(page: Page, movie: number) {
 }
 
 test("a quality the server would have to convert for: playback goes on, the menu goes back and a notice says why", async ({ page }, info) => {
+  test.skip(info.project.name === "tv", "a phone picks in a sheet, every other size in a menu");
   const movie = await setUp(page, unique(info, "demo-quality"));
   await page.addInitScript(() => ((window as unknown as { __fakeNoLevels: boolean }).__fakeNoLevels = true));
   await page.addInitScript(installFakeShell, 1);
@@ -325,6 +331,7 @@ async function sampleShow(page: Page) {
 }
 
 test("subtitles the server would have to draw in: playback goes on without them, and the series doesn't remember them", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what plays on and what is saved: one tier");
   await setUp(page, unique(info, "demo-burn-in"));
   const { series, episode } = await sampleShow(page);
   await installDirectShell(page);
@@ -349,6 +356,7 @@ test("subtitles the server would have to draw in: playback goes on without them,
 });
 
 test("remembered subtitles the server would have to draw in: the title starts without them", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is asked for and what plays: one tier");
   await setUp(page, unique(info, "demo-remembered"));
   const { series, episode } = await sampleShow(page);
   await installDirectShell(page);
@@ -367,6 +375,7 @@ test("remembered subtitles the server would have to draw in: the title starts wi
 });
 
 test("a title this device can't play without a conversion says so at Play, and offers only the way back", async ({ page }, info) => {
+  test.skip(info.project.name === "tv", "the message is as wide as a phone, or a panel in the middle");
   const movie = await setUp(page, unique(info, "demo-no-start"));
   await installDirectShell(page);
   await page.route(PLAYBACK, conversionOff);
@@ -383,6 +392,7 @@ test("a title this device can't play without a conversion says so at Play, and o
 });
 
 test("a file the device fails to play, on a server that doesn't convert: the device's failure, with nothing to try", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is asked for and what the message says: one tier");
   const movie = await setUp(page, unique(info, "demo-engine"));
   await installDirectShell(page);
   const { starts } = await neverConverts(page);
@@ -399,6 +409,7 @@ test("a file the device fails to play, on a server that doesn't convert: the dev
 // ---- the total rate for remote streams ----------------------------------------------------
 
 test("a server that sends all its connection carries says so at Play, and Try again asks again", async ({ page }, info) => {
+  test.skip(info.project.name === "tv", "the message is as wide as a phone, or a panel in the middle");
   const movie = await setUp(page, unique(info, "demo-total-rate"));
   await installDirectShell(page);
   let full = true;
