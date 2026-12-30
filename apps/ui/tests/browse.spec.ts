@@ -5,8 +5,8 @@ import { test } from "./test";
 /**
  * Browse and details (DESIGN.md §6.2, §6.4, §7): filter chips and sort in
  * the URL, the grid/list toggle remembered per library, the list's sortable headers, card
- * keys, and the details page. Each tier signs in as its own viewer (dev/scripts/ui-e2e.sh)
- * and the tests run in order, because they change that user's remembered preferences.
+ * keys, and the details page. The tests sign in as their tier's viewer (dev/scripts/ui-e2e.sh)
+ * and run in order, because they change that user's remembered preferences.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -63,13 +63,11 @@ test("list view sorts by header and is remembered for the library", async ({ pag
   await table.getByRole("button", { name: "Year" }).click();
   await expect(page).toHaveURL(/sort=release_date/);
   await expect(table.getByRole("columnheader", { name: /Year/ })).toHaveAttribute("aria-sort", "descending");
-  // A column's width stops at the most its resize slider says it can take (touch screens have no handles).
-  if (!(await page.evaluate(() => matchMedia("(pointer: coarse)").matches))) {
-    const resize = table.getByRole("slider", { name: /Year/ });
-    await resize.focus();
-    for (let i = 0; i < 32; i++) await page.keyboard.press("Shift+ArrowRight");
-    await expect(resize).toHaveAttribute("aria-valuenow", String(await resize.getAttribute("aria-valuemax")));
-  }
+  // A column's width stops at the most its resize slider says it can take.
+  const resize = table.getByRole("slider", { name: /Year/ });
+  await resize.focus();
+  for (let i = 0; i < 32; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect(resize).toHaveAttribute("aria-valuenow", String(await resize.getAttribute("aria-valuemax")));
   // Leaving and coming back without URL state restores the remembered view.
   await page.goto("/");
   await page.goto(`/library/${id}`);
@@ -217,11 +215,9 @@ test("card menu opens from the keyboard", async ({ page }) => {
   const card = cards(page).first();
   await card.focus();
   await page.keyboard.press("Shift+F10");
-  // Phones get the menu as a bottom sheet (DESIGN.md §12.2): a dialog of buttons.
-  const phone = page.viewportSize()!.width < 600;
-  const menu = page.getByRole(phone ? "dialog" : "menu");
+  const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole(phone ? "button" : "menuitem", { name: /Mark (un)?watched/ })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: /Mark (un)?watched/ })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
 });
