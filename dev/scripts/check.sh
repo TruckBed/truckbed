@@ -8,7 +8,8 @@
 #                     (dev/truckbed check docs): CI runs it for a change that touches only docs.
 # `dev/truckbed check` must pass before work is merged or pushed.
 # A check that passes ends by deleting build output no build has used for a week
-# (dev/scripts/prune-target.sh), so the build folder doesn't keep every old version of every crate.
+# (dev/scripts/prune-target.sh), so the build folder doesn't keep every old version of every crate,
+# and by listing the browser tests that needed a second try (dev/scripts/ui-e2e.sh).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -165,6 +166,8 @@ case "$#:${1:-}" in
         full_check
         prune
         step "all checks passed"
+        # Said by the browser tests already, and again as the last thing on the screen: it fails nothing.
+        cat /state/e2e-flaky-last-run.txt
         ;;
     1:docs)
         docs_check

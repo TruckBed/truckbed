@@ -21,15 +21,24 @@
 #
 # With no arguments this is a full run (E2E_FULL_RUN=1, read by apps/ui/playwright.config.ts):
 # every test, with a 15 s expect timeout. It runs the same everywhere, in CI too: eight Playwright
-# workers, or one per CPU on a machine with fewer.
+# workers, or one per CPU on a machine with fewer. A test that fails is tried once more (a
+# first-run test isn't: its server is set up once). One that then passes doesn't fail the run. The
+# run ends by listing it, and keeps what is needed to find out why:
+#   /state/e2e-flaky.log                 one line per listing, of every run; never emptied here. A
+#                                        test that is on it twice is fixed or deleted
+#   /state/e2e-flaky-last-run.txt        this run's list, which dev/scripts/check.sh shows again
+#   /state/playwright-flaky/<run>/       the failed tries' results, with their traces, for 14 days
+# With CI set, each is a warning on the workflow run's page too.
 #
 # Arguments go to Playwright and narrow the run to what a change touches:
 #   dev/truckbed ui-e2e tests/player.spec.ts
 #   dev/truckbed ui-e2e tests/pixels.spec.ts --update-snapshots    (then review the PNGs)
 # E2E_PW_ARGS does the same, for callers inside the container. A narrowed run has a 5 s expect
-# timeout. The arguments narrow every phase; a phase may match nothing, but a run that matches no
-# test at all fails (a mistyped path doesn't pass). With --project, the run is one Playwright
-# invocation with the projects given.
+# timeout and no second try. To see one spec by a full run's rules:
+#   dev/truckbed sh -c 'E2E_FULL_RUN=1 dev/scripts/ui-e2e.sh tests/<spec>.ts'
+# The arguments narrow every phase; a phase may match nothing, but a run that matches no test at all
+# fails (a mistyped path doesn't pass). With --project, the run is one Playwright invocation with
+# the projects given.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -39,11 +48,10 @@ MEDIA="${TRUCKBED_SAMPLE_MEDIA:-/state/media}"
 TMP="$(mktemp -d /state/e2e.XXXXXX)"
 export E2E_BASE="$BASE" E2E_USER=admin E2E_PASSWORD="e2e-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 
-if [ "$#" -eq 0 ] && [ -z "${E2E_PW_ARGS:-}" ]; then
-    export E2E_FULL_RUN=1
-else
-    export E2E_FULL_RUN=0
-fi
+# shellcheck disable=SC2206
+ARGS=(${E2E_PW_ARGS:-} "$@")
+[ "${#ARGS[@]}" -gt 0 ] || E2E_FULL_RUN=1
+export E2E_FULL_RUN="${E2E_FULL_RUN:-0}"
 
 [ -f apps/ui/dist/index.html ] || { echo "build the UI first (pnpm --filter @truckbed/ui build)" >&2; exit 1; }
 # The UI build empties dist and writes only the npm packages' license notices; About links to the
@@ -138,22 +146,27 @@ for _ in $(seq 1 1500); do
 done
 [ -n "$scanned" ] || { echo "the sample libraries weren't scanned and indexed within 5 minutes: $activity" >&2; exit 1; }
 
-mkdir -p /state/screens/e2e
-run=narrowed
-[ "$E2E_FULL_RUN" != 1 ] || run="full run"
+mkdir -p /state/screens/e2e /state/playwright-flaky
+# What earlier runs kept of failed tries, once it is older than 14 days.
+find /state/playwright-flaky -mindepth 1 -maxdepth 1 -type d -mmin "+$((14 * 24 * 60))" -exec rm -rf -- {} +
+run="full run"
+if [ "${#ARGS[@]}" -gt 0 ]; then
+    run=narrowed
+    [ "$E2E_FULL_RUN" != 1 ] || run="narrowed, by a full run's rules"
+fi
 echo "==> Playwright (axe + screenshots), $run"
 # Playwright's own Chromium, cached in the container's HOME (/state/home).
 pnpm --filter @truckbed/ui exec playwright install chromium >/dev/null
-# shellcheck disable=SC2206
-ARGS=(${E2E_PW_ARGS:-} "$@")
 # A narrowed run may match nothing in one phase; it must match something in one of them.
 EMPTY_OK=()
-[ "$E2E_FULL_RUN" = 1 ] || EMPTY_OK=(--pass-with-no-tests)
+[ "${#ARGS[@]}" -eq 0 ] || EMPTY_OK=(--pass-with-no-tests)
+PHASES=()
 # One phase: its projects, the run's arguments, its own results and JSON report
 # (apps/ui/playwright.config.ts reads E2E_PHASE).
 phase() {
     local name="$1" status=0
     shift
+    PHASES+=("$name")
     rm -f "/state/playwright-report-$name.json"
     E2E_PHASE="$name" pnpm --filter @truckbed/ui exec playwright test "$@" "${EMPTY_OK[@]}" "${ARGS[@]}" || status=$?
     [ "$status" -ne 0 ] || [ "$(matched "$name")" -gt 0 ] || echo "no test in this phase matches: ${ARGS[*]}"
@@ -183,11 +196,84 @@ nothing_plays() {
         process.exit(1);
     ' "$1" "$since" "$playing"
 }
-# How many tests a phase matched, from its JSON report (none without one).
+# How many tests the phases given matched, from their JSON reports (none without one).
 matched() {
-    local report="/state/playwright-report-$1.json"
-    [ -f "$report" ] || { echo 0; return; }
-    node -e 'const s = require(process.argv[1]).stats; console.log(s.expected + s.unexpected + s.flaky + s.skipped)' "$report"
+    local name report total=0
+    for name in "$@"; do
+        report="/state/playwright-report-$name.json"
+        [ ! -f "$report" ] || total=$((total + $(jq '.stats | .expected + .flaky + .unexpected + .skipped' "$report")))
+    done
+    echo "$total"
+}
+# Lists the tests that passed only on their second try, from the reports of the phases that ran: in
+# one block here and in the last run's file, as a line each in the log, and as warnings in CI. Copies
+# each failed try's results out of the folder that the next run empties. Fails only when it can't.
+list_flaky() {
+    local commit reports=() name
+    commit="$(git rev-parse --short HEAD 2>/dev/null)" || commit=-
+    for name in "${PHASES[@]}"; do reports+=("/state/playwright-report-$name.json"); done
+    node - "$commit" "/state/playwright-flaky/$(date +%Y%m%d-%H%M%S)" "${reports[@]}" <<'JS'
+const { appendFileSync, cpSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
+const path = require("node:path");
+const [commit, kept, ...reports] = process.argv.slice(2);
+const LOG = "/state/e2e-flaky.log";
+const onHost = (file) => file.replace(/^\/state\//, "dev/state/");
+const oneLine = (text) => text.replace(/\s+/g, " ").trim();
+
+/** A suite's tests, each with its place and its title, after those of the describes around it. */
+const testsOf = (suite, around = []) => [
+  ...(suite.specs ?? []).flatMap((spec) => spec.tests.map((test) => ({ ...test, place: `${spec.file}:${spec.line}`, title: oneLine([...around, spec.title].join(" › ")) }))),
+  ...(suite.suites ?? []).flatMap((inner) => testsOf(inner, [...around, inner.title])),
+];
+
+/** The tests of a report that passed on their second try, each with where its failed one is kept. */
+function secondTries(file) {
+  const { config, suites } = JSON.parse(readFileSync(file, "utf8"));
+  const { outputDir } = config.projects[0];
+  // In a serial group a test that passed runs again with one that failed: "flaky" may be a pass, then a failure.
+  const passedLate = ({ status, results, expectedStatus }) => status === "flaky" && results.at(-1).status === expectedStatus;
+  return suites
+    .flatMap((suite) => testsOf(suite))
+    .filter(passedLate)
+    .map(({ projectName, place, title, results, expectedStatus }) => {
+      const failed = results.find((result) => result.status !== expectedStatus);
+      const folder = failed.attachments.map((a) => path.relative(outputDir, a.path ?? "").split(path.sep)[0]).find((name) => name && name !== "..");
+      if (folder) cpSync(path.join(outputDir, folder), path.join(kept, folder), { recursive: true });
+      return { where: projectName, place, title, more: folder ? `its failed try: ${onHost(path.join(kept, folder))}` : "its failed try left no files" };
+    });
+}
+
+// A test is the same one at every tier, and when its line has moved.
+const same = (place, title) => `${place.replace(/:\d+$/, "")}\t${title}`;
+const earlier = (existsSync(LOG) ? readFileSync(LOG, "utf8").split("\n") : []).filter(Boolean).map((line) => line.split("\t"));
+const found = reports
+  .filter(existsSync)
+  .flatMap(secondTries)
+  .map((entry) => ({ ...entry, before: earlier.filter(([, , , place, title]) => same(place, title) === same(entry.place, entry.title)).length }));
+
+const said = `${found.length} browser test${found.length === 1 ? "" : "s"} passed only on the second try`;
+const block = found.length === 0 ? `${said}.\n` : `
+\x1b[1;33m${"=".repeat(100)}
+  ${said}. That doesn't fail the run, but a test
+  that is on the list twice is fixed or deleted (docs/decisions.md, "Twice on the list").
+${"=".repeat(100)}\x1b[0m
+${found.map(({ where, place, title, more, before }) => `
+  ${where}  ${place}  ${title}
+      ${before === 0 ? "not on the list before this run" : `on the list ${before === 1 ? "once" : `${before} times`} before this run`}
+      ${more}`).join("\n")}
+
+  The list: ${onHost(LOG)}
+\x1b[1;33m${"=".repeat(100)}\x1b[0m
+`;
+const time = new Date().toISOString();
+appendFileSync(LOG, found.map(({ where, place, title }) => `${[time, commit, where, place, title].join("\t")}\n`).join(""));
+writeFileSync("/state/e2e-flaky-last-run.txt", block);
+console.log(block);
+if (process.env.CI) {
+  const escaped = (text) => text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  for (const { where, place, title, before } of found) console.log(`::warning title=Passed only on the second try::${escaped(`${where} ${place} ${title} (on the list before: ${before})`)}`);
+}
+JS
 }
 # The servers of the firstrun projects (apps/ui/playwright.config.ts): setting a server up works
 # once, so each project has its own. The spec gets their addresses and setup tokens.
@@ -198,6 +284,7 @@ firstrun_servers() {
     E2E_FIRSTRUN_XS_TOKEN="$(cat "$TMP/firstrun-xs/config/setup-token")" || return
     export E2E_FIRSTRUN_TOKEN E2E_FIRSTRUN_XS_TOKEN E2E_MEDIA="$MEDIA"
 }
+failed=()
 case " ${ARGS[*]} " in
     *" --project"*)
         # The caller picked the projects: one run, as asked. No other phase can match, so
@@ -205,26 +292,27 @@ case " ${ARGS[*]} " in
         echo "==> Playwright: the projects given"
         EMPTY_OK=()
         case "${ARGS[*]}" in *firstrun*) firstrun_servers ;; esac
-        phase all
+        phase all || failed+=("the projects given")
         ;;
     *)
         # The tier projects in parallel, then the tests that change the shared server, one at
         # a time, then the first run of new servers. Every phase runs even when one before it
         # fails, so one push shows every failure.
-        failed=()
         echo "==> Playwright phase 1: tiers (xs, md, lg, tv, and logic)"
         phase tiers --project=xs --project=md --project=lg --project=tv --project=logic || failed+=(tiers)
         echo "==> Playwright phase 2: alone (*.alone.spec.ts, one test at a time)"
         phase alone --project=alone || failed+=(alone)
         echo "==> Playwright phase 3: firstrun (*.firstrun.spec.ts, servers nobody has set up)"
         { firstrun_servers && phase firstrun --project=firstrun --project=firstrun-xs --workers=1; } || failed+=(firstrun)
-        if [ "${#failed[@]}" -gt 0 ]; then
-            echo "failed phase(s): ${failed[*]} (by a test, or by a playback left on the server: the end of each says)" >&2
-            exit 1
-        fi
-        if [ "$E2E_FULL_RUN" != 1 ] && [ "$(($(matched tiers) + $(matched alone) + $(matched firstrun)))" -eq 0 ]; then
-            echo "no test matches: ${ARGS[*]}" >&2
-            exit 1
-        fi
         ;;
 esac
+# Only a full run's rules give a second try.
+[ "$E2E_FULL_RUN" != 1 ] || list_flaky || failed+=("the list of second tries")
+if [ "${#failed[@]}" -gt 0 ]; then
+    echo "failed phase(s): ${failed[*]} (by a test, or by a playback left on the server: the end of each says)" >&2
+    exit 1
+fi
+if [ "${#ARGS[@]}" -gt 0 ] && [ "$(matched "${PHASES[@]}")" -eq 0 ]; then
+    echo "no test matches: ${ARGS[*]}" >&2
+    exit 1
+fi

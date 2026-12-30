@@ -7,8 +7,9 @@ import { defineConfig } from "@playwright/test";
 // is routed below to the tiers it needs, often one, or to the `logic` project.
 //
 // The run's size comes from the script. A full run (ui-e2e.sh with no arguments) sets
-// E2E_FULL_RUN=1 and gets a 15 s expect timeout; a narrowed one (arguments or E2E_PW_ARGS) the
-// 5 s default, for quick iteration.
+// E2E_FULL_RUN=1: a 15 s expect timeout, and a second try for a test that fails, which the script
+// lists. A narrowed one (arguments or E2E_PW_ARGS) has the 5 s default, for quick iteration, and
+// one try, so a failure being worked on shows as it is.
 //
 // Three phases (E2E_PHASE, set by the script). Two share one server: `tiers` runs the tier
 // projects and `logic` in parallel, then `alone` runs the `*.alone.spec.ts` files one test at a
@@ -166,6 +167,7 @@ export default defineConfig({
   fullyParallel: true,
   // A stray `test.only` would quietly narrow a full run to one test.
   forbidOnly: FULL_RUN,
+  retries: FULL_RUN ? 1 : 0,
   // One per CPU on a machine with fewer than eight (a hosted CI runner has four).
   workers: Math.min(8, availableParallelism()),
   // The JSON report records every test's outcome per project (ran, skipped, failed), so two
@@ -189,8 +191,9 @@ export default defineConfig({
     { name: "logic", testMatch: LOGIC },
     // Tests that change the shared server for everyone: at the lg size, one at a time, after the tiers.
     { name: "alone", testMatch: ALONE, use: LG, fullyParallel: false, workers: 1 },
-    // The first run of a server, which happens once: each project has its own (dev/scripts/ui-e2e.sh).
-    { name: "firstrun", testMatch: FIRST_RUN, use: { ...LG, baseURL: process.env.E2E_FIRSTRUN_BASE }, fullyParallel: false, workers: 1 },
-    { name: "firstrun-xs", testMatch: FIRST_RUN, use: { ...XS, baseURL: process.env.E2E_FIRSTRUN_XS_BASE }, fullyParallel: false, workers: 1 },
+    // The first run of a server, which happens once: each project has its own (dev/scripts/ui-e2e.sh),
+    // and no second try.
+    { name: "firstrun", testMatch: FIRST_RUN, use: { ...LG, baseURL: process.env.E2E_FIRSTRUN_BASE }, fullyParallel: false, workers: 1, retries: 0 },
+    { name: "firstrun-xs", testMatch: FIRST_RUN, use: { ...XS, baseURL: process.env.E2E_FIRSTRUN_XS_BASE }, fullyParallel: false, workers: 1, retries: 0 },
   ],
 });
