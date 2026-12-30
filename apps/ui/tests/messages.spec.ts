@@ -4,6 +4,7 @@ import { WCAG_TAGS } from "./axe";
 import { fakeLog, installDirectShell, leavePlayer, playDirect } from "./fakePlayer";
 import { signIn } from "./fixtures";
 import { test } from "./test";
+import { unique } from "./unique";
 
 /**
  * Messages to players (DESIGN.md §8, §10): someone who manages users writes to a viewer from
@@ -16,9 +17,6 @@ import { test } from "./test";
 
 const PASSWORD = process.env.E2E_PASSWORD ?? "";
 const SENDER_NAME = "Sam Supervisor";
-
-/** A name no other test, repeat or earlier run has used. */
-const unique = (info: TestInfo, base: string) => `${base}-${info.repeatEachIndex}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 /** The sample movie's id. */
 async function sampleMovie(page: Page): Promise<number> {
