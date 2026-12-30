@@ -15,6 +15,7 @@ use truckbed_db::history;
 use truckbed_db::users::{self, User};
 use utoipa::{IntoParams, ToSchema};
 
+use super::to_its_end;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path, Query};
 use crate::state::{AppState, CurrentUser, ManageUsers, SeesUsers};
@@ -267,11 +268,15 @@ async fn statistics(
 /// Clears `user_id`'s watch history, watched marks and resume positions, and tells their
 /// open clients: for someone whose role holds `cap`, 403 when the account's role has more.
 async fn clear(state: &AppState, user_id: i64, cap: Permissions) -> ApiResult<StatusCode> {
-    history::clear(&state.db, user_id, cap)
-        .await?
-        .ok_or_else(|| ApiError::not_found("user"))?;
-    state.bus.publish(Event::WatchHistoryCleared { user_id });
-    Ok(StatusCode::NO_CONTENT)
+    let state = state.clone();
+    to_its_end(async move {
+        history::clear(&state.db, user_id, cap)
+            .await?
+            .ok_or_else(|| ApiError::not_found("user"))?;
+        state.bus.publish(Event::WatchHistoryCleared { user_id });
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 /// Removes `user_id`'s entry and resets its title's watch state; open clients hear of the
@@ -283,17 +288,21 @@ async fn remove(
     entry: i64,
     cap: Permissions,
 ) -> ApiResult<StatusCode> {
-    let item = history::remove(&state.db, user_id, entry, cap)
-        .await?
-        .ok_or_else(|| ApiError::not_found("history entry"))?;
-    if let Some(item_id) = item {
-        state.bus.publish(Event::ItemPlayed {
-            user_id,
-            item_id,
-            played: false,
-        });
-    }
-    Ok(StatusCode::NO_CONTENT)
+    let state = state.clone();
+    to_its_end(async move {
+        let item = history::remove(&state.db, user_id, entry, cap)
+            .await?
+            .ok_or_else(|| ApiError::not_found("history entry"))?;
+        if let Some(item_id) = item {
+            state.bus.publish(Event::ItemPlayed {
+                user_id,
+                item_id,
+                played: false,
+            });
+        }
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 /// Your watch history, newest first: one entry per playback that played for at least

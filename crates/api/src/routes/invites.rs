@@ -11,6 +11,7 @@ use truckbed_db::now_ms;
 use truckbed_db::roles::{self, Role};
 use utoipa::ToSchema;
 
+use super::to_its_end;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
 use crate::state::{AppState, ManageUsers, SeesUsers};
@@ -173,7 +174,7 @@ pub async fn create_invite(
     if !(1..=90).contains(&req.expires_in_days) {
         return Err(ApiError::bad_request("an invite works for 1-90 days"));
     }
-    let note = req.note.trim();
+    let note = req.note.trim().to_owned();
     if note.chars().count() > 200 || note.chars().any(char::is_control) {
         return Err(ApiError::bad_request(
             "the note is up to 200 characters, without line breaks",
@@ -190,69 +191,73 @@ pub async fn create_invite(
     };
     let role = super::roles::role_for_new(&state, req.role_id).await?;
     let token = truckbed_auth::new_token();
-    let id = accounts::create_invite(
-        &state.db,
-        &NewInvite {
-            token_hash: &truckbed_auth::hash_token(&token),
-            created_by: actor.user.id,
-            email: email.as_deref(),
-            note,
-            role: super::roles::by_id(&role),
-            library_access: req.library_access.unwrap_or(LibraryAccess::Role),
-            library_ids: &req.library_ids,
-            max_uses: req.max_uses,
-            expires_at: now_ms() + i64::from(req.expires_in_days) * 86_400_000,
-        },
-        actor.user.permissions,
-    )
-    .await?;
-    let policy = state.accounts.policy();
-    let link = policy.link(&format!("/signup?invite={token}"));
-    let (mut emailed, mut email_error) = (false, None);
-    if let Some(to) = &email {
-        match &link {
-            Some(link) if policy.smtp.is_some() => {
-                let (subject, body) = crate::emails::invite_email(
-                    &state.server_name,
-                    &actor.user.display_name,
-                    link,
-                    req.expires_in_days,
-                    note,
-                );
-                match crate::emails::send(
-                    &state,
-                    OutgoingEmail {
-                        to: to.clone(),
-                        subject,
-                        body,
-                    },
-                )
-                .await
-                {
-                    Ok(()) => emailed = true,
-                    Err(e) => email_error = Some(e.message().to_owned()),
+    to_its_end(async move {
+        let id = accounts::create_invite(
+            &state.db,
+            &NewInvite {
+                token_hash: &truckbed_auth::hash_token(&token),
+                created_by: actor.user.id,
+                email: email.as_deref(),
+                note: &note,
+                role: super::roles::by_id(&role),
+                library_access: req.library_access.unwrap_or(LibraryAccess::Role),
+                library_ids: &req.library_ids,
+                max_uses: req.max_uses,
+                expires_at: now_ms() + i64::from(req.expires_in_days) * 86_400_000,
+            },
+            actor.user.permissions,
+        )
+        .await?;
+        let policy = state.accounts.policy();
+        let link = policy.link(&format!("/signup?invite={token}"));
+        let (mut emailed, mut email_error) = (false, None);
+        if let Some(to) = &email {
+            match &link {
+                Some(link) if policy.smtp.is_some() => {
+                    let (subject, body) = crate::emails::invite_email(
+                        &state.server_name,
+                        &actor.user.display_name,
+                        link,
+                        req.expires_in_days,
+                        &note,
+                    );
+                    match crate::emails::send(
+                        &state,
+                        OutgoingEmail {
+                            to: to.clone(),
+                            subject,
+                            body,
+                        },
+                    )
+                    .await
+                    {
+                        Ok(()) => emailed = true,
+                        Err(e) => email_error = Some(e.message().to_owned()),
+                    }
+                }
+                _ => {
+                    email_error = Some(
+                        "email isn't set up (mail server and the server's public address)".into(),
+                    )
                 }
             }
-            _ => {
-                email_error =
-                    Some("email isn't set up (mail server and the server's public address)".into())
-            }
         }
-    }
-    let invite = accounts::get_invite(&state.db, id)
-        .await?
-        .ok_or_else(|| ApiError::internal("invite vanished"))?;
-    tracing::info!(invite = id, by = %actor.user.username, emailed, "invite created");
-    Ok((
-        StatusCode::CREATED,
-        Json(InviteCreated {
-            invite: InviteDto::new(invite, Some(&role)),
-            token,
-            link,
-            emailed,
-            email_error,
-        }),
-    ))
+        let invite = accounts::get_invite(&state.db, id)
+            .await?
+            .ok_or_else(|| ApiError::internal("invite vanished"))?;
+        tracing::info!(invite = id, by = %actor.user.username, emailed, "invite created");
+        Ok((
+            StatusCode::CREATED,
+            Json(InviteCreated {
+                invite: InviteDto::new(invite, Some(&role)),
+                token,
+                link,
+                emailed,
+                email_error,
+            }),
+        ))
+    })
+    .await
 }
 
 /// Revokes an invite: its link stops working. Accounts made with it stay.

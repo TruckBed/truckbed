@@ -60,7 +60,7 @@ async fn posted(server: &MockServer, p: &str, n: usize) -> Vec<Request> {
     .await
 }
 
-async fn webhook(h: &Harness, admin: &str, name: &str, url: &str, events: Value) -> i64 {
+pub async fn webhook(h: &Harness, admin: &str, name: &str, url: &str, events: Value) -> i64 {
     let r = h
         .post(
             DESTINATIONS,

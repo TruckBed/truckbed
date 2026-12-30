@@ -252,74 +252,78 @@ pub async fn signup(
     // Unconfirmed addresses wait for the email when the server asks for confirmation.
     let awaiting_email = verify && email.is_some() && !email_verified;
     let hash = truckbed_auth::hash_password(req.password).await?;
-    let id = users::create_signup(
-        &state.db,
-        &NewUser {
-            username: req.username,
-            display_name,
-            password_hash: hash,
-            role,
-            library_access,
-            library_ids,
-            email: email.clone(),
-            email_verified,
-        },
-        users::Signup {
+    to_its_end(async move {
+        let id = users::create_signup(
+            &state.db,
+            &NewUser {
+                username: req.username,
+                display_name,
+                password_hash: hash,
+                role,
+                library_access,
+                library_ids,
+                email: email.clone(),
+                email_verified,
+            },
+            users::Signup {
+                invite_id: invite.as_ref().map(|i| i.id),
+                awaiting_email,
+            },
+        )
+        .await?;
+        state.bus.publish(Event::UserCreated { user_id: id });
+        state.bus.publish(Event::UserSignedUp {
+            user_id: id,
             invite_id: invite.as_ref().map(|i| i.id),
-            awaiting_email,
-        },
-    )
-    .await?;
-    state.bus.publish(Event::UserCreated { user_id: id });
-    state.bus.publish(Event::UserSignedUp {
-        user_id: id,
-        invite_id: invite.as_ref().map(|i| i.id),
-    });
-    let user = users::get(&state.db, id)
-        .await?
-        .ok_or_else(|| ApiError::internal("user vanished"))?;
-    tracing::info!(
-        user_id = id,
-        username = %user.username,
-        invite = invite.as_ref().map(|i| i.id),
-        "account created by sign-up"
-    );
-    if let Some(email) = &email
-        && !email_verified
-    {
-        if awaiting_email {
-            // The account and the invite's use are written: a failed email can't undo them.
-            let sent = crate::emails::send_verify_link(&state, id, &user.display_name, email).await;
-            if let Err(e) = &sent {
+        });
+        let user = users::get(&state.db, id)
+            .await?
+            .ok_or_else(|| ApiError::internal("user vanished"))?;
+        tracing::info!(
+            user_id = id,
+            username = %user.username,
+            invite = invite.as_ref().map(|i| i.id),
+            "account created by sign-up"
+        );
+        if let Some(email) = &email
+            && !email_verified
+        {
+            if awaiting_email {
+                // The account and the invite's use are written: a failed email can't undo them.
+                let sent =
+                    crate::emails::send_verify_link(&state, id, &user.display_name, email).await;
+                if let Err(e) = &sent {
+                    tracing::warn!(
+                        user_id = id,
+                        "confirmation email for a new account failed: {}",
+                        e.message()
+                    );
+                }
+                return Ok((
+                    StatusCode::ACCEPTED,
+                    Json(SignupPending {
+                        email: email.clone(),
+                        email_sent: matches!(sent, Ok(LinkEmail::Sent | LinkEmail::Recent)),
+                    }),
+                )
+                    .into_response());
+            }
+            // Confirmation isn't required, but reset links only go to confirmed addresses.
+            if policy.can_send_links()
+                && let Err(e) =
+                    crate::emails::send_verify_link(&state, id, &user.display_name, email).await
+            {
                 tracing::warn!(
-                    user_id = id,
                     "confirmation email for a new account failed: {}",
                     e.message()
                 );
             }
-            return Ok((
-                StatusCode::ACCEPTED,
-                Json(SignupPending {
-                    email: email.clone(),
-                    email_sent: matches!(sent, Ok(LinkEmail::Sent | LinkEmail::Recent)),
-                }),
-            )
-                .into_response());
         }
-        // Confirmation isn't required, but reset links only go to confirmed addresses.
-        if policy.can_send_links()
-            && let Err(e) =
-                crate::emails::send_verify_link(&state, id, &user.display_name, email).await
-        {
-            tracing::warn!(
-                "confirmation email for a new account failed: {}",
-                e.message()
-            );
-        }
-    }
-    let device = device_name(&headers, req.device_name);
-    let client = client_name(req.client);
-    sign_in(&state, user, &device, &client, StatusCode::CREATED).await
+        let device = device_name(&headers, req.device_name);
+        let client = client_name(req.client);
+        sign_in(&state, user, &device, &client, StatusCode::CREATED).await
+    })
+    .await
 }
 
 // ---------------------------------------------------------------------------------------
@@ -394,21 +398,25 @@ pub async fn verify_email(
     headers: HeaderMap,
     Json(req): Json<TokenRequest>,
 ) -> ApiResult<Response> {
-    let confirmed = accounts::confirm_address(&state.db, &truckbed_auth::hash_token(&req.token))
-        .await?
-        .ok_or_else(link_invalid)?;
-    let user_id = confirmed.user_id;
-    state.bus.publish(Event::UserUpdated { user_id });
-    if confirmed.was_waiting {
-        let user = users::get(&state.db, user_id)
-            .await?
-            .ok_or_else(link_invalid)?;
-        if !user.disabled {
-            let device = device_name(&headers, None);
-            return sign_in(&state, user, &device, "web", StatusCode::OK).await;
+    to_its_end(async move {
+        let confirmed =
+            accounts::confirm_address(&state.db, &truckbed_auth::hash_token(&req.token))
+                .await?
+                .ok_or_else(link_invalid)?;
+        let user_id = confirmed.user_id;
+        state.bus.publish(Event::UserUpdated { user_id });
+        if confirmed.was_waiting {
+            let user = users::get(&state.db, user_id)
+                .await?
+                .ok_or_else(link_invalid)?;
+            if !user.disabled {
+                let device = device_name(&headers, None);
+                return sign_in(&state, user, &device, "web", StatusCode::OK).await;
+            }
         }
-    }
-    Ok(StatusCode::NO_CONTENT.into_response())
+        Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
 }
 
 fn link_invalid() -> ApiError {

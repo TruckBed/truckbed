@@ -149,26 +149,25 @@ pub async fn create_user(
     let email = email_change(req.email)?.flatten();
     let role = super::roles::role_for_new(&state, req.role_id).await?;
     let hash = truckbed_auth::hash_password(req.password).await?;
-    let id = users::create_as(
-        &state.db,
-        &NewUser {
-            display_name: display_name(req.display_name)?.unwrap_or_else(|| req.username.clone()),
-            username: req.username,
-            password_hash: hash,
-            role: super::roles::by_id(&role),
-            library_access: req.library_access.unwrap_or(LibraryAccess::Role),
-            library_ids: req.library_ids,
-            email_verified: email.is_some(),
-            email,
-        },
-        actor.user.permissions,
-    )
-    .await?;
-    state.bus.publish(Event::UserCreated { user_id: id });
-    let user = users::get(&state.db, id)
-        .await?
-        .ok_or_else(|| ApiError::internal("user vanished"))?;
-    Ok((StatusCode::CREATED, Json(user.into())))
+    let new = NewUser {
+        display_name: display_name(req.display_name)?.unwrap_or_else(|| req.username.clone()),
+        username: req.username,
+        password_hash: hash,
+        role: super::roles::by_id(&role),
+        library_access: req.library_access.unwrap_or(LibraryAccess::Role),
+        library_ids: req.library_ids,
+        email_verified: email.is_some(),
+        email,
+    };
+    to_its_end(async move {
+        let id = users::create_as(&state.db, &new, actor.user.permissions).await?;
+        state.bus.publish(Event::UserCreated { user_id: id });
+        let user = users::get(&state.db, id)
+            .await?
+            .ok_or_else(|| ApiError::internal("user vanished"))?;
+        Ok((StatusCode::CREATED, Json(user.into())))
+    })
+    .await
 }
 
 /// Changes to an account; fields left out stay as they are.
@@ -930,42 +929,45 @@ pub async fn update_me(
         // Each new address gets an email, and it may be anyone's.
         super::account::throttle(&state, &format!("address:{}", current.user.id)).await?;
     }
-    users::update(
-        &state.db,
-        current.user.id,
-        &UserUpdate {
-            display_name: name,
-            email_verified: email.as_ref().map(|_| false),
-            email: email.clone(),
-            ..Default::default()
-        },
-    )
-    .await?;
-    if email.is_some()
-        && current.user.email_verified
-        && let Some(old) = &current.user.email
-    {
-        crate::emails::notify_address_changed(&state, &current.user.display_name, old);
-    }
-    if let Some(Some(address)) = &email
-        && state.accounts.policy().can_send_links()
-        && let Err(e) = crate::emails::send_verify_link(
-            &state,
+    to_its_end(async move {
+        users::update(
+            &state.db,
             current.user.id,
-            &current.user.display_name,
-            address,
+            &UserUpdate {
+                display_name: name,
+                email_verified: email.as_ref().map(|_| false),
+                email: email.clone(),
+                ..Default::default()
+            },
         )
-        .await
-    {
-        tracing::warn!("confirmation email failed: {}", e.message());
-    }
-    state.bus.publish(Event::UserUpdated {
-        user_id: current.user.id,
-    });
-    let user = users::get(&state.db, current.user.id)
-        .await?
-        .ok_or_else(ApiError::unauthorized)?;
-    Ok(Json(super::auth::me_dto(&state, user).await?))
+        .await?;
+        if email.is_some()
+            && current.user.email_verified
+            && let Some(old) = &current.user.email
+        {
+            crate::emails::notify_address_changed(&state, &current.user.display_name, old);
+        }
+        if let Some(Some(address)) = &email
+            && state.accounts.policy().can_send_links()
+            && let Err(e) = crate::emails::send_verify_link(
+                &state,
+                current.user.id,
+                &current.user.display_name,
+                address,
+            )
+            .await
+        {
+            tracing::warn!("confirmation email failed: {}", e.message());
+        }
+        state.bus.publish(Event::UserUpdated {
+            user_id: current.user.id,
+        });
+        let user = users::get(&state.db, current.user.id)
+            .await?
+            .ok_or_else(ApiError::unauthorized)?;
+        Ok(Json(super::auth::me_dto(&state, user).await?))
+    })
+    .await
 }
 
 /// Pixel size of stored profile pictures (square). Shown at most ~96 CSS px, so 256 covers
@@ -1013,14 +1015,17 @@ pub async fn put_avatar(
         .await
         .map_err(ApiError::internal)?
         .map_err(ApiError::bad_request)?;
-    users::set_avatar(&state.db, current.user.id, Some(&jpeg)).await?;
-    state.bus.publish(Event::UserUpdated {
-        user_id: current.user.id,
-    });
-    let user = users::get(&state.db, current.user.id)
-        .await?
-        .ok_or_else(ApiError::unauthorized)?;
-    Ok(Json(user.into()))
+    to_its_end(async move {
+        users::set_avatar(&state.db, current.user.id, Some(&jpeg)).await?;
+        state.bus.publish(Event::UserUpdated {
+            user_id: current.user.id,
+        });
+        let user = users::get(&state.db, current.user.id)
+            .await?
+            .ok_or_else(ApiError::unauthorized)?;
+        Ok(Json(user.into()))
+    })
+    .await
 }
 
 /// Removes your profile picture (back to your initial).
@@ -1034,14 +1039,17 @@ pub async fn delete_avatar(
     State(state): State<AppState>,
     current: CurrentUser,
 ) -> ApiResult<Json<UserDto>> {
-    users::set_avatar(&state.db, current.user.id, None).await?;
-    state.bus.publish(Event::UserUpdated {
-        user_id: current.user.id,
-    });
-    let user = users::get(&state.db, current.user.id)
-        .await?
-        .ok_or_else(ApiError::unauthorized)?;
-    Ok(Json(user.into()))
+    to_its_end(async move {
+        users::set_avatar(&state.db, current.user.id, None).await?;
+        state.bus.publish(Event::UserUpdated {
+            user_id: current.user.id,
+        });
+        let user = users::get(&state.db, current.user.id)
+            .await?
+            .ok_or_else(ApiError::unauthorized)?;
+        Ok(Json(user.into()))
+    })
+    .await
 }
 
 /// A user's profile picture (JPEG). Use the user's `avatarUrl`: it changes with the picture,

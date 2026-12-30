@@ -9,6 +9,7 @@ use truckbed_core::model::{BuiltinRole, Permissions, SettingsAreas};
 use truckbed_core::theme::{ThemeId, ThemePolicy};
 use truckbed_db::roles::{self, NewRole, Role, RoleRef, RoleUpdate};
 
+use super::to_its_end;
 use crate::dto::{CreateRoleRequest, RoleDto, UpdateRoleRequest};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
@@ -114,32 +115,31 @@ pub async fn create_role(
         ..Permissions::from_list(&req.permissions)
     };
     check_library_scope(permissions, req.all_libraries)?;
-    let id = roles::create(
-        &state.db,
-        &NewRole {
-            name: role_name(&req.name)?,
-            all_libraries: req.all_libraries,
-            library_ids: req.library_ids,
-            file_details: req.file_details,
-            permissions,
-            themes: ThemePolicy {
-                choose: req.choose_theme,
-                all: req.all_themes,
-                ids: theme_list(req.theme_ids)?,
-            },
-            languages: req.languages.canonical().map_err(ApiError::bad_request)?,
-            playlists: req.playlists,
-            remote_streams: remote_streams(req.remote_streams)?,
+    let new = NewRole {
+        name: role_name(&req.name)?,
+        all_libraries: req.all_libraries,
+        library_ids: req.library_ids,
+        file_details: req.file_details,
+        permissions,
+        themes: ThemePolicy {
+            choose: req.choose_theme,
+            all: req.all_themes,
+            ids: theme_list(req.theme_ids)?,
         },
-        actor.user.permissions,
-    )
-    .await?;
-    state.bus.publish(Event::RoleCreated { role_id: id });
-    tracing::info!(role = id, by = %actor.user.username, "role created");
-    let role = roles::get(&state.db, id)
-        .await?
-        .ok_or_else(|| ApiError::internal("role vanished"))?;
-    Ok((StatusCode::CREATED, Json(role.into())))
+        languages: req.languages.canonical().map_err(ApiError::bad_request)?,
+        playlists: req.playlists,
+        remote_streams: remote_streams(req.remote_streams)?,
+    };
+    to_its_end(async move {
+        let id = roles::create(&state.db, &new, actor.user.permissions).await?;
+        state.bus.publish(Event::RoleCreated { role_id: id });
+        tracing::info!(role = id, by = %actor.user.username, "role created");
+        let role = roles::get(&state.db, id)
+            .await?
+            .ok_or_else(|| ApiError::internal("role vanished"))?;
+        Ok((StatusCode::CREATED, Json(role.into())))
+    })
+    .await
 }
 
 /// Changes a role. Its accounts see and may do the new things at once, wear the theme the
@@ -222,15 +222,18 @@ pub async fn update_role(
             .transpose()?
             .filter(|n| *n != existing.remote_streams),
     };
-    if !roles::update(&state.db, id, &update, actor.user.permissions).await? {
-        return Err(ApiError::not_found("role"));
-    }
-    state.bus.publish(Event::RoleUpdated { role_id: id });
-    tracing::info!(role = id, by = %actor.user.username, "role changed");
-    let role = roles::get(&state.db, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("role"))?;
-    Ok(Json(role.into()))
+    to_its_end(async move {
+        if !roles::update(&state.db, id, &update, actor.user.permissions).await? {
+            return Err(ApiError::not_found("role"));
+        }
+        state.bus.publish(Event::RoleUpdated { role_id: id });
+        tracing::info!(role = id, by = %actor.user.username, "role changed");
+        let role = roles::get(&state.db, id)
+            .await?
+            .ok_or_else(|| ApiError::not_found("role"))?;
+        Ok(Json(role.into()))
+    })
+    .await
 }
 
 /// Deletes a role nobody is in. Move its accounts to another role, and revoke the invites
@@ -249,12 +252,15 @@ pub async fn delete_role(
     ManageUsers(actor): ManageUsers,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
-    if !roles::delete(&state.db, id, actor.user.permissions).await? {
-        return Err(ApiError::not_found("role"));
-    }
-    state.bus.publish(Event::RoleDeleted { role_id: id });
-    tracing::info!(role = id, by = %actor.user.username, "role deleted");
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        if !roles::delete(&state.db, id, actor.user.permissions).await? {
+            return Err(ApiError::not_found("role"));
+        }
+        state.bus.publish(Event::RoleDeleted { role_id: id });
+        tracing::info!(role = id, by = %actor.user.username, "role deleted");
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 /// The role an id names, for [`RoleRef`]-taking database calls.

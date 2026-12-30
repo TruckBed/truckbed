@@ -9,6 +9,7 @@ use truckbed_db::accounts::{self, EmailPurpose, NewEmailToken};
 use truckbed_db::now_ms;
 
 use crate::error::{ApiError, ApiResult};
+use crate::routes::to_its_end;
 use crate::state::AppState;
 
 /// Reset links work for an hour.
@@ -81,22 +82,6 @@ async fn send_link(
     if policy.smtp.is_none() {
         return Ok(LinkEmail::Unavailable);
     }
-    let Some(id) = accounts::claim_email_token(
-        &state.db,
-        &NewEmailToken {
-            user_id,
-            purpose,
-            token_hash: &truckbed_auth::hash_token(&token),
-            email: to,
-            expires_at: now_ms() + ms(ttl),
-        },
-        ms(RESEND_AFTER),
-        cap,
-    )
-    .await?
-    else {
-        return Ok(LinkEmail::Recent);
-    };
     let server = &state.server_name;
     let (subject, body) = match purpose {
         EmailPurpose::ResetPassword => (
@@ -124,7 +109,23 @@ async fn send_link(
         body,
     };
     let state = state.clone();
-    tokio::spawn(async move {
+    to_its_end(async move {
+        let Some(id) = accounts::claim_email_token(
+            &state.db,
+            &NewEmailToken {
+                user_id,
+                purpose,
+                token_hash: &truckbed_auth::hash_token(&token),
+                email: &email.to,
+                expires_at: now_ms() + ms(ttl),
+            },
+            ms(RESEND_AFTER),
+            cap,
+        )
+        .await?
+        else {
+            return Ok(LinkEmail::Recent);
+        };
         let sent = send(&state, email).await;
         let recorded = match &sent {
             Ok(()) => accounts::email_token_sent(&state.db, id).await,
@@ -136,7 +137,6 @@ async fn send_link(
         sent.map(|()| LinkEmail::Sent)
     })
     .await
-    .map_err(ApiError::internal)?
 }
 
 /// Sends a password reset link, unless the account got one in the last few minutes, for

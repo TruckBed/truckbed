@@ -297,8 +297,11 @@ pub async fn pause_index(
     State(state): State<AppState>,
     _manager: ManageLibraries,
 ) -> ApiResult<Json<LibraryActivity>> {
-    state.library.set_index_paused(true).await?;
-    Ok(Json(activity_now(&state).await?))
+    to_its_end(async move {
+        state.library.set_index_paused(true).await?;
+        Ok(Json(activity_now(&state).await?))
+    })
+    .await
 }
 
 /// Resumes the library index.
@@ -312,8 +315,11 @@ pub async fn resume_index(
     State(state): State<AppState>,
     _manager: ManageLibraries,
 ) -> ApiResult<Json<LibraryActivity>> {
-    state.library.set_index_paused(false).await?;
-    Ok(Json(activity_now(&state).await?))
+    to_its_end(async move {
+        state.library.set_index_paused(false).await?;
+        Ok(Json(activity_now(&state).await?))
+    })
+    .await
 }
 
 async fn index_now(state: &AppState) -> ApiResult<IndexActivity> {

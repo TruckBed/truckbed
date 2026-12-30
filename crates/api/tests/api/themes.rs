@@ -9,7 +9,7 @@ use truckbed_db::sqlx;
 const PASSWORD: &str = "a good password 1";
 
 /// A custom theme's colors: `ground` behind everything, `text` on it.
-fn colors(ground: &str, text: &str) -> Value {
+pub fn colors(ground: &str, text: &str) -> Value {
     json!({
         "bg": ground, "surface1": ground, "surface2": ground, "surface3": ground,
         "border": "#808080", "text1": text, "text2": text, "text3": text,

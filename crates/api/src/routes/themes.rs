@@ -10,6 +10,7 @@ use truckbed_core::theme::{ThemeChoice, ThemeColors, ThemeId, ThemePolicy};
 use truckbed_db::themes::{self, CustomTheme};
 use truckbed_db::users::User;
 
+use super::to_its_end;
 use crate::dto::{
     AppearanceDto, AppearanceSource, CreateThemeRequest, ThemeCatalog, ThemeDto, UpdateThemeRequest,
 };
@@ -164,10 +165,13 @@ pub async fn put_appearance(
         return Err(ApiError::bad_request(problem));
     }
     let choice = choice.settled(&scheme);
-    themes::set_appearance(&state.db, &choice).await?;
-    state.bus.publish(Event::AppearanceChanged);
-    tracing::info!(by = %actor.user.username, theme = %choice.theme, match_device = choice.match_device, "server theme changed");
-    Ok(Json(choice))
+    to_its_end(async move {
+        themes::set_appearance(&state.db, &choice).await?;
+        state.bus.publish(Event::AppearanceChanged);
+        tracing::info!(by = %actor.user.username, theme = %choice.theme, match_device = choice.match_device, "server theme changed");
+        Ok(Json(choice))
+    })
+    .await
 }
 
 /// Every theme, the server's theme, and which themes you may pick for yourself.
@@ -216,13 +220,16 @@ pub async fn create_theme(
 ) -> ApiResult<(StatusCode, Json<ThemeDto>)> {
     let name = theme_name(&req.name)?;
     let colors = theme_colors(req.colors)?;
-    let id = themes::create(&state.db, &name, &colors).await?;
-    state.bus.publish(Event::AppearanceChanged);
-    tracing::info!(theme = id, by = %actor.user.username, "custom theme created");
-    let theme = themes::get(&state.db, id)
-        .await?
-        .ok_or_else(|| ApiError::internal("theme vanished"))?;
-    Ok((StatusCode::CREATED, Json(theme.into())))
+    to_its_end(async move {
+        let id = themes::create(&state.db, &name, &colors).await?;
+        state.bus.publish(Event::AppearanceChanged);
+        tracing::info!(theme = id, by = %actor.user.username, "custom theme created");
+        let theme = themes::get(&state.db, id)
+            .await?
+            .ok_or_else(|| ApiError::internal("theme vanished"))?;
+        Ok((StatusCode::CREATED, Json(theme.into())))
+    })
+    .await
 }
 
 /// Changes a custom theme's name, colors or both. Everyone wearing it sees the change.
@@ -245,15 +252,18 @@ pub async fn update_theme(
     let id = custom_id(&id)?;
     let name = req.name.as_deref().map(theme_name).transpose()?;
     let colors = req.colors.map(theme_colors).transpose()?;
-    if !themes::update(&state.db, id, name.as_deref(), colors.as_ref()).await? {
-        return Err(ApiError::not_found("theme"));
-    }
-    state.bus.publish(Event::AppearanceChanged);
-    tracing::info!(theme = id, by = %actor.user.username, "custom theme changed");
-    let theme = themes::get(&state.db, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("theme"))?;
-    Ok(Json(theme.into()))
+    to_its_end(async move {
+        if !themes::update(&state.db, id, name.as_deref(), colors.as_ref()).await? {
+            return Err(ApiError::not_found("theme"));
+        }
+        state.bus.publish(Event::AppearanceChanged);
+        tracing::info!(theme = id, by = %actor.user.username, "custom theme changed");
+        let theme = themes::get(&state.db, id)
+            .await?
+            .ok_or_else(|| ApiError::not_found("theme"))?;
+        Ok(Json(theme.into()))
+    })
+    .await
 }
 
 /// Deletes a custom theme. Whoever wore it sees the server's theme; a server that wore it
@@ -273,10 +283,13 @@ pub async fn delete_theme(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     let id = custom_id(&id)?;
-    if !themes::delete(&state.db, id).await? {
-        return Err(ApiError::not_found("theme"));
-    }
-    state.bus.publish(Event::AppearanceChanged);
-    tracing::info!(theme = id, by = %actor.user.username, "custom theme deleted");
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        if !themes::delete(&state.db, id).await? {
+            return Err(ApiError::not_found("theme"));
+        }
+        state.bus.publish(Event::AppearanceChanged);
+        tracing::info!(theme = id, by = %actor.user.username, "custom theme deleted");
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }

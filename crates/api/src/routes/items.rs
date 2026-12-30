@@ -18,6 +18,7 @@ use truckbed_db::media;
 use truckbed_db::user_data;
 use utoipa::ToSchema;
 
+use super::to_its_end;
 use crate::dto::{
     BulkFailure, BulkIdsRequest, BulkPlayedRequest, BulkResult, ChildItemDto, ExternalId,
     FilterGroup, GenreSectionDto, GenreSections, HomeParams, ImageParams, ItemIds, ItemPage,
@@ -867,23 +868,30 @@ pub async fn progress(
     // Paused at its very start, a title hasn't been watched: only the playback hears of it.
     let unwatched = position_ms == 0 && req.state == Some(PlaybackState::Paused);
     if !unwatched {
-        let was_played = user_data::get(&state.db, current.user.id, id).await?.played;
-        let played =
-            user_data::set_progress(&state.db, current.user.id, id, position_ms, duration).await?;
-        // Reports go on through the credits of a title that counts as played: it became so once.
-        if played && !was_played {
-            state.bus.publish(Event::ItemPlayed {
-                user_id: current.user.id,
-                item_id: id,
-                played: true,
-            });
-        } else if !played {
-            state.bus.publish(Event::PlaybackProgress {
-                user_id: current.user.id,
-                item_id: id,
-                position_ms,
-            });
-        }
+        let (state, user_id) = (state.clone(), current.user.id);
+        // Only this: what follows takes messages, which a player that is gone wouldn't get.
+        to_its_end(async move {
+            let was_played = user_data::get(&state.db, user_id, id).await?.played;
+            let played =
+                user_data::set_progress(&state.db, user_id, id, position_ms, duration).await?;
+            // Reports go on through the credits of a title that counts as played: it became so
+            // once.
+            if played && !was_played {
+                state.bus.publish(Event::ItemPlayed {
+                    user_id,
+                    item_id: id,
+                    played: true,
+                });
+            } else if !played {
+                state.bus.publish(Event::PlaybackProgress {
+                    user_id,
+                    item_id: id,
+                    position_ms,
+                });
+            }
+            Ok(())
+        })
+        .await?;
     }
     let mut session_ended = false;
     let mut stop = None;
@@ -931,21 +939,25 @@ async fn set_played(
     played: bool,
 ) -> ApiResult<Json<UserDataDto>> {
     visible_item(state, current, id).await?;
-    user_data::set_played(&state.db, current.user.id, id, played).await?;
-    state.bus.publish(Event::ItemPlayed {
-        user_id: current.user.id,
-        item_id: id,
-        played,
-    });
-    let data = user_data::get(&state.db, current.user.id, id).await?;
-    // Series and seasons have no row of their own: they are watched when every episode is.
-    let watched = items::watched(&state.db, id, current.user.id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("item"))?;
-    Ok(Json(UserDataDto {
-        position_ms: data.position_ms,
-        played: watched,
-    }))
+    let (state, user_id) = (state.clone(), current.user.id);
+    to_its_end(async move {
+        user_data::set_played(&state.db, user_id, id, played).await?;
+        state.bus.publish(Event::ItemPlayed {
+            user_id,
+            item_id: id,
+            played,
+        });
+        let data = user_data::get(&state.db, user_id, id).await?;
+        // Series and seasons have no row of their own: they are watched when every episode is.
+        let watched = items::watched(&state.db, id, user_id)
+            .await?
+            .ok_or_else(|| ApiError::not_found("item"))?;
+        Ok(Json(UserDataDto {
+            position_ms: data.position_ms,
+            played: watched,
+        }))
+    })
+    .await
 }
 
 /// Marks an item watched. For a series or season: every episode in it.
@@ -997,9 +1009,12 @@ pub async fn refresh(
     ManageLibraries(manager): ManageLibraries,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
-    let ids = refresh_ids(&state, &manager, id).await?;
-    state.library.queue_refresh(ids);
-    Ok(StatusCode::ACCEPTED)
+    to_its_end(async move {
+        let ids = refresh_ids(&state, &manager, id).await?;
+        state.library.queue_refresh(ids);
+        Ok(StatusCode::ACCEPTED)
+    })
+    .await
 }
 
 /// The item and everything below it, marked for a metadata refresh.
@@ -1045,25 +1060,28 @@ pub async fn bulk_played(
     bulk_limit(&req.ids)?;
     let scope = AppState::library_filter(&current.user);
     let user_id = current.user.id;
-    let marked =
-        user_data::set_played_all(&state.db, user_id, scope.as_deref(), &req.ids, req.played)
-            .await?;
-    let mut result = BulkResult::default();
-    for id in req.ids {
-        if !marked.contains(&id) {
-            result
-                .failed
-                .push(failure(id, &ApiError::not_found("item")));
-            continue;
+    to_its_end(async move {
+        let marked =
+            user_data::set_played_all(&state.db, user_id, scope.as_deref(), &req.ids, req.played)
+                .await?;
+        let mut result = BulkResult::default();
+        for id in req.ids {
+            if !marked.contains(&id) {
+                result
+                    .failed
+                    .push(failure(id, &ApiError::not_found("item")));
+                continue;
+            }
+            state.bus.publish(Event::ItemPlayed {
+                user_id,
+                item_id: id,
+                played: req.played,
+            });
+            result.succeeded.push(id);
         }
-        state.bus.publish(Event::ItemPlayed {
-            user_id,
-            item_id: id,
-            played: req.played,
-        });
-        result.succeeded.push(id);
-    }
-    Ok(Json(result))
+        Ok(Json(result))
+    })
+    .await
 }
 
 /// Re-fetches metadata for many items. Carries on past items that fail. Needs the
@@ -1081,21 +1099,24 @@ pub async fn bulk_refresh(
     Json(req): Json<BulkIdsRequest>,
 ) -> ApiResult<Json<BulkResult>> {
     bulk_limit(&req.ids)?;
-    let mut result = BulkResult::default();
-    let mut queue = Vec::new();
-    for id in req.ids {
-        match refresh_ids(&state, &manager, id).await {
-            Ok(ids) => {
-                queue.extend(ids);
-                result.succeeded.push(id);
+    to_its_end(async move {
+        let mut result = BulkResult::default();
+        let mut queue = Vec::new();
+        for id in req.ids {
+            match refresh_ids(&state, &manager, id).await {
+                Ok(ids) => {
+                    queue.extend(ids);
+                    result.succeeded.push(id);
+                }
+                Err(e) => result.failed.push(failure(id, &e)),
             }
-            Err(e) => result.failed.push(failure(id, &e)),
         }
-    }
-    if !queue.is_empty() {
-        state.library.queue_refresh(queue);
-    }
-    Ok(Json(result))
+        if !queue.is_empty() {
+            state.library.queue_refresh(queue);
+        }
+        Ok(Json(result))
+    })
+    .await
 }
 
 #[cfg(test)]
