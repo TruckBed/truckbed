@@ -24,7 +24,7 @@ import { test as base, type BrowserContext, type Request } from "@playwright/tes
  *   before it signs the player's account out: the playback is ended with that sign-in;
  * - a browser context of its own that plays: `playbacks.watch(await browser.newContext())`.
  *
- * After each phase dev/scripts/ui-e2e.sh asks the server what still plays, and fails on anything.
+ * After each phase dev/scripts/ui-e2e.sh asks the server what still plays, ends it and lists it.
  */
 export const test = base.extend<{ playbacks: Playbacks }>({
   // Only a test with a browser context gets one. It is made before the context, so it ends after it.

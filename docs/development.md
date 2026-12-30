@@ -34,7 +34,6 @@ Open that address and enter the setup token from the server's log or `dev/state/
 |---|---|
 | `dev/truckbed image` | Builds the dev image: once, and when `dev/Dockerfile` changes |
 | `dev/truckbed check` | [The check](#the-check) |
-| `dev/truckbed check push` | The check as CI runs it |
 | `dev/truckbed check docs` | On the host: the two checks that read the docs |
 | `dev/truckbed ui` | Builds the web UI into `apps/ui/dist`, with the third-party license notices |
 | `dev/truckbed server [args]` | Runs the server on `http://127.0.0.1:8420`, serving `apps/ui/dist` |
@@ -53,12 +52,11 @@ On the host, plain `cargo ...` and `pnpm ...` work, as do `dev/scripts/codegen.s
 
 ## The check
 
-There is one check, [`dev/scripts/check.sh`](../dev/scripts/check.sh) ([decision](decisions.md#one-check-and-its-runner-shape-before-a-push)):
+There is one check, [`dev/scripts/check.sh`](../dev/scripts/check.sh) ([decision](decisions.md#one-check-in-one-shape)):
 
 | Command | What runs | When it must pass |
 |---|---|---|
-| `dev/truckbed check` | Every step once, browser tests on every CPU | On the final tree of work that changes code, scripts, tests or build files, before it is merged or handed over without a push |
-| `dev/truckbed check push` | The same steps, browser tests in a hosted CI runner's shape | Before every push, in place of `dev/truckbed check`: work that is to be pushed runs this one alone |
+| `dev/truckbed check` | Every step once, as CI runs it | On the final tree of work that changes code, scripts, tests or build files, before it is merged, pushed or handed over |
 | `dev/truckbed check docs` | On the host: spelling, and that the settings' help links name wiki pages and headings that exist | CI runs it for a docs-only change |
 
 A commit that only touches prose (`*.md`) doesn't need the full check. The full check's steps, in order:
@@ -104,14 +102,12 @@ While working, run the tests and specs your change touches. The rules for writin
 - **`*.firstrun.spec.ts`** set up a new server, at `lg` and `xs`, each on a server of its own.
 - **Pixel baselines** (`apps/ui/tests/pixels.spec.ts`) are committed in `apps/ui/tests/__screenshots__/`. To change them on purpose, run `dev/truckbed ui-e2e tests/pixels.spec.ts --update-snapshots` and look at the PNGs before committing.
 
-Arguments go to Playwright and narrow the run, e.g. `dev/truckbed ui-e2e tests/player.spec.ts`. A narrowed run waits 5 s for an expectation instead of 15 s; one that matches no test fails.
+Arguments go to Playwright and narrow the run, e.g. `dev/truckbed ui-e2e tests/player.spec.ts`. A narrowed run waits 5 s for an expectation instead of 15 s and doesn't try a failed test again; one that matches no test fails.
 
-The run has one of two shapes:
+A full run takes eight workers, or one per CPU on a machine with fewer, in CI too. It tries a failed test once more, lists at its end what passed only then, and fails above `CEILING` test runs (`dev/scripts/ui-e2e.sh`). For one spec by those rules: `dev/truckbed sh -c 'E2E_FULL_RUN=1 dev/scripts/ui-e2e.sh tests/<spec>.ts'`.
 
-- **The default:** 8 workers on every CPU.
-- **A hosted CI runner's,** in CI and `check push`: 4 workers, with the servers and Playwright held to 4 CPUs. For one spec: `dev/truckbed sh -c 'E2E_RUNNER_SHAPE=1 dev/scripts/ui-e2e.sh tests/<spec>.ts'`.
 
-A failed run leaves traces in `dev/state/playwright-results*` and the server's log in `dev/state/e2e-server-failed.log`.
+A failed run leaves traces in `dev/state/playwright-results*` and the server's log in `dev/state/e2e-server-failed.log`. The failed tries of tests that then passed are kept in `dev/state/playwright-flaky/` for 14 days and listed in `dev/state/e2e-flaky.log`.
 
 ## Generated files
 
@@ -150,7 +146,7 @@ The render node defaults to `/dev/dri/renderD128`. `nvenc` and remote runs build
 
 | Job | When | What it does |
 |---|---|---|
-| check (Linux x86_64) | Full runs | `dev/truckbed check push` in the dev image |
+| check (Linux x86_64) | Full runs | `dev/truckbed check` in the dev image |
 | Linux aarch64 | Full runs | clippy and the Rust tests with the pinned toolchain; real-tool tests stay ignored |
 | image-build | Full runs | Builds the release image for amd64, starts it and waits for healthy |
 | docs | Pushes to `main` and pull requests that only touch docs | `dev/truckbed check docs` |

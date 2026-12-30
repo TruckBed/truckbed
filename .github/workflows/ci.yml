@@ -12,7 +12,7 @@ name: CI
 #   for version tags (v*) and on demand, and only when every job above has passed;
 # - a version tag that doesn't name the code's version fails its own small job, and nothing is
 #   published for it.
-# The check is `dev/truckbed check push`, the command that must pass locally before every push. It
+# The check is `dev/truckbed check`, the command that must pass locally before every push. It
 # runs in the dev image. The aarch64 job is plain cargo steps on the runner's own toolchain: the
 # UI, the licenses and the generated files don't depend on the architecture. The Rust version
 # comes from rust-toolchain.toml.
@@ -138,7 +138,7 @@ jobs:
       - name: Mark the restored build output as unused
         run: if [ -d dev/state/target ]; then find dev/state/target -type f -exec touch -a -d '8 days ago' {} +; fi
       - run: dev/truckbed image
-      - run: dev/truckbed check push
+      - run: dev/truckbed check
         env:
           CI: "1"
       - name: Disk space left
@@ -177,6 +177,16 @@ jobs:
             dev/state/e2e-server-failed.log
             dev/state/e2e-server-firstrun-failed.log
             dev/state/e2e-server-firstrun-xs-failed.log
+          retention-days: 5
+          if-no-files-found: ignore
+      # The failed tries of tests that passed on their second one (dev/scripts/ui-e2e.sh), which a
+      # run that passes has too. Each is a warning on the run's page.
+      - name: Upload the failed tries of tests that then passed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-second-tries
+          path: dev/state/playwright-flaky/
           retention-days: 5
           if-no-files-found: ignore
 
