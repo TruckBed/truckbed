@@ -31,6 +31,8 @@
 #   /state/playwright-flaky/<run>/       the failed tries' results, with their traces, for 14 days
 # With CI set, each is a warning on the workflow run's page too.
 #
+# A full run also fails when it held more test runs than CEILING, below.
+#
 # Arguments go to Playwright and narrow the run to what a change touches:
 #   dev/truckbed ui-e2e tests/player.spec.ts
 #   dev/truckbed ui-e2e tests/pixels.spec.ts --update-snapshots    (then review the PNGs)
@@ -42,6 +44,11 @@
 # the projects given.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+
+# The most test runs a full run may hold: one test at one tier is one. Every check pays for each of
+# them. Raising the number is the owner's call, in the commit that needs it (docs/decisions.md,
+# "A ceiling on the browser suite").
+CEILING=1560
 
 PORT="${E2E_PORT:-8431}"
 BASE="http://127.0.0.1:$PORT"
@@ -191,12 +198,16 @@ end_playbacks() {
     for id in $(jq -r '.[].id' <<<"$playing"); do api -X POST "$BASE/api/v1/playback/$id/stop" -d '{}' || true; done
     playing="$(api "$BASE/api/v1/playback")" && [ "$playing" = "[]" ] || { echo "a playback left after phase $1 couldn't be ended: ${playing:-no answer}" >&2; return 1; }
 }
-# How many tests the phases given matched, from their JSON reports (none without one).
-matched() {
-    local name report total=0
+# How many tests the phases given matched, and how many of those ran (all but the skipped), from
+# their JSON reports (none without one).
+matched() { tests '.expected + .flaky + .unexpected + .skipped' "$@"; }
+ran() { tests '.expected + .flaky + .unexpected' "$@"; }
+tests() {
+    local counted="$1" name report total=0
+    shift
     for name in "$@"; do
         report="/state/playwright-report-$name.json"
-        [ ! -f "$report" ] || total=$((total + $(jq '.stats | .expected + .flaky + .unexpected + .skipped' "$report")))
+        [ ! -f "$report" ] || total=$((total + $(jq ".stats | $counted" "$report")))
     done
     echo "$total"
 }
@@ -256,7 +267,7 @@ const found = [...tests, ...playbacks].map((entry) => ({
 }));
 
 const said = `${count(tests.length, "browser test")} passed only on a second try, ${count(playbacks.length, "playback")} left on the shared server`;
-const block = found.length === 0 ? `${said}.\n` : `
+const block = found.length === 0 ? `${said}.\n` : `\
 \x1b[1;33m${"=".repeat(100)}
   ${said}.
   That doesn't fail the run, but what is on the list twice is fixed, or its test deleted
@@ -273,7 +284,7 @@ ${found.map(({ where, place, title, more, before }) => `
 const time = new Date().toISOString();
 appendFileSync(LOG, found.map(({ where, place, title }) => `${[time, commit, where, place, title].join("\t")}\n`).join(""));
 writeFileSync("/state/e2e-flaky-last-run.txt", block);
-console.log(block);
+process.stdout.write(`\n${block}`);
 if (process.env.CI) {
   const escaped = (text) => text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
   for (const { where, place, title, before } of found) console.log(`::warning title=${place === PLAYBACK ? "Playback left on the shared server" : "Passed only on a second try"}::${escaped(`${where} ${place} ${title} (on the list before: ${before})`)}`);
@@ -304,16 +315,24 @@ case " ${ARGS[*]} " in
         # a time, then the first run of new servers. Every phase runs even when one before it
         # fails, so one push shows every failure.
         echo "==> Playwright phase 1: tiers (xs, md, lg, tv, and logic)"
-        phase tiers --project=xs --project=md --project=lg --project=tv --project=logic || failed+=(tiers)
+        phase tiers --project=xs --project=md --project=lg --project=tv --project=logic || failed+=("phase tiers")
         echo "==> Playwright phase 2: alone (*.alone.spec.ts, one test at a time)"
-        phase alone --project=alone || failed+=(alone)
+        phase alone --project=alone || failed+=("phase alone")
         echo "==> Playwright phase 3: firstrun (*.firstrun.spec.ts, servers nobody has set up)"
-        { firstrun_servers && phase firstrun --project=firstrun --project=firstrun-xs --workers=1; } || failed+=(firstrun)
+        { firstrun_servers && phase firstrun --project=firstrun --project=firstrun-xs --workers=1; } || failed+=("phase firstrun")
         ;;
 esac
 list_flaky || failed+=("the list of second tries and playbacks left")
+if [ "$E2E_FULL_RUN" = 1 ]; then
+    runs="$(ran "${PHASES[@]}")"
+    echo "browser suite: $runs test runs, ceiling $CEILING"
+    if [ "$runs" -gt "$CEILING" ]; then
+        echo "the browser suite is $((runs - CEILING)) test runs over its ceiling of $CEILING: merge or remove tests, or run some at fewer tiers (ROUTED in apps/ui/playwright.config.ts). Or ask the owner to raise CEILING in dev/scripts/ui-e2e.sh." >&2
+        failed+=("the ceiling on test runs")
+    fi
+fi
 if [ "${#failed[@]}" -gt 0 ]; then
-    echo "failed phase(s): ${failed[*]} (the end of each says why)" >&2
+    printf 'failed: %s\n' "${failed[@]}" >&2
     exit 1
 fi
 if [ "${#ARGS[@]}" -gt 0 ] && [ "$(matched "${PHASES[@]}")" -eq 0 ]; then
