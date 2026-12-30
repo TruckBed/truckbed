@@ -1,4 +1,4 @@
-import { focusNear, pagePoint, type PagePoint } from "./spatialNav";
+import { focusNeighbor, noteRemoval, placeOf, type Place } from "./spatialNav";
 
 /**
  * Where focus goes when a dialog closes (DESIGN.md §6.7, §12.4): back to what had it before. Our
@@ -11,7 +11,7 @@ const DIALOG = '[role="dialog"], [role="alertdialog"]';
 const MENU = '[role="menu"], [role="listbox"]';
 
 /** The last element to have focus in each dialog, and on the page (`null`); the latest is last. */
-const trail = new Map<Element | null, { el: HTMLElement; at: PagePoint }>();
+const trail = new Map<Element | null, Place>();
 
 function note(el: EventTarget | null) {
   if (!(el instanceof HTMLElement) || el === document.body) return;
@@ -25,11 +25,15 @@ function note(el: EventTarget | null) {
   }
   const dialog = el.closest(DIALOG);
   trail.delete(dialog);
-  trail.set(dialog, { el, at: pagePoint(el) });
+  trail.set(dialog, placeOf(el));
 }
 
 note(document.activeElement);
 document.addEventListener("focusin", (e) => note(e.target));
+// What opened a dialog can go while the dialog is open.
+new MutationObserver((changes) => {
+  for (const place of trail.values()) noteRemoval(place, changes);
+}).observe(document.body, { childList: true, subtree: true });
 
 /**
  * Focuses what last had focus outside the dialog that closed, in the dialog below or on the page,
@@ -42,7 +46,7 @@ function returnFocus(e: Event) {
   const last = Array.from(trail.values()).pop();
   const main = document.getElementById("main");
   const to = last ? last.el : main;
-  if (last && !last.el.isConnected) focusNear(last.at);
+  if (last && !last.el.isConnected) focusNeighbor(last);
   // The page itself is on screen wherever it is scrolled to.
   else to?.focus({ preventScroll: to === main });
 }
