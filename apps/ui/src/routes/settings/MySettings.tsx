@@ -1,5 +1,5 @@
 import { ArrowLeftRight, Captions, History, ImageUp, Keyboard, KeyRound, LogOut, Monitor, MonitorSmartphone, Play, Server, ShieldCheck, Trash2, User as UserIcon } from "lucide-react";
-import { Suspense, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink } from "react-router";
 import { hasCode, isApiError } from "@/api/client";
@@ -23,6 +23,7 @@ import { Field, FormError, TextInput } from "@/components/Field";
 import { Icon } from "@/components/Icon";
 import { LanguageDefaultsFields, NO_LANGUAGES } from "@/components/LanguageDefaultsFields";
 import { Page, Section } from "@/components/Page";
+import { Requested } from "@/components/Requested";
 import { Delayed, SkeletonText } from "@/components/Skeleton";
 import { SpokenLabel } from "@/components/SpokenLabel";
 import { ErrorState } from "@/components/States";
@@ -231,9 +232,9 @@ function ProfilePage() {
         </div>
       </Section>
       {changing && (
-        <Suspense fallback={null}>
+        <Requested onGone={() => setChanging(false)}>
           <ChangePasswordDialog open onOpenChange={setChanging} />
-        </Suspense>
+        </Requested>
       )}
     </Page>
   );
