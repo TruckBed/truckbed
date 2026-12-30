@@ -9,6 +9,7 @@ use serde::Deserialize;
 use truckbed_core::events::Event;
 use utoipa::IntoParams;
 
+use super::to_its_end;
 use crate::branding::{MAX_LOGO_BYTES, logo_png};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::Query;
@@ -46,9 +47,12 @@ pub async fn put_logo(
         .await
         .map_err(ApiError::internal)?
         .map_err(ApiError::bad_request)?;
-    state.branding.set(png).await.map_err(ApiError::internal)?;
-    state.bus.publish(Event::AppearanceChanged);
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        state.branding.set(png).await.map_err(ApiError::internal)?;
+        state.bus.publish(Event::AppearanceChanged);
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 /// Removes the server's logo: TruckBed's mark shows again. Publishes `appearance_changed`.
@@ -62,9 +66,12 @@ pub async fn delete_logo(
     State(state): State<AppState>,
     _manager: AppearanceArea,
 ) -> ApiResult<StatusCode> {
-    state.branding.remove().await.map_err(ApiError::internal)?;
-    state.bus.publish(Event::AppearanceChanged);
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        state.branding.remove().await.map_err(ApiError::internal)?;
+        state.bus.publish(Event::AppearanceChanged);
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize, IntoParams)]

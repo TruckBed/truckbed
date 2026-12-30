@@ -1,7 +1,7 @@
 //! The server's logo: uploaded and removed with the `appearance` area, checked by its content,
 //! served to anyone, named in `GET /system/info`, and announced to open clients.
 
-use crate::common::{Harness, open_events, read_until, role, user};
+use crate::common::{Harness, hang_up_once, open_events, read_until, role, user};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
 use serde_json::{Value, json};
@@ -208,4 +208,30 @@ async fn removing_the_logo_restores_the_default_and_open_clients_hear_of_it() {
         h.delete("/api/v1/system/logo", Some(&admin)).await.status,
         StatusCode::NO_CONTENT
     );
+}
+
+/// A client that goes away once the logo's file is written, or removed: the server shows what
+/// the file says all the same, and open clients hear of it.
+#[tokio::test]
+async fn a_logo_whose_client_goes_away_is_not_half_changed() {
+    let h = Harness::new().await;
+    let admin = h.admin().await;
+    let announced = json!({"type": "appearance_changed"});
+    let heard = |seen: &[(String, Value)]| seen.iter().any(|(_, data)| *data == announced);
+    let mut events = open_events(&h, &admin, "").await;
+    let file = h.config_file.with_file_name("branding").join("logo.png");
+
+    let logo = picture(40, 40, image::ImageFormat::Png);
+    hang_up_once(
+        || file.exists(),
+        upload(&h, Some(&admin), logo, "image/png"),
+    )
+    .await;
+    read_until(&mut events, heard).await;
+    assert!(logo_url(&h).await.is_string());
+
+    let remove = h.delete("/api/v1/system/logo", Some(&admin));
+    hang_up_once(|| !file.exists(), remove).await;
+    read_until(&mut events, heard).await;
+    assert_eq!(logo_url(&h).await, Value::Null);
 }
