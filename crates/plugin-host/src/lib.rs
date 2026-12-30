@@ -119,6 +119,10 @@ pub struct Lookup {
     /// Plugins whose lookup failed, or that weren't asked because they are resting
     /// ([`Limits::lookup_rest`]), in id order: the title is to be looked up again later.
     pub retry: Vec<String>,
+    /// Plugins whose lookup was stopped before it had an answer, in id order: they were
+    /// restarted, updated or turned off meanwhile ([`CallError::Stopped`]). That says nothing
+    /// about the plugin or the title, which is to be looked up again at the next occasion.
+    pub stopped: Vec<String>,
 }
 
 /// Why an HTTP route call got no answer from the plugin.
@@ -677,7 +681,8 @@ impl PluginHost {
 
     /// Asks every running metadata plugin, in id order. A failure is logged and reported in
     /// [`Lookup::retry`]; the other plugins are still asked. A plugin that keeps failing rests
-    /// ([`Limits::lookup_rest`]): it is reported there without being asked.
+    /// ([`Limits::lookup_rest`]): it is reported there without being asked. One that is stopped
+    /// during its lookup is in [`Lookup::stopped`].
     pub async fn lookup(&self, query: &LookupQuery) -> Lookup {
         let plugins: Vec<Arc<Loaded>> = self
             .inner
@@ -714,6 +719,10 @@ impl PluginHost {
             match result {
                 Ok(Some(metadata)) => lookup.found.push((id, metadata)),
                 Ok(None) => {}
+                Err(CallError::Stopped) => {
+                    tracing::debug!(plugin = id, title = query.title, "metadata lookup stopped");
+                    lookup.stopped.push(id);
+                }
                 Err(e) => {
                     tracing::warn!(
                         plugin = id,

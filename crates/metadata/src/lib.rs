@@ -24,7 +24,7 @@ use truckbed_db::{Db, DbError, lookup_retries, media, now_ms};
 use truckbed_events::EventBus;
 use truckbed_library::MetadataRefresher;
 use truckbed_library::naming;
-use truckbed_plugin_host::PluginHost;
+use truckbed_plugin_host::{Lookup, PluginHost};
 
 pub mod local;
 mod locks;
@@ -432,7 +432,8 @@ impl MetadataService {
     }
 
     /// Stores what a refresh found: the artwork (local first), then the metadata with what the
-    /// plugins add, and which plugins the item waits for because their lookup failed.
+    /// plugins add, and which plugins the item waits for because their lookup failed or was
+    /// stopped.
     async fn save(
         &self,
         item: &Item,
@@ -442,11 +443,18 @@ impl MetadataService {
     ) -> Result<(), MetadataError> {
         self.store_images(item.id, local_images, remote_images)
             .await?;
-        let (merged, failed) = self.with_plugin_metadata(item, metadata).await?;
+        let (merged, lookup) = self.with_plugin_metadata(item, metadata).await?;
         items::set_metadata(&self.db, item.id, &merged).await?;
         // With no plugin to ask, too: an item doesn't wait for one that isn't running.
-        let waits = &LOOKUP_RETRY_WAITS_MS;
-        lookup_retries::record(&self.db, item.id, &failed, waits, now_ms()).await?;
+        lookup_retries::record_with_stopped(
+            &self.db,
+            item.id,
+            &lookup.retry,
+            &lookup.stopped,
+            &LOOKUP_RETRY_WAITS_MS,
+            now_ms(),
+        )
+        .await?;
         Ok(())
     }
 
@@ -617,15 +625,15 @@ impl MetadataService {
 
     /// Asks the metadata plugins about `item` and fills what `merged` (local + TMDB) left
     /// empty. Ids they found are stored (never replacing known ones); artwork they suggest
-    /// is downloaded for kinds the item has no image of yet. Also returns the ids of the
-    /// plugins to ask about it again later ([`truckbed_plugin_host::Lookup::retry`]).
+    /// is downloaded for kinds the item has no image of yet. Also returns the lookup, which
+    /// says which plugins to ask about it again.
     async fn with_plugin_metadata(
         &self,
         item: &Item,
         mut merged: ItemMetadata,
-    ) -> Result<(ItemMetadata, Vec<String>), MetadataError> {
+    ) -> Result<(ItemMetadata, Lookup), MetadataError> {
         let Some(host) = self.plugins.as_ref().filter(|h| h.has_metadata_providers()) else {
-            return Ok((merged, vec![]));
+            return Ok((merged, Lookup::default()));
         };
         use truckbed_plugin_host::{ImageKind as PluginImage, LookupQuery, MediaKind};
         let ids = items::external_ids(&self.db, item.id).await?;
@@ -665,7 +673,7 @@ impl MetadataService {
         };
         let mut known: Vec<String> = ids.into_iter().map(|(provider, _)| provider).collect();
         let lookup = host.lookup(&query).await;
-        for (plugin, found) in lookup.found {
+        for (plugin, found) in &lookup.found {
             for (provider, value) in &found.ids {
                 let provider = provider.trim().to_lowercase();
                 if provider.is_empty() || value.trim().is_empty() || known.contains(&provider) {
@@ -716,7 +724,7 @@ impl MetadataService {
                 if have.contains(&kind) {
                     continue;
                 }
-                match host.download(&plugin, &image.url, 20 << 20).await {
+                match host.download(plugin, &image.url, 20 << 20).await {
                     Ok(bytes) => {
                         let source = format!("plugin:{plugin}");
                         self.save_image(item.id, kind, &image.url, &bytes, &source)
@@ -730,7 +738,7 @@ impl MetadataService {
                 }
             }
         }
-        Ok((merged, lookup.retry))
+        Ok((merged, lookup))
     }
 
     // ---- images ---------------------------------------------------------------------------

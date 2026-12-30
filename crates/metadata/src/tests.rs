@@ -1,8 +1,9 @@
 //! End-to-end metadata tests: a real scan of a temp library, with TMDB mocked.
 
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use serde_json::json;
+use tokio::sync::oneshot;
 use truckbed_core::model::{ImageKind, ItemKind, LibraryKind};
 use truckbed_db::{Db, images, items, libraries, lookup_retries, now_ms, plugins, sqlx};
 use truckbed_events::EventBus;
@@ -774,6 +775,81 @@ async fn every_kind_of_item_waits_for_a_failed_plugin_lookup() {
             "{kind}: {waits:?}"
         );
     }
+}
+
+/// Holds the next write to a plugin's storage in `db`, so the plugin stays in the middle of its
+/// call. The first channel tells when it began, the second lets it go.
+async fn hold_plugin_storage(db: &Db) -> (oneshot::Receiver<()>, mpsc::Sender<()>) {
+    let (began, has_begun) = oneshot::channel();
+    let (let_go, release) = mpsc::channel();
+    let mut began = Some(began);
+    let mut connection = db.pool().acquire().await.unwrap();
+    let mut handle = connection.lock_handle().await.unwrap();
+    handle.set_update_hook(move |change| {
+        if change.table == "plugin_storage"
+            && let Some(began) = began.take()
+        {
+            began.send(()).unwrap();
+            // An error when the test is over already.
+            let _ = release.recv_timeout(Duration::from_secs(30));
+        }
+    });
+    drop(handle);
+    (has_begun, let_go)
+}
+
+/// A lookup that is stopped, as by saving the plugin's settings, is no failure: the title is due
+/// at the next scan, and has as many tries left as before.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
+async fn a_title_whose_lookup_was_stopped_is_due_at_the_next_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::in_memory().await.unwrap();
+    plugins::upsert(&db, "probe", "1.0.0", "{}").await.unwrap();
+    // The lookup is held in the plugin's storage: the host has a database of its own, so that
+    // holds up nothing else.
+    let host_db = Db::in_memory().await.unwrap();
+    let host = probe_host(&host_db, &EventBus::default(), dir.path(), "").await;
+    let host = Arc::new(host);
+    let lib = libraries::create(&db, "M", LibraryKind::Movies, &[])
+        .await
+        .unwrap();
+    let id = found(&db, lib, None, ItemKind::Movie, "Heat").await;
+    let service = service(&db, None).with_plugins(host.clone());
+
+    for failures in [0, LOOKUP_RETRY_WAITS_MS.len() as i64] {
+        for _ in 0..failures {
+            let probe = ["probe".to_owned()];
+            lookup_retries::record(&db, id, &probe, &LOOKUP_RETRY_WAITS_MS, 0)
+                .await
+                .unwrap();
+        }
+        let (has_begun, let_go) = hold_plugin_storage(&host_db).await;
+        let refresh = async {
+            service.refresh_item(id).await.unwrap();
+            // The refresh is over although the lookup's write isn't: the lookup was stopped.
+            let_go.send(()).unwrap();
+        };
+        let save_settings = async {
+            has_begun.await.unwrap();
+            host.reload_settings("probe").await;
+        };
+        tokio::join!(refresh, save_settings);
+        let item = items::get(&db, id).await.unwrap().unwrap();
+        assert_eq!(item.original_title, None, "the plugin didn't answer");
+        assert!(item.metadata_refreshed_at.is_some());
+        assert_eq!(picked(&db, lib).await, [id], "after {failures} failures");
+        let waits = waits_for(&db, id).await;
+        assert!(
+            matches!(&waits[..], [(plugin, n, _)] if plugin == "probe" && *n == failures),
+            "after {failures} failures: {waits:?}"
+        );
+    }
+
+    service.refresh_item(id).await.unwrap();
+    let item = items::get(&db, id).await.unwrap().unwrap();
+    assert_eq!(item.original_title.as_deref(), Some("HEAT"));
+    assert_eq!(picked(&db, lib).await, Vec::<i64>::new());
 }
 
 /// A title that waits for a plugin that was turned off is refreshed once more, not at every
