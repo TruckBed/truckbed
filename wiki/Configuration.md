@@ -43,6 +43,7 @@ The config dir can be chosen with `TRUCKBED_CONFIG_DIR`; the image sets it to `/
 The name is `TRUCKBED__<SECTION>__<KEY>`, e.g. `TRUCKBED__TRANSCODING__MAX_HEIGHT=1080`.
 
 - A text setting takes the value as it is, also when it's only digits (`12345678`).
+- In a plugin's text setting, a value in brackets needs quotes around it (`"[a]"`), or it is read as a list.
 - A list goes in brackets (`[10.0.0.0/8, 192.168.0.0/16]`).
 - A plugin's setting is `TRUCKBED__PLUGIN__<ID>__<KEY>` ([Plugins](Plugins#settings)).
 
@@ -75,3 +76,7 @@ A key in `truckbed.toml`, or a `TRUCKBED__<SECTION>__<KEY>` variable, may name a
 A settings file with such a key can't be imported: the import names the key and changes nothing.
 
 A value that a setting can't take is different. In the file or the environment, a wrong type or a number out of range is an error that names the setting, and the server doesn't start. A bad [log level](Monitoring-and-notifications#log-detail) or [conversion folder](Hardware-transcoding#conversion-folder) falls back to the default instead.
+
+## A broken settings file
+
+When `truckbed.toml` can't be read while the server runs, the dashboard's list of server problems names the file and, when it's known, where it is broken. Settings can't be shown or saved until it's corrected, and the server won't start with it.

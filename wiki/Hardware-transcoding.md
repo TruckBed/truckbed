@@ -106,9 +106,9 @@ Every playback that is converted or repackaged writes its video here, in a folde
 - when it was [paused for too long](#conversions-at-once);
 - or when its player has gone.
 
-The server takes a player for gone after five minutes without a request; a paused one asks for nothing, so it must also have stopped reporting for 90 seconds. At startup the server deletes the `session-…` folders a previous run left behind; nothing else in the folder is touched.
+The server takes a player for gone after five minutes without a request; a paused one asks for nothing, so it must also have stopped reporting for 90 seconds. At startup the server deletes the `session-…` folders a previous run left behind; nothing else in the folder is touched. An empty `truckbed.lock` in it shows other TruckBed servers that the folder is taken.
 
-The folder is checked when you save it: it must be possible to create it and write to it. If it can't be used at startup (a disk that is gone, a hand-edited `truckbed.toml`), the server starts with the default folder and the dashboard says so.
+The folder is checked when you save it: it must be possible to create it and write to it, and no other running TruckBed server may be using it. If it can't be used at startup (a disk that is gone, a hand-edited `truckbed.toml`, another server that has it), the server starts with the default folder and the dashboard says so.
 
 How much space it needs: a playback keeps the video from 3 minutes behind the player to 90 seconds ahead of it, where the encoder pauses, and deletes the rest as it goes. That is about 4.5 minutes of video however long it plays, at the bitrate of each quality being made:
 

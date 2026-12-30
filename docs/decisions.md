@@ -135,14 +135,15 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **Consequences:** someone whose account is being guessed at sees "wrong password" for up to a minute.
 - **An attempt is counted before the password is checked,** and given back when the password was right. Attempts sent at the same moment can't all pass the check first. One that the attempts still being checked could push past the limit waits for them, so people who sign in at the same moment with the right password all get in.
 - **Password hashing runs a few at a time:** as many as the machine has processor cores, and the rest wait their turn. Each hash takes 19 MiB, and sign-in needs no account.
+- **A typed name is kept as a hash,** so a name of any length takes the same room and two names never share a count.
 
 ### A saved setting can't stop the server from starting
 
 *2026-12-24*
 
-- **Decision:** the conversion folder and the log level are checked when they are saved: the folder can be created and written, the log filter parses and a word on its own in it is a level. A save must also leave a file that loads without the environment variables set at the time. If one of them is still wrong at startup (the file was edited by hand, a disk is gone), startup doesn't end: the server starts with that setting's default, and the dashboard's problems list names the setting.
+- **Decision:** the conversion folder and the log level are checked when they are saved: the folder can be created and written and no other running server has it, the log filter parses and a word on its own in it is a level. A save must also leave a file that loads without the environment variables set at the time. If one of them is still wrong at startup (the file was edited by hand, a disk is gone, another server has the folder), startup doesn't end: the server starts with that setting's default, and the dashboard's problems list names the setting.
 - **Why:** a mistyped conversion folder or log level ended startup. In a container that is a restart loop which only a hand edit of `truckbed.toml` ends.
-- **Not covered:** the address to listen on, the folders given on the command line or by environment variable, and `RUST_LOG` (a filter that doesn't parse falls back to `info` with a warning in the log only). Whoever sets those reads the log. A value in `truckbed.toml` that fails its setting's own validation still ends startup with a message that names it; the dashboard can't save one.
+- **Not covered:** the address to listen on, the folders given on the command line or by environment variable, and `RUST_LOG` (a filter that doesn't parse falls back to `info` with a warning in the log only). Whoever sets those reads the log. A server whose default conversion folder, the one in its own cache folder, is held by another server doesn't start either: there is no other folder to fall back to. A value in `truckbed.toml` that fails its setting's own validation still ends startup with a message that names it; the dashboard can't save one.
 - **A key the server doesn't know doesn't stop it**: a key in `truckbed.toml`, or a `TRUCKBED__SECTION__KEY` variable, that names no setting of its section is left out, with a warning in the log and an entry in the dashboard's problems list that name the key and where it is set. The next save of that section drops it from the file. A setting removed in a later version so can't stop a server that still has it saved; a mistyped key no longer stops startup either, and shows up in the same two places. An API request or an imported settings file with an unknown key is still refused.
 
 ### Notifications are built in
@@ -233,7 +234,7 @@ For how the pieces fit together, see [`architecture.md`](architecture.md); for s
 - **A role's Playlists switch** (on by default, existing roles included) hides them and makes the routes answer 403. Turning it off deletes nothing.
 - **Consequences:** an entry goes when its title leaves the library. An entry whose title is [missing from disk](#a-scan-never-deletes-at-once), or in a library the account can't see, is hidden, not removed. An account keeps at most 500 playlists and a playlist at most 5000 entries, each cap enforced in one statement or one transaction.
 - The add-to menu and the reordering are shared components, for collections *(planned)* to use.
-- **Creating a playlist can add titles in the same request, and is safe to repeat** *(planned)*: the request takes the titles to add and a key the client makes up. A second request with the same key from the same account answers with the playlist the first one made, so a lost answer and a second try leave one playlist.
+- **Creating a playlist can add titles in the same request, and is safe to repeat** *(the app's half is planned)*: the request takes the titles to add and a key the client makes up. A second request with the same key from the same account answers with the playlist the first one made, so a lost answer and a second try leave one playlist. Deleting the playlist frees the key.
 
 ### System metrics
 
