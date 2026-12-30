@@ -6,6 +6,7 @@
 //! (docs/decisions.md#a-scan-never-deletes-at-once).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -44,6 +45,29 @@ pub struct Walk {
 }
 
 impl Walk {
+    /// Notes what couldn't be read in the folders the walk has left: all but the first `depth`
+    /// of `open`, which leads from the library's folder to where the walk is.
+    fn leave(&mut self, open: &mut Vec<OpenFolder>, depth: usize) {
+        while open.len() > depth
+            && let Some(folder) = open.pop()
+        {
+            let Some(first) = folder.nameless.first() else {
+                continue;
+            };
+            let unread = folder.links_not_followed().unwrap_or_else(|| {
+                self.unreadable |= open.is_empty();
+                vec![folder.path.clone()]
+            });
+            for path in unread {
+                // Several links can have failed, each for a reason of its own.
+                let why = std::fs::read_dir(&path).err();
+                let why = why.map_or_else(|| first.to_string(), |e| e.to_string());
+                self.errors.push(format!("{}: {why}", path.display()));
+                self.unread.push(path);
+            }
+        }
+    }
+
     /// Whether what the walk found can be trusted: not when the folder couldn't be read, nor
     /// when no video is left in it although the library has files there (`has_files`): a
     /// share that isn't mounted leaves its empty mount point behind.
@@ -70,7 +94,8 @@ pub fn folder_available(root: &Path, has_files: bool, within: Duration) -> bool 
     for entry in entries {
         match entry {
             Ok(e) if is_video(&e) => return true,
-            Err(e) if is_of_root(&e) => return false,
+            // The folder's own error is the last thing its walk gives, however long that took.
+            Err(e) if may_be_of_root(&e) => {}
             _ if started.elapsed() > within => return true,
             _ => {}
         }
@@ -82,10 +107,47 @@ fn is_video(entry: &walkdir::DirEntry) -> bool {
     entry.file_type().is_file() && naming::has_extension(entry.path(), naming::VIDEO_EXTENSIONS)
 }
 
-/// Whether a walk's error is about reading the folder it started at. An error while listing
-/// a folder has no path and the depth of the entries in it.
-fn is_of_root(e: &walkdir::Error) -> bool {
+/// Whether a walk's error can be about reading the folder it started at. One without a path at
+/// depth 1 is about that folder or about a link in it ([`OpenFolder::nameless`]).
+fn may_be_of_root(e: &walkdir::Error) -> bool {
     e.depth() == 0 || (e.depth() == 1 && e.path().is_none())
+}
+
+/// A folder a walk is in.
+struct OpenFolder {
+    path: PathBuf,
+    /// The names the walk has met in it.
+    met: HashSet<OsString>,
+    /// The errors in it that say no path: that it can't be listed to its end, or that a link in
+    /// it to a folder can't be followed.
+    nameless: Vec<walkdir::Error>,
+}
+
+impl OpenFolder {
+    fn new(path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            met: HashSet::new(),
+            nameless: Vec::new(),
+        }
+    }
+
+    /// The links in it that couldn't be followed: what is in it that the walk didn't meet, if
+    /// that is nothing but links. Otherwise its listing ended early, and `None` is the answer.
+    fn links_not_followed(&self) -> Option<Vec<PathBuf>> {
+        let mut links = Vec::new();
+        for entry in std::fs::read_dir(&self.path).ok()? {
+            let entry = entry.ok()?;
+            if self.met.contains(&entry.file_name()) {
+                continue;
+            }
+            if !entry.file_type().ok()?.is_symlink() {
+                return None;
+            }
+            links.push(entry.path());
+        }
+        (!links.is_empty()).then_some(links)
+    }
 }
 
 /// Walks `root` (following symlinks; loops are detected) and collects video files with their
@@ -104,45 +166,67 @@ pub fn walk(root: &Path) -> Walk {
     let mut subtitles: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
     let mut unreadable_names = Vec::new();
 
-    let entries = walkdir::WalkDir::new(root)
-        .follow_links(true)
-        .into_iter()
-        .filter_entry(|e| {
-            if e.depth() == 0 {
-                return true;
+    let mut keep = |e: &walkdir::DirEntry| {
+        if e.depth() == 0 {
+            return true;
+        }
+        if e.file_name().to_str().is_none() {
+            let hidden = e.file_name().to_string_lossy().starts_with('.');
+            let wanted = !hidden
+                && (e.file_type().is_dir()
+                    || naming::has_extension(e.path(), naming::VIDEO_EXTENSIONS)
+                    || naming::has_extension(e.path(), naming::SUBTITLE_EXTENSIONS));
+            if wanted {
+                unreadable_names.push(format!(
+                    "{}: skipped, its name isn't valid Unicode; rename it to add it",
+                    e.path().display()
+                ));
             }
-            if e.file_name().to_str().is_none() {
-                let hidden = e.file_name().to_string_lossy().starts_with('.');
-                let wanted = !hidden
-                    && (e.file_type().is_dir()
-                        || naming::has_extension(e.path(), naming::VIDEO_EXTENSIONS)
-                        || naming::has_extension(e.path(), naming::SUBTITLE_EXTENSIONS));
-                if wanted {
-                    unreadable_names.push(format!(
-                        "{}: skipped, its name isn't valid Unicode; rename it to add it",
-                        e.path().display()
-                    ));
-                }
-                return false;
-            }
-            let ignored = naming::is_ignored(e.path());
-            if ignored && is_video(e) {
-                tracing::debug!(path = %e.path().display(), "skipped by its name");
-            }
-            !ignored
-        });
-    for entry in entries {
+            return false;
+        }
+        let ignored = naming::is_ignored(e.path());
+        if ignored && is_video(e) {
+            tracing::debug!(path = %e.path().display(), "skipped by its name");
+        }
+        !ignored
+    };
+
+    // The folders from the root to the one being listed.
+    let mut open: Vec<OpenFolder> = Vec::new();
+    let mut entries = walkdir::WalkDir::new(root).follow_links(true).into_iter();
+    while let Some(entry) = entries.next() {
+        let (depth, name) = match &entry {
+            Ok(e) => (e.depth(), Some(e.file_name())),
+            Err(e) => (e.depth(), e.path().and_then(Path::file_name)),
+        };
+        walk.leave(&mut open, depth);
+        if let (Some(folder), Some(name)) = (open.last_mut(), name) {
+            folder.met.insert(name.to_owned());
+        }
         let entry = match entry {
             Ok(entry) => entry,
             Err(e) => {
-                walk.unreadable |= is_of_root(&e);
-                // An error while listing a folder doesn't say which one: nothing below the
-                // root is known then.
-                walk.unread.push(e.path().unwrap_or(root).to_path_buf());
-                walk.errors.push(e.to_string());
+                match open.last_mut() {
+                    Some(folder) if e.path().is_none() => folder.nameless.push(e),
+                    _ => {
+                        walk.unreadable |= depth == 0;
+                        walk.unread.push(e.path().unwrap_or(root).to_path_buf());
+                        walk.errors.push(e.to_string());
+                    }
+                }
                 continue;
             }
         };
+        let is_dir = entry.file_type().is_dir();
+        if !keep(&entry) {
+            if is_dir {
+                entries.skip_current_dir();
+            }
+            continue;
+        }
+        if is_dir {
+            open.push(OpenFolder::new(entry.path()));
+        }
         if !entry.file_type().is_file() {
             continue;
         }
@@ -174,6 +258,7 @@ pub fn walk(root: &Path) -> Walk {
                 .push(path.to_path_buf());
         }
     }
+    walk.leave(&mut open, 0);
 
     for folder in videos.values_mut() {
         naming::main_videos(folder, |(path, ..)| path);
@@ -1084,10 +1169,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(first_error(dir.path()).is_none());
         let gone = first_error(&dir.path().join("gone")).unwrap();
-        assert!(is_of_root(&gone), "{gone}");
+        assert!(may_be_of_root(&gone), "{gone}");
         std::os::unix::fs::symlink("nowhere", dir.path().join("dangling")).unwrap();
         let inside = first_error(dir.path()).unwrap();
-        assert!(!is_of_root(&inside), "{inside}");
+        assert!(!may_be_of_root(&inside), "{inside}");
         let walk = walk(dir.path());
         assert!(!walk.unreadable);
         assert_eq!(walk.errors.len(), 1, "{:?}", walk.errors);
@@ -1345,6 +1430,93 @@ mod tests {
         }
     }
 
+    /// Such a link costs what is behind it, wherever it is. The files beside it are found, and
+    /// the ones that are gone from there are known to be.
+    #[test]
+    fn a_link_to_a_folder_that_cannot_be_opened_costs_only_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("movies");
+        let locked = dir.path().join("locked");
+        std::fs::create_dir_all(root.join("Sets")).unwrap();
+        std::fs::create_dir(&locked).unwrap();
+        // Several, and made first, so the walk meets one before the videos.
+        let mut links = ["Away 1", "Away 2", "Away 3", "Sets/Away 1", "Sets/Away 2"].map(|name| {
+            let link = root.join(name);
+            std::os::unix::fs::symlink(&locked, &link).unwrap();
+            link
+        });
+        add_files(&root, &["Alien (1979)/Alien.mkv", "Sets/Heat (1995).mkv"]);
+
+        let Some((mut walk, available)) = while_locked(&[locked], || {
+            let available = folder_available(&root, true, Duration::from_secs(60));
+            (walk(&root), available)
+        }) else {
+            return;
+        };
+        assert!(!walk.unreadable, "{:?}", walk.errors);
+        assert!(available, "the quick check follows the scan's rule");
+        assert_eq!(
+            found(&walk, &root),
+            ["Alien (1979)/Alien.mkv", "Sets/Heat (1995).mkv"]
+        );
+        walk.unread.sort();
+        links.sort();
+        assert_eq!(walk.unread, links);
+        walk.errors.sort();
+        assert_eq!(walk.errors.len(), 5, "{:?}", walk.errors);
+        for (error, link) in walk.errors.iter().zip(&links) {
+            assert!(error.contains(&path_string(link)), "{error}");
+            assert!(error.contains("(os error 13)"), "says why: {error}");
+        }
+    }
+
+    /// To tell whether a link leads back up, the folders above the library's are opened, which
+    /// fails where the server may pass through one but not list it.
+    #[test]
+    fn a_link_in_a_library_below_a_folder_that_cannot_be_listed_costs_only_itself() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let above = dir.path().join("above");
+        let root = above.join("movies");
+        add_files(&root, &["Alien (1979)/Alien.mkv"]);
+        add_files(dir.path(), &["elsewhere/Heat (1995)/Heat.mkv"]);
+        let link = root.join("Linked");
+        std::os::unix::fs::symlink(dir.path().join("elsewhere"), &link).unwrap();
+        std::fs::set_permissions(&above, std::fs::Permissions::from_mode(0o111)).unwrap();
+        let walk = std::fs::read_dir(&above).is_err().then(|| walk(&root));
+        std::fs::set_permissions(&above, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let Some(walk) = walk else {
+            eprintln!("skipped: root reads folders of any mode");
+            return;
+        };
+        assert!(!walk.unreadable, "{:?}", walk.errors);
+        assert_eq!(found(&walk, &root), ["Alien (1979)/Alien.mkv"]);
+        assert_eq!(walk.unread, [link]);
+    }
+
+    /// A listing that ends early leaves out whatever was still to come. Links explain an error
+    /// only when they are all that was left out.
+    #[test]
+    fn a_listing_that_ends_early_is_told_from_links_that_are_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        add_files(root, &["Alien (1979).mkv", "Heat (1995)/Heat.mkv"]);
+        let link = root.join("Away");
+        std::os::unix::fs::symlink("nowhere", &link).unwrap();
+        let links = |root: &Path, met: &[&str]| {
+            let mut folder = OpenFolder::new(root);
+            folder.met.extend(met.iter().map(OsString::from));
+            folder.links_not_followed()
+        };
+        let (film, folder) = ("Alien (1979).mkv", "Heat (1995)");
+        assert_eq!(links(root, &[film, folder]), Some(vec![link]));
+        for met in [&[][..], &[film], &[folder], &[film, folder, "Away"]] {
+            assert_eq!(links(root, met), None, "met: {met:?}");
+        }
+        assert_eq!(links(&root.join("gone"), &[]), None);
+    }
+
     #[test]
     fn a_library_folder_that_cannot_be_read_is_not_available() {
         let dir = tempfile::tempdir().unwrap();
@@ -1436,18 +1608,13 @@ mod tests {
         }
         add_files(root, &["Alien (1979)/Alien.mkv"]);
 
-        let walk = walk(root);
+        let mut walk = walk(root);
         assert!(!walk.unreadable);
         assert!(folder_available(root, true, Duration::from_secs(60)));
         assert_eq!(found(&walk, root), ["Alien (1979)/Alien.mkv"]);
         assert_eq!(walk.errors.len(), 4, "{:?}", walk.errors);
-        for link in &links {
-            assert!(
-                walk.unread.iter().any(|unread| link.starts_with(unread)),
-                "nothing is known about {link:?}: {:?}",
-                walk.unread
-            );
-        }
+        walk.unread.sort();
+        assert_eq!(walk.unread, links);
     }
 
     #[test]
