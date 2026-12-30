@@ -71,6 +71,7 @@ export const ROUTED: readonly { spec: string; tiers: readonly Tier[]; why: strin
   { spec: "perf.spec.ts", tiers: ["tv"], why: "what renders in 10-foot mode, for a TV's processor" },
   { spec: "pixels.spec.ts", tiers: ["xs", "md", "lg", "tv"], why: "the baselines, one per tier" },
   { spec: "play-offline.spec.ts", tiers: ["xs", "lg", "tv"], why: "a phone's menu is a sheet, a remote's OK on a card" },
+  { spec: "player-held-press.spec.ts", tiers: ["xs"], why: "a finger held on a control: a phone; a mouse and a pen are held the same way there" },
   { spec: "player-keys.spec.ts", tiers: ["xs", "lg", "tv"], why: "the info panel at a phone's width, a remote's arrows and overscan margin" },
   { spec: "player-loading.spec.ts", tiers: ["xs", "lg", "tv"], why: "the audits on a phone's screen, a remote's Back" },
   { spec: "playlists.spec.ts", tiers: ["xs", "md", "lg", "tv"], why: "the only audit of the playlist pages, which the page sweep doesn't open" },

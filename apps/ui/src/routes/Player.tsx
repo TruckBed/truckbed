@@ -34,6 +34,7 @@ import type { PlayerEvent, PlayerLevel } from "@/player";
 import { afterConversionOff, afterFullServer, bestLevelAtMost, levelCap, playbackState, QUALITIES, reportIsNews, reportsAtStart, type PlaybackFailure, type QualityId, type SentReport } from "@/player/decisions";
 import { burnsIn, engineSubtitles, mediaMetadata, withToken } from "@/player/source";
 import { StallWatch } from "@/player/stalls";
+import { useHeldPress } from "@/player/useHeldPress";
 import { RECONNECT_ATTEMPTS, useReconnect } from "@/player/useReconnect";
 import { useCastAvailable, usePlayerEngine } from "@/player/useEngine";
 import { PlayerScreen, PlayerWaiting } from "./PlayerWaiting";
@@ -855,11 +856,13 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
     setIdle(true);
   };
   const hideWhenIdle = useEffectEvent(hideControls);
-  // The 3 s also start when the controls appear, when a menu closes or an error is gone, and at
-  // every `play`: while paused or starting up there is nothing to hide them for.
   const failed = failure !== null;
+  // The 3 s also start when the controls appear, when a press held on one ends, when a menu closes
+  // or an error is gone, and at every `play`: while paused or starting up there is nothing to hide
+  // them for.
+  const press = useHeldPress();
   useEffect(() => {
-    if (!player || idle || menuOpen || failed) return;
+    if (!player || idle || menuOpen || failed || press.held) return;
     let timer: number | undefined;
     // Input meanwhile only moves `activeAt`: what is left of its 3 s is waited for here.
     const check = () => {
@@ -878,7 +881,7 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
       offPlay();
       window.clearTimeout(timer);
     };
-  }, [player, idle, menuOpen, failed]);
+  }, [player, idle, menuOpen, failed, press.held]);
 
   // A finger on the picture shows the controls, or hides them; playing and pausing is the
   // button's. A mouse or pen moves over the picture, so its click has a use of its own.
@@ -960,6 +963,7 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
         onPointerDown={(e) => {
           lastInput.current = e.pointerType === "touch" ? "touch" : "pointer";
           if (e.pointerType !== "touch") showControls();
+          if (e.target !== videoRef.current) press.hold(e.pointerId);
         }}
       >
         {/* The engine adds caption <track>s per session (`@/player/web.ts`); the rule can't see them. */}
