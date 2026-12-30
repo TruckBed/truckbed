@@ -146,6 +146,25 @@ async fn simultaneous_new_playlists_get_exactly_the_room_left() {
     assert_eq!(length(&kept) as i64, playlists::MAX_PLAYLISTS);
 }
 
+/// A request for a new playlist that is sent again before the first is answered, many times:
+/// one playlist, and it is every request's answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn simultaneous_requests_with_one_key_make_one_playlist() {
+    let h = Harness::new().await;
+    let admin = h.admin().await;
+    let (_, film) = movie(&h, "Film").await;
+    let body = json!({"name": "Once", "itemIds": [film], "requestKey": "k-1"});
+    let requests = (0..ASKED).map(|_| h.post("/api/v1/playlists", Some(&admin), body.clone()));
+    let answers = together(&h, requests).await;
+    let made = answers[0].json_at(StatusCode::CREATED);
+    assert_eq!(made["itemCount"], 1);
+    for answer in &answers {
+        assert_eq!(answer.json_at(StatusCode::CREATED), made);
+    }
+    let kept = h.get("/api/v1/playlists", Some(&admin)).await.json_ok();
+    assert_eq!(kept, json!([made]));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn simultaneous_additions_get_exactly_the_room_left_in_a_playlist() {
     let h = Harness::new().await;

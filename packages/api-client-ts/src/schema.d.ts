@@ -1644,7 +1644,10 @@ export interface paths {
          */
         get: operations["list_playlists"];
         put?: never;
-        /** Makes an empty playlist. */
+        /**
+         * Makes a playlist, empty or with titles in it: when a title is refused, no playlist is made.
+         *     With a `requestKey` it is safe to repeat.
+         */
         post: operations["create_playlist"];
         delete?: never;
         options?: never;
@@ -3028,6 +3031,24 @@ export interface components {
             name: string;
             /** @description Absolute folder paths as seen by the server (inside the container, if any). */
             paths: string[];
+        };
+        /** @description A new playlist. */
+        CreatePlaylistRequest: {
+            /**
+             * @description Titles it starts with, by the rules of `itemIds` in `POST /playlists/{id}/items`.
+             *     `null`, or left out: it starts empty.
+             */
+            itemIds?: number[] | null;
+            /** @description 1-80 characters, on one line. Names needn't be unique. */
+            name: string;
+            /**
+             * @description Makes the request safe to send again when its answer didn't arrive: 1-64 characters you
+             *     make up for this playlist, a random id for example, and send with every try. Once a
+             *     request with the key has made a playlist, another one from your account makes none: its
+             *     answer is that playlist as it is by then, whatever else the request says. Deleting the
+             *     playlist frees the key.
+             */
+            requestKey?: string | null;
         };
         /**
          * @description A new role. A role can only be given permissions and settings areas the person creating it
@@ -4567,11 +4588,6 @@ export interface components {
             /** @description An episode's series; `null` for a movie. */
             seriesTitle?: string | null;
         };
-        /** @description A new playlist, or a playlist's new name. */
-        PlaylistRequest: {
-            /** @description 1-80 characters, on one line. Names needn't be unique. */
-            name: string;
-        };
         PluginDto: {
             author?: string | null;
             /** @description What this version asks for: approve exactly this to enable it. */
@@ -4797,6 +4813,11 @@ export interface components {
             codes: string[];
         };
         RenamePasskey: {
+            name: string;
+        };
+        /** @description A playlist's new name. */
+        RenamePlaylistRequest: {
+            /** @description 1-80 characters, on one line. Names needn't be unique. */
             name: string;
         };
         /** @description One rendition of a session. */
@@ -11113,10 +11134,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PlaylistRequest"];
+                "application/json": components["schemas"]["CreatePlaylistRequest"];
             };
         };
         responses: {
+            /** @description The new playlist, or the one an earlier request with the same `requestKey` made */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11150,7 +11172,16 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description `playlist_limit`: you keep as many playlists as an account may */
+            /** @description A title you can't see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description `playlist_limit`: you keep as many playlists as an account may; `playlist_full`: the titles are more than a playlist holds */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11266,7 +11297,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PlaylistRequest"];
+                "application/json": components["schemas"]["RenamePlaylistRequest"];
             };
         };
         responses: {

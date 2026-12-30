@@ -5,18 +5,49 @@
 use axum::extract::{FromRef, FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
-use truckbed_db::playlists;
+use serde::Deserialize;
+use truckbed_db::playlists::{self, NewPlaylist};
+use utoipa::ToSchema;
 
 use super::items::visible_item;
 use crate::dto::{
     AddToPlaylistRequest, AddToPlaylistResponse, MoveEntryRequest, PlaylistDetailDto, PlaylistDto,
-    PlaylistEntryDto, PlaylistRequest,
+    PlaylistEntryDto,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
 use crate::state::{AppState, CurrentUser};
 
 const MAX_NAME: usize = 80;
+/// The longest request key, in characters: a UUID is 36.
+const MAX_REQUEST_KEY: usize = 64;
+
+/// A new playlist.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatePlaylistRequest {
+    /// 1-80 characters, on one line. Names needn't be unique.
+    pub name: String,
+    /// Titles it starts with, by the rules of `itemIds` in `POST /playlists/{id}/items`.
+    /// `null`, or left out: it starts empty.
+    #[serde(default)]
+    pub item_ids: Option<Vec<i64>>,
+    /// Makes the request safe to send again when its answer didn't arrive: 1-64 characters you
+    /// make up for this playlist, a random id for example, and send with every try. Once a
+    /// request with the key has made a playlist, another one from your account makes none: its
+    /// answer is that playlist as it is by then, whatever else the request says. Deleting the
+    /// playlist frees the key.
+    #[serde(default)]
+    pub request_key: Option<String>,
+}
+
+/// A playlist's new name.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RenamePlaylistRequest {
+    /// 1-80 characters, on one line. Names needn't be unique.
+    pub name: String,
+}
 
 /// The signed-in user, whose role must give them playlists: 403 `forbidden` otherwise.
 #[derive(Debug, Clone)]
@@ -46,6 +77,30 @@ fn name(name: &str) -> ApiResult<String> {
         )));
     }
     Ok(name.to_owned())
+}
+
+fn check_request_key(key: &str) -> ApiResult<()> {
+    if key.is_empty() || key.chars().count() > MAX_REQUEST_KEY {
+        return Err(ApiError::bad_request(format!(
+            "a request key is 1–{MAX_REQUEST_KEY} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Checks the titles a request adds, to a playlist it makes or to one there is: 400 for none or
+/// for more than a playlist holds, 404 for one the account can't see.
+async fn check_titles(state: &AppState, current: &CurrentUser, item_ids: &[i64]) -> ApiResult<()> {
+    let max = usize::try_from(playlists::MAX_ENTRIES).unwrap_or(usize::MAX);
+    if item_ids.is_empty() || item_ids.len() > max {
+        return Err(ApiError::bad_request(format!(
+            "add 1–{max} titles at a time"
+        )));
+    }
+    for item_id in item_ids {
+        visible_item(state, current, *item_id).await?;
+    }
+    Ok(())
 }
 
 fn dto(p: playlists::Playlist) -> PlaylistDto {
@@ -95,21 +150,48 @@ pub async fn list_playlists(
     Ok(Json(list.into_iter().map(dto).collect()))
 }
 
-/// Makes an empty playlist.
-#[utoipa::path(post, path = "/playlists", tag = "playlists", request_body = PlaylistRequest,
+/// Makes a playlist, empty or with titles in it: when a title is refused, no playlist is made.
+/// With a `requestKey` it is safe to repeat.
+#[utoipa::path(post, path = "/playlists", tag = "playlists", request_body = CreatePlaylistRequest,
     responses(
-        (status = 201, body = PlaylistDto),
+        (status = 201, description = "The new playlist, or the one an earlier request with the same `requestKey` made", body = PlaylistDto),
         (status = 400, body = truckbed_core::ApiErrorBody),
         (status = 401, body = truckbed_core::ApiErrorBody),
         (status = 403, description = "Your role doesn't have playlists", body = truckbed_core::ApiErrorBody),
-        (status = 409, description = "`playlist_limit`: you keep as many playlists as an account may", body = truckbed_core::ApiErrorBody),
+        (status = 404, description = "A title you can't see", body = truckbed_core::ApiErrorBody),
+        (status = 409, description = "`playlist_limit`: you keep as many playlists as an account may; `playlist_full`: the titles are more than a playlist holds", body = truckbed_core::ApiErrorBody),
     ))]
 pub async fn create_playlist(
     State(state): State<AppState>,
     PlaylistUser(current): PlaylistUser,
-    Json(req): Json<PlaylistRequest>,
+    Json(req): Json<CreatePlaylistRequest>,
 ) -> ApiResult<(StatusCode, Json<PlaylistDto>)> {
-    let id = playlists::create(&state.db, current.user.id, &name(&req.name)?).await?;
+    let name = name(&req.name)?;
+    let (user_id, request_key) = (current.user.id, req.request_key.as_deref());
+    // Before the titles are looked at: one that has left the library since the first request
+    // doesn't refuse the second.
+    let made = match request_key {
+        Some(key) => {
+            check_request_key(key)?;
+            playlists::made_with_key(&state.db, user_id, key).await?
+        }
+        None => None,
+    };
+    let id = match made {
+        Some(id) => id,
+        None => {
+            if let Some(item_ids) = &req.item_ids {
+                check_titles(&state, &current, item_ids).await?;
+            }
+            let new = NewPlaylist {
+                name: &name,
+                item_ids: req.item_ids.as_deref().unwrap_or_default(),
+                request_key,
+            };
+            // Looks for the key again, in one step with making the playlist.
+            playlists::create(&state.db, user_id, new).await?
+        }
+    };
     Ok((StatusCode::CREATED, Json(own(&state, &current, id).await?)))
 }
 
@@ -143,7 +225,7 @@ pub async fn get_playlist(
 }
 
 /// Renames one of your playlists.
-#[utoipa::path(patch, path = "/playlists/{id}", tag = "playlists", request_body = PlaylistRequest,
+#[utoipa::path(patch, path = "/playlists/{id}", tag = "playlists", request_body = RenamePlaylistRequest,
     params(("id" = i64, Path, description = "Playlist id")),
     responses(
         (status = 200, body = PlaylistDto),
@@ -156,7 +238,7 @@ pub async fn rename_playlist(
     State(state): State<AppState>,
     PlaylistUser(current): PlaylistUser,
     Path(id): Path<i64>,
-    Json(req): Json<PlaylistRequest>,
+    Json(req): Json<RenamePlaylistRequest>,
 ) -> ApiResult<Json<PlaylistDto>> {
     if !playlists::rename(&state.db, current.user.id, id, &name(&req.name)?).await? {
         return Err(ApiError::not_found("playlist"));
@@ -205,15 +287,7 @@ pub async fn add_to_playlist(
     Path(id): Path<i64>,
     Json(req): Json<AddToPlaylistRequest>,
 ) -> ApiResult<Json<AddToPlaylistResponse>> {
-    let max = usize::try_from(playlists::MAX_ENTRIES).unwrap_or(usize::MAX);
-    if req.item_ids.is_empty() || req.item_ids.len() > max {
-        return Err(ApiError::bad_request(format!(
-            "add 1–{max} titles at a time"
-        )));
-    }
-    for item_id in &req.item_ids {
-        visible_item(&state, &current, *item_id).await?;
-    }
+    check_titles(&state, &current, &req.item_ids).await?;
     let added = playlists::add(&state.db, current.user.id, id, &req.item_ids, req.before)
         .await?
         .ok_or_else(|| ApiError::not_found("playlist"))?;

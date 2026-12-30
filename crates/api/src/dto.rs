@@ -1605,14 +1605,6 @@ pub struct PlaylistDetailDto {
     pub entries: Vec<PlaylistEntryDto>,
 }
 
-/// A new playlist, or a playlist's new name.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PlaylistRequest {
-    /// 1-80 characters, on one line. Names needn't be unique.
-    pub name: String,
-}
-
 /// Titles to add to a playlist.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
