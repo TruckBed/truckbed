@@ -1,6 +1,6 @@
 # DESIGN.md — TruckBed UI Source of Truth
 
-> **Status:** Living document. Version 0.76.
+> **Status:** Living document. Version 0.77.
 > **Audience:** Human contributors *and* AI agents.
 > **Rule zero:** If code and this document disagree, this document wins. Fix the code, or open a PR to change this document. Never silently diverge.
 
@@ -471,7 +471,7 @@ Order: backdrop (with scrim) → title/logo → metadata line → **Play / Resum
 ## 8. Player
 
 - **Controls** fade in on mouse move, tap or any key, and out after 3s of inactivity while playing; always visible when paused. Faded out, they take no taps or clicks; focus inside shows them.
-- **The 3s** count from the last mouse move, press or key, and start again when playing starts or goes on and when a menu closes. Over an error the top bar stays.
+- **The 3s** count from the last mouse move, press or key, and start again when playing starts or goes on and when a menu closes. A press held on a control keeps them, and the 3s start as it lifts. Over an error the top bar stays, and comes back if it was hidden.
 - **On the picture:** a finger's tap only shows or hides the controls: it never plays, pauses or seeks. A mouse or pen click plays and pauses, a double click switches full screen.
 - **MUST:** No control ever sits outside the screen: below 600px the buttons take two rows. Text is `--text-1` on a scrim behind every row (§4.1).
 - **Simple by default:** menus list human names ("English (SDH)"). Quality offers "Auto" and resolutions by height alone, the same whether or not the stream has renditions. Technical values are in Playback info (`I`).
@@ -481,6 +481,7 @@ Order: backdrop (with scrim) → title/logo → metadata line → **Play / Resum
 - **Errors:** keep the last frame, show a plain message mid-screen with one action that can help, Back, and the technical reason behind "Details" (§2.3).
 - **An action that would be refused again isn't offered.** On a server that converts no video, a file this device can't play says so and offers Back alone. When the server already sends all its connection carries, Try again is the one action: a lower quality needs a place too.
 - **A choice the server has no stream for** (a quality, a track or burned-in subtitles, where it converts no video) leaves playback alone: the menu goes back to what plays, a notice says why for 8s, and the choice isn't remembered.
+- **A choice a full server refuses** goes back the same way, and a notice says the server is busy. If the choice needed a new stream, the earlier one starts again where it was.
 - **Lost connection:** nothing is shown while the buffer still plays. Once it's empty, or the picture stands still although it should play, numbered retries show, and only after the last the error.
 - **Cast/output** shows only when a device can take this stream.
 - **MUST:** Remember subtitle and audio choice per series and user. A remembered choice wins over the default languages ([decision](docs/decisions.md#default-audio-and-subtitle-languages)).
@@ -510,7 +511,7 @@ The arrows do the same on the scrub bar (on a TV `↑/↓` leave it, §12.4); on
 | **Error – recoverable** | Inline, where the content would be: what happened in plain words + Retry. Technical detail behind "Details" |
 | **Error – page-level** | Same, full content area. Never a blank screen; the shell (nav) stays usable |
 | **Error – page stopped** | A page that stops, or whose code is gone after a server update, shows the page-level error with **Reload**, focused so a remote's OK works. It never reloads by itself, which could loop. Going to another page tries again |
-| **Error – part of the shell missing** | A deferred piece of the shell whose code can't be loaded never takes the page away: it is left out, or replaced by a plain link. One the viewer asked for says so in a toast with Reload, and so does the loader of plugin scripts, once per page load |
+| **Error – part of the shell missing** | A deferred piece of the shell whose code can't be loaded never takes the page away: it is left out, or replaced by a plain link, and its code is asked for again when the viewer goes to another page or asks for the piece again. One the viewer asked for says so in a toast with Reload, and so does the loader of plugin scripts, once per page load |
 | **Partial** | Show what loaded; mark what failed inline. One failing row never breaks the page. Items further down a long list that fail say so where the viewer is, pinned to the bottom edge, within a remote's reach |
 | **Offline / server unreachable** | A slim banner (`--banner-h`) under the top bar, its icon in `--warning`. Cached content stays browsable; whatever starts playback (`PlayLink`) is disabled, keeps its place and focus, and says why. Auto-recover silently. Only a request that got no answer counts, not a proxy's 502, 503 or 504 |
 | **Permission denied** | "You don't have access to this" + link home. Never a raw 403. The page asks the server for nothing (§2.4) |
@@ -802,3 +803,4 @@ A change to a UI rule bumps the version at the top and adds a row: date, what ch
 | 2026-12-27 | v0.74: §4.9.1, §5.1, §12.4 in 10-foot mode the sidebar sits at the screen's edge with its usual padding, and the page starts beside it | Owner review: the overscan margin inside the sidebar was empty space beside its entries; he prefers the room to the safety margin |
 | 2026-12-27 | v0.75: §2.4 what a demo's visitor sees; §5.1 the Demo badge, and Sign out on the Profile tab; §6.8 one toast for a change a demo doesn't save, and toasts above a phone's save bar; §8 what a server that converts no video, or sends all it can, offers; §11.1 "Try the demo" | A public demo had no way in from the browser, a refused change looked like a fault, and the player offered actions that were refused again |
 | 2026-12-29 | v0.76: §18.1 the browser floor is the build tool's default set; the rules, the built-CSS guards and the smoke test for Chromium 85 are gone | webOS and Tizen apps bring their own UI, so no television's engine holds the server's UI back |
+| 2026-12-30 | v0.77: §8 a press held on a control keeps the controls, the top bar comes back over an error, and a choice a full server refuses goes back with a notice; §9 a deferred piece's code is asked for again | A full server left the player still for half a minute, a finger held on the seek bar lost the controls, and a piece whose code failed to load stayed missing until a reload |
