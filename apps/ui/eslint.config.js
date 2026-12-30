@@ -7,6 +7,12 @@ import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
+/** Imports the app's source doesn't take. */
+const refusedImports = [
+  { name: "wouter", message: "React Router is the router (DESIGN.md §18)." },
+  { name: "lucide-react", importNames: ["default"], message: "Import named icons." },
+];
+
 export default tseslint.config(
   { ignores: ["dist", "node_modules", "src/hls-light.d.ts"] },
   js.configs.recommended,
@@ -49,12 +55,18 @@ export default tseslint.config(
         "error",
         {
           paths: [
-            { name: "wouter", message: "React Router is the router (DESIGN.md §18)." },
-            { name: "lucide-react", importNames: ["default"], message: "Import named icons." },
+            ...refusedImports,
+            // React keeps a failed import for as long as the page is open (AGENTS.md "Code that loads later").
+            { name: "react", importNames: ["lazy"], message: "Defer a component with deferred() (src/components/Boundary.tsx), which asks for its code again." },
           ],
         },
       ],
     },
+  },
+  {
+    // `deferred()` is built on React's `lazy`.
+    files: ["src/components/Boundary.tsx"],
+    rules: { "no-restricted-imports": ["error", { paths: refusedImports }] },
   },
   {
     // The API layer is the one place that talks to the network.
