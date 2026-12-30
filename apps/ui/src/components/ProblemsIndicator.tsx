@@ -17,7 +17,7 @@ import { Tooltip } from "./Tooltip";
 // The plugin and notification problems' strings live with the Server area's (like this indicator, not for everyone).
 import "@/i18n/admin";
 
-/** The problems that link to where they're fixed. `setting_unknown` doesn't: that is the config file or the environment. */
+/** The problems that link to where they're fixed. `config_unreadable` and `setting_unknown` don't: that is the config file or the environment. */
 const KNOWN = [
   "gpu_unavailable",
   "ffmpeg_missing",
@@ -124,6 +124,8 @@ function problemText(p: Problem, t: TFunction): string {
     }
     case "plugins_unavailable":
       return t("problems.plugins_unavailable", { path: v.path ?? "" });
+    case "config_unreadable":
+      return t("problems.config_unreadable", { file: v.file ?? "" });
     case "setting_fallback":
       return t("problems.setting_fallback", { setting: v.setting ?? "" });
     case "setting_unknown":
