@@ -1,4 +1,5 @@
 import { ApiError } from "./client";
+import { serverUp } from "./connection";
 
 /**
  * Small shared state for live updates (kept out of `events.ts`, which loads after first
@@ -43,13 +44,7 @@ export async function waitForRestart(timeoutMs = 60_000) {
   let sawDown = false;
   await sleep(300);
   while (Date.now() - started < timeoutMs) {
-    let up: boolean;
-    try {
-      up = (await fetch("/health", { cache: "no-store" })).ok;
-    } catch {
-      up = false;
-    }
-    if (!up) sawDown = true;
+    if (!(await serverUp())) sawDown = true;
     else if (sawDown || Date.now() - started > 4000) return;
     await sleep(400);
   }

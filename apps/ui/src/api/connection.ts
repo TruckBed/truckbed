@@ -11,10 +11,7 @@ import { createReachability } from "./reachability";
  */
 
 const connection = createReachability({
-  health: () => fetch("/health", { cache: "no-store" }).then(
-    (res) => res.ok,
-    () => false,
-  ),
+  health: serverUp,
   timers: browserTimers,
   retryMs: 4000,
   onChange: (reachable) => onlineManager.setOnline(reachable),
@@ -23,23 +20,37 @@ const connection = createReachability({
 export const reportUnreachable = connection.reportUnreachable;
 export const reportReachable = connection.reportReachable;
 
+/** How long an ask waits for its answer, where the caller doesn't say. */
+const HEALTH_TIMEOUT_MS = 5000;
+
 /**
- * Asks the server whether it's there, now. Any answer counts (an error page from a proxy is
- * an HTTP error, not a lost connection); no answer within `timeoutMs` or a network failure
- * doesn't, and marks the server unreachable.
+ * The one place that asks `/health`: the answer, or `null` for none within `timeoutMs`. No answer
+ * marks the server unreachable, as for any other request, and the server's own marks it reachable.
+ * An error page from a proxy in front of it does neither.
  */
-export async function serverAnswers(timeoutMs: number): Promise<boolean> {
+async function askHealth(timeoutMs: number): Promise<Response | null> {
   const abort = new AbortController();
   const timeout = window.setTimeout(() => abort.abort(), timeoutMs);
   try {
-    await fetch("/health", { cache: "no-store", signal: abort.signal });
-    return true;
+    const answer = await fetch("/health", { cache: "no-store", signal: abort.signal });
+    if (answer.ok) reportReachable();
+    return answer;
   } catch {
     reportUnreachable();
-    return false;
+    return null;
   } finally {
     window.clearTimeout(timeout);
   }
+}
+
+/** Whether anything answers for the server, now: a proxy's error page is an HTTP error, not a lost connection. */
+export async function serverAnswers(timeoutMs: number): Promise<boolean> {
+  return (await askHealth(timeoutMs)) !== null;
+}
+
+/** Whether the server itself answers, now: a proxy's error page in front of a stopped server doesn't count. */
+export async function serverUp(): Promise<boolean> {
+  return (await askHealth(HEALTH_TIMEOUT_MS))?.ok ?? false;
 }
 
 // The browser knowing it's offline is a strong hint too; back online, ask at once.

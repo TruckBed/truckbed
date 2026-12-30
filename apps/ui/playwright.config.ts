@@ -101,6 +101,7 @@ export const ROUTED: readonly { spec: string; tiers: readonly Tier[]; why: strin
 /** Pure logic, no page and no server: the `logic` project runs these once, in the tier phase. */
 export const LOGIC = [
   "api-logic.spec.ts",
+  "health-logic.spec.ts",
   "passkeys-logic.spec.ts",
   "player-logic.spec.ts",
   "plugin-slots-logic.spec.ts",

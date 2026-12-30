@@ -18,7 +18,7 @@ export function startPlayback(itemId: number, body: PlaybackRequest): Promise<Pl
 
 export function stopPlayback(sessionId: string | null | undefined) {
   if (!sessionId) return;
-  void api.DELETE("/api/v1/playback/{session}", { params: { path: { session: sessionId } }, keepalive: true }).catch(() => {});
+  void call(api.DELETE("/api/v1/playback/{session}", { params: { path: { session: sessionId } }, keepalive: true })).catch(() => {});
 }
 
 /** What a player says it is doing, in a progress report. */
@@ -105,8 +105,7 @@ export function useRefreshAfterPlayback() {
 
 async function sendReport(itemId: number, report: ProgressReport, keepalive: boolean, signal: AbortSignal): Promise<ProgressAnswer> {
   try {
-    const { data } = await api.POST("/api/v1/items/{id}/progress", { params: { path: { id: itemId } }, body: report, keepalive, signal });
-    if (!data) return NOTHING;
+    const data = await call(api.POST("/api/v1/items/{id}/progress", { params: { path: { id: itemId } }, body: report, keepalive, signal }));
     const fate: SessionFate = data.sessionStopped
       ? "stopped"
       : data.stopReason === "paused_timeout"

@@ -1,5 +1,6 @@
 import type { ServerEvent } from "@truckbed/api-client";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { serverUp } from "./connection";
 import { followEvents } from "./eventStream";
 import { streamsPaused, subscribeStreams } from "./live";
 
@@ -14,22 +15,8 @@ import { streamsPaused, subscribeStreams } from "./live";
  */
 export type ServerStopping = { restart: boolean; message: string | null };
 
-/** While the server is away, `/health` is asked this often, each try given as long. */
+/** While the server is away, it is asked again this long after an ask without its answer. */
 const HEALTH_EVERY_MS = 2000;
-const HEALTH_TIMEOUT_MS = 5000;
-
-async function healthy(): Promise<boolean> {
-  const abort = new AbortController();
-  const timer = window.setTimeout(() => abort.abort(), HEALTH_TIMEOUT_MS);
-  try {
-    // An error page from a proxy in front of a stopped server isn't the server answering.
-    return (await fetch("/health", { cache: "no-store", signal: abort.signal })).ok;
-  } catch {
-    return false;
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
 
 export function usePlayerEvents(userId: number): { stopping: ServerStopping | null; messages: number } {
   const [stopping, setStopping] = useState<ServerStopping | null>(null);
@@ -61,7 +48,7 @@ export function usePlayerEvents(userId: number): { stopping: ServerStopping | nu
     let cancelled = false;
     let timer = 0;
     const check = async () => {
-      const back = await healthy();
+      const back = await serverUp();
       if (cancelled) return;
       if (back) setStopping(null);
       else timer = window.setTimeout(() => void check(), HEALTH_EVERY_MS);
