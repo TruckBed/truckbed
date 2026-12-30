@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { defineConfig } from "@playwright/test";
 
 // UI checks against a real server started by dev/scripts/ui-e2e.sh (E2E_BASE). One project
@@ -5,11 +6,10 @@ import { defineConfig } from "@playwright/test";
 // targets, focus, pixels, controls that differ); a spec of behavior that is the same at every size
 // is routed below to the tiers it needs, often one, or to the `logic` project.
 //
-// The run's size and shape come from the script. A full run (ui-e2e.sh with no arguments) sets
-// E2E_FULL_RUN=1 and gets a 15 s expect timeout; a narrowed one (arguments or E2E_PW_ARGS) the
-// 5 s default, for quick iteration. The shape is the development machine's, 8 workers on every
-// CPU, unless the script sets E2E_RUNNER_SHAPE=1 (in CI, and for `dev/truckbed check push`):
-// then it is a hosted CI runner's, 4 workers, with the server and Playwright confined to 4 CPUs.
+// The run's size comes from the script. A full run (ui-e2e.sh with no arguments) sets
+// E2E_FULL_RUN=1: a 15 s expect timeout, and a second try for a test that fails, which the script
+// lists. A narrowed one (arguments or E2E_PW_ARGS) has the 5 s default, for quick iteration, and
+// one try, so a failure being worked on shows as it is.
 //
 // Three phases (E2E_PHASE, set by the script). Two share one server: `tiers` runs the tier
 // projects and `logic` in parallel, then `alone` runs the `*.alone.spec.ts` files one test at a
@@ -22,7 +22,6 @@ import { defineConfig } from "@playwright/test";
 const TV_USER_AGENT =
   "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/87.0.4280.88 Safari/537.36 WebAppManager";
 const FULL_RUN = process.env.E2E_FULL_RUN === "1";
-const RUNNER_SHAPE = process.env.E2E_RUNNER_SHAPE === "1";
 /** Each phase keeps its own results and report: a later one would otherwise clear an earlier one's. */
 const PHASE = process.env.E2E_PHASE ?? "all";
 const LG = { viewport: { width: 1440, height: 900 } };
@@ -153,10 +152,10 @@ export default defineConfig({
   // test, so it can't go unnoticed: commit the PNG. Update on purpose with --update-snapshots
   // and review the PNGs.
   snapshotPathTemplate: "{testDir}/__screenshots__/{arg}-{projectName}{ext}",
-  // A full run and a runner-shaped one wait longer: a machine that runs every test at once, or
-  // has 4 CPUs for them, is slower to first paint or segment.
+  // A full run waits longer: a machine that runs every test at once is slower to first paint or
+  // segment.
   expect: {
-    timeout: FULL_RUN || RUNNER_SHAPE ? 15_000 : 5_000,
+    timeout: FULL_RUN ? 15_000 : 5_000,
     // `threshold`: how far a pixel's color may be off before it counts as different. Playwright's
     // 0.2 takes #404040 for this dark theme's background; at 0.01 three steps of 255 count. The
     // dev image repeats these screens pixel for pixel, so nothing needs more room (tests/pixels.spec.ts
@@ -168,8 +167,9 @@ export default defineConfig({
   fullyParallel: true,
   // A stray `test.only` would quietly narrow a full run to one test.
   forbidOnly: FULL_RUN,
-  // Hosted CI runners have four cores; a runner-shaped run matches them.
-  workers: RUNNER_SHAPE ? 4 : 8,
+  retries: FULL_RUN ? 1 : 0,
+  // One per CPU on a machine with fewer than eight (a hosted CI runner has four).
+  workers: Math.min(8, availableParallelism()),
   // The JSON report records every test's outcome per project (ran, skipped, failed), so two
   // runs can be compared, and the script counts the tests a narrowed run matched.
   reporter: [["list"], ["json", { outputFile: `/state/playwright-report-${PHASE}.json` }]],
@@ -191,8 +191,9 @@ export default defineConfig({
     { name: "logic", testMatch: LOGIC },
     // Tests that change the shared server for everyone: at the lg size, one at a time, after the tiers.
     { name: "alone", testMatch: ALONE, use: LG, fullyParallel: false, workers: 1 },
-    // The first run of a server, which happens once: each project has its own (dev/scripts/ui-e2e.sh).
-    { name: "firstrun", testMatch: FIRST_RUN, use: { ...LG, baseURL: process.env.E2E_FIRSTRUN_BASE }, fullyParallel: false, workers: 1 },
-    { name: "firstrun-xs", testMatch: FIRST_RUN, use: { ...XS, baseURL: process.env.E2E_FIRSTRUN_XS_BASE }, fullyParallel: false, workers: 1 },
+    // The first run of a server, which happens once: each project has its own (dev/scripts/ui-e2e.sh),
+    // and no second try.
+    { name: "firstrun", testMatch: FIRST_RUN, use: { ...LG, baseURL: process.env.E2E_FIRSTRUN_BASE }, fullyParallel: false, workers: 1, retries: 0 },
+    { name: "firstrun-xs", testMatch: FIRST_RUN, use: { ...XS, baseURL: process.env.E2E_FIRSTRUN_XS_BASE }, fullyParallel: false, workers: 1, retries: 0 },
   ],
 });

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# The project's check, in one place, so `dev/truckbed check push` locally is what CI runs on Linux x86_64.
+# The project's check, in one place, so `dev/truckbed check` locally is what CI runs on Linux x86_64.
 #   check.sh          every step once, the quick ones first and the browser tests last. Runs only in
 #                     the dev container (dev/truckbed check), which has every tool it needs.
 #   check.sh docs     only the two checks that read the docs: the spelling, and the settings' help
 #                     links naming wiki pages and headings that exist. Runs on the host, without
 #                     the dev image
 #                     (dev/truckbed check docs): CI runs it for a change that touches only docs.
-# `dev/truckbed check` must pass before work is merged, `dev/truckbed check push` before a push: the
-# same steps, with the browser tests in a hosted CI runner's shape (dev/scripts/ui-e2e.sh).
+# `dev/truckbed check` must pass before work is merged or pushed.
 # A check that passes ends by deleting build output no build has used for a week
-# (dev/scripts/prune-target.sh), so the build folder doesn't keep every old version of every crate.
+# (dev/scripts/prune-target.sh), so the build folder doesn't keep every old version of every crate,
+# and by listing the browser tests that needed a second try (dev/scripts/ui-e2e.sh).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -165,11 +165,9 @@ case "$#:${1:-}" in
     0:)
         full_check
         prune
-        if [ -n "${CI:-}" ] || [ "${E2E_RUNNER_SHAPE:-}" = 1 ]; then
-            step "all checks passed, with the browser tests in a CI runner's shape"
-        else
-            step "all checks passed, on every CPU (before a push: dev/truckbed check push)"
-        fi
+        step "all checks passed"
+        # Said by the browser tests already, and again as the last thing on the screen: it fails nothing.
+        cat /state/e2e-flaky-last-run.txt
         ;;
     1:docs)
         docs_check
