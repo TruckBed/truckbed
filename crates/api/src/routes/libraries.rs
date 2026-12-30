@@ -11,6 +11,7 @@ use truckbed_db::libraries::{self, SaveError};
 use truckbed_library::IndexPhase as WorkerPhase;
 use truckbed_library::{IndexStop, Phase};
 
+use super::to_its_end;
 use crate::dto::{
     CreateLibraryRequest, DirectoryEntry, DirectoryListing, DirectoryParams, IndexActivity,
     IndexPhase, IndexState, IndexStopped, LibraryActivity, LibraryDto, ScanParams, TaskDto,
@@ -139,17 +140,21 @@ pub async fn create_library(
         return Err(ApiError::bad_request("name must not be empty"));
     }
     let paths = checked_paths(req.paths).await?;
-    let id = libraries::add(&state.db, name, req.kind, &paths).await?;
-    state.bus.publish(Event::LibraryCreated {
-        library_id: id,
-        kind: req.kind,
-    });
-    state.sync_watcher().await;
-    state.library.queue_scan(id, false);
-    let lib = libraries::get(&state.db, id)
-        .await?
-        .ok_or_else(|| ApiError::internal("library vanished"))?;
-    Ok((StatusCode::CREATED, Json(LibraryDto::new(lib, true))))
+    let (name, kind) = (name.to_owned(), req.kind);
+    to_its_end(async move {
+        let id = libraries::add(&state.db, &name, kind, &paths).await?;
+        state.bus.publish(Event::LibraryCreated {
+            library_id: id,
+            kind,
+        });
+        state.sync_watcher().await;
+        state.library.queue_scan(id, false);
+        let lib = libraries::get(&state.db, id)
+            .await?
+            .ok_or_else(|| ApiError::internal("library vanished"))?;
+        Ok((StatusCode::CREATED, Json(LibraryDto::new(lib, true))))
+    })
+    .await
 }
 
 /// Renames a library or replaces its folders. A folder it doesn't have yet is refused with
@@ -170,23 +175,26 @@ pub async fn update_library(
     Path(id): Path<i64>,
     Json(req): Json<UpdateLibraryRequest>,
 ) -> ApiResult<Json<LibraryDto>> {
-    let name = req.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
     let paths = match &req.paths {
         Some(paths) => Some(checked_paths(paths.clone()).await?),
         None => None,
     };
-    if !libraries::update(&state.db, id, name, paths.as_deref()).await? {
-        return Err(ApiError::not_found("library"));
-    }
-    state.bus.publish(Event::LibraryUpdated { library_id: id });
-    if paths.is_some() {
-        state.sync_watcher().await;
-        state.library.queue_scan(id, false);
-    }
-    let lib = libraries::get(&state.db, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("library"))?;
-    Ok(Json(LibraryDto::new(lib, true)))
+    to_its_end(async move {
+        let name = req.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
+        if !libraries::update(&state.db, id, name, paths.as_deref()).await? {
+            return Err(ApiError::not_found("library"));
+        }
+        state.bus.publish(Event::LibraryUpdated { library_id: id });
+        if paths.is_some() {
+            state.sync_watcher().await;
+            state.library.queue_scan(id, false);
+        }
+        let lib = libraries::get(&state.db, id)
+            .await?
+            .ok_or_else(|| ApiError::not_found("library"))?;
+        Ok(Json(LibraryDto::new(lib, true)))
+    })
+    .await
 }
 
 /// Removes a library and everything in it from TruckBed. Files on disk are untouched.
@@ -203,12 +211,15 @@ pub async fn delete_library(
     _manager: ManageLibraries,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
-    if !libraries::delete(&state.db, id).await? {
-        return Err(ApiError::not_found("library"));
-    }
-    state.bus.publish(Event::LibraryDeleted { library_id: id });
-    state.sync_watcher().await;
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        if !libraries::delete(&state.db, id).await? {
+            return Err(ApiError::not_found("library"));
+        }
+        state.bus.publish(Event::LibraryDeleted { library_id: id });
+        state.sync_watcher().await;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 /// Queues a scan of one library.

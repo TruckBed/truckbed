@@ -25,7 +25,9 @@ use truckbed_core::model::{ImageKind, StreamKind};
 use truckbed_db::media::{self, MediaStream, ProbeResult};
 use truckbed_db::{Db, images, sqlx};
 use truckbed_events::EventBus;
-use truckbed_library::{LibraryManager, MetadataRefresher, NoMetadata, ScanOptions};
+use truckbed_library::{
+    LibraryManager, LibraryWatcher, MetadataRefresher, NoMetadata, ScanOptions,
+};
 use truckbed_metadata::tmdb::TmdbClient;
 use truckbed_metadata::{MetadataOptions, MetadataService};
 use truckbed_settings::SettingsRegistry;
@@ -69,6 +71,7 @@ pub struct HarnessBuilder {
     tmdb: Option<String>,
     match_limit: Option<Duration>,
     restartable: bool,
+    watched: bool,
 }
 
 impl HarnessBuilder {
@@ -143,6 +146,12 @@ impl HarnessBuilder {
     /// A server that can restart itself (`Lifecycle::request_restart` works).
     pub fn restartable(mut self) -> Self {
         self.restartable = true;
+        self
+    }
+
+    /// Watches the libraries' folders for changes.
+    pub fn watched(mut self) -> Self {
+        self.watched = true;
         self
     }
 
@@ -238,9 +247,9 @@ impl HarnessBuilder {
             server_name: "Test".into(),
             db,
             bus,
+            watcher: self.watched.then(|| LibraryWatcher::start(library.clone())),
             library,
             metadata,
-            watcher: None,
             auth: AuthConfig {
                 session_ttl: Duration::from_secs(3600),
                 secure_cookies: false,
@@ -349,6 +358,7 @@ impl Harness {
             tmdb: None,
             match_limit: None,
             restartable: false,
+            watched: false,
         }
     }
 
