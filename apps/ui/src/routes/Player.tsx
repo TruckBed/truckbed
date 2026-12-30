@@ -31,7 +31,7 @@ import { bestVersion } from "@/lib/versions";
 import { platform } from "@/platform";
 import { detectCapabilities, screenHeight } from "@/platform/capabilities";
 import type { PlayerEvent, PlayerLevel } from "@/player";
-import { afterConversionOff, bestLevelAtMost, levelCap, playbackState, QUALITIES, reportIsNews, reportsAtStart, type PlaybackFailure, type QualityId, type SentReport } from "@/player/decisions";
+import { afterConversionOff, afterFullServer, bestLevelAtMost, levelCap, playbackState, QUALITIES, reportIsNews, reportsAtStart, type PlaybackFailure, type QualityId, type SentReport } from "@/player/decisions";
 import { burnsIn, engineSubtitles, mediaMetadata, withToken } from "@/player/source";
 import { StallWatch } from "@/player/stalls";
 import { RECONNECT_ATTEMPTS, useReconnect } from "@/player/useReconnect";
@@ -274,26 +274,27 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
 
   /**
    * The server refused a start. One that converts no video (`conversion_off`) leaves the stream
-   * that plays as it is, so a choice it has none for goes back and playback goes on.
+   * that plays as it is, so a choice it has none for goes back and playback goes on. A full one
+   * (`unavailable`) has ended that stream, so going back starts it again.
    */
   const startFailed = useEffectEvent((e: unknown) => {
     const before = playingAs.current;
-    const next = hasCode(e, "conversion_off")
-      ? afterConversionOff({ forced: choice.forceTranscode, playing: before?.shape ?? null, asked: shape, burning: burnKey !== null })
-      : "fail";
+    const refused = { forced: choice.forceTranscode, playing: before?.shape ?? null, asked: shape };
+    const busy = hasCode(e, "unavailable");
+    const next = busy ? afterFullServer(refused) : hasCode(e, "conversion_off") ? afterConversionOff({ ...refused, burning: burnKey !== null }) : "fail";
     if (next === "fail") return connection.startFailed(e);
     if (next === "device") {
       connection.clear();
       setFailure({ kind: "unsupported", detail: engineDetail.current, exhausted: true });
       return;
     }
-    setRefusedChoice({ what: burnKey !== null && !before?.burning ? "subtitles" : "stream" });
+    setRefusedChoice({ what: busy ? "busy" : burnKey !== null && !before?.burning ? "subtitles" : "stream" });
     if (next === "without-subtitles" || !before) {
       setChoice((c) => ({ ...c, subtitle: null, burn: false }));
       return;
     }
     // An engine that lost its connection meanwhile has stopped: its stream starts again after all.
-    keepStream.current = connection.reconnect === null && !player?.error;
+    keepStream.current = !busy && connection.reconnect === null && !player?.error;
     if (!keepStream.current) startAgain();
     setChoice(before.choice);
     setBurnOffsetMs(before.burnOffsetMs);

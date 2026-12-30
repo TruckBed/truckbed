@@ -1,5 +1,6 @@
 import { expect, type Page, type Route } from "@playwright/test";
-import { setUp, showControls } from "./fixtures";
+import { fakeLog, installFakeShell, leavePlayer } from "./fakePlayer";
+import { openPlayer, setUp, showControls } from "./fixtures";
 import { test } from "./test";
 import { unique } from "./unique";
 
@@ -84,4 +85,30 @@ test("a quality a full server refuses is given up at once: what was playing goes
   await expect.poll(async () => (await video(page)).height, { timeout: 15_000 }).toBe(360);
   await expect(quality(/^360p/)).toHaveAttribute("aria-checked", "true");
   expect(starts, "all of it in one playback").toBe(1);
+});
+
+test("a quality that needs a stream of its own and finds the server full: the player starts what was playing again, where it was", async ({ page }, info) => {
+  const movie = await setUp(page, unique(info, "player-full-start"));
+  // A stream with nothing to switch between: each quality is a new playback, which ends the one before it.
+  await page.addInitScript(() => ((window as unknown as { __fakeNoLevels: boolean }).__fakeNoLevels = true));
+  await page.addInitScript(installFakeShell, 1);
+  const asked: (number | null)[] = [];
+  await page.route("**/api/v1/items/*/playback", (route) => {
+    const { capabilities } = route.request().postDataJSON() as { capabilities: { maxHeight?: number | null } };
+    asked.push(capabilities.maxHeight ?? null);
+    return capabilities.maxHeight ? full(route) : route.fallback();
+  });
+  await openPlayer(page, movie);
+  await expect.poll(async () => (await fakeLog(page)).loads.length).toBe(1);
+  await page.keyboard.press("2");
+  await expect(page.getByText("0:12 / 1:00")).toBeVisible();
+  await showControls(page);
+  await page.getByRole("button", { name: "Quality" }).click();
+  await page.getByRole("menuitemradio", { name: "480p", exact: true }).click();
+  await expect(page.locator("[data-notice='choice']")).toHaveText("The server is busy. Try again in a moment.");
+  await expect.poll(async () => (await fakeLog(page)).loads.map((load) => load.startSec)).toEqual([0, 12]);
+  expect(asked).toEqual([null, 480, null]);
+  await expect(page.getByRole("menuitemradio", { name: "Source" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await leavePlayer(page);
 });

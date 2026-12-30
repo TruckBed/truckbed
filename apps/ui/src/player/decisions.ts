@@ -135,3 +135,13 @@ export function afterConversionOff({ forced, playing, asked, burning }: { forced
   if (playing !== null) return playing === asked ? "fail" : "back";
   return burning ? "without-subtitles" : "fail";
 }
+
+/**
+ * What to do about a start refused because the server is full. A choice that needs a stream of its
+ * own goes back to what played (`back`), which the server has ended for it, so it is started again.
+ * A conversion that was the way out of an engine that failed (`forced`) has nothing to go back to.
+ * `playing` and `asked` as in `afterConversionOff`.
+ */
+export function afterFullServer({ forced, playing, asked }: { forced: boolean; playing: string | null; asked: string }): "back" | "fail" {
+  return forced || playing === null || playing === asked ? "fail" : "back";
+}
