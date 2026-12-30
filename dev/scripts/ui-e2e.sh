@@ -48,7 +48,7 @@ cd "$(dirname "$0")/../.."
 # The most test runs a full run may hold: one test at one tier is one. Every check pays for each of
 # them. Raising the number is the owner's call, in the commit that needs it (docs/decisions.md,
 # "A ceiling on the browser suite").
-CEILING=1560
+CEILING=1050
 
 PORT="${E2E_PORT:-8431}"
 BASE="http://127.0.0.1:$PORT"
