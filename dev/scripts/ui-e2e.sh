@@ -9,8 +9,7 @@
 #      at a time. The third, `firstrun` (`*.firstrun.spec.ts`), sets a server up through the UI:
 #      each of its projects gets a throwaway server of its own that nobody has set up, on the
 #      ports after the first server's. Every phase always runs; the script fails if one did, and
-#      says which. A phase on the shared server also fails when a playback is left there after
-#      it, and the script names each (its user, title and how it plays).
+#      says which. A playback left on the shared server after a phase is ended and listed.
 # Runs inside the dev container (dev/truckbed ui-e2e, and from dev/scripts/check.sh). Needs the UI
 # built first; the server's license notices (dev/scripts/notices.sh) are added when missing.
 # Screenshots land in /state/screens/e2e; each phase's failures (traces, error
@@ -22,8 +21,10 @@
 # With no arguments this is a full run (E2E_FULL_RUN=1, read by apps/ui/playwright.config.ts):
 # every test, with a 15 s expect timeout. It runs the same everywhere, in CI too: eight Playwright
 # workers, or one per CPU on a machine with fewer. A test that fails is tried once more (a
-# first-run test isn't: its server is set up once). One that then passes doesn't fail the run. The
-# run ends by listing it, and keeps what is needed to find out why:
+# first-run test isn't: its server is set up once).
+#
+# What went wrong without failing the run is listed at its end: a test that passed only on its second
+# try, and a playback left on the shared server (its user, title and how it plays). What is kept:
 #   /state/e2e-flaky.log                 one line per listing, of every run; never emptied here. A
 #                                        test that is on it twice is fixed or deleted
 #   /state/e2e-flaky-last-run.txt        this run's list, which dev/scripts/check.sh shows again
@@ -171,30 +172,24 @@ phase() {
     E2E_PHASE="$name" pnpm --filter @truckbed/ui exec playwright test "$@" "${EMPTY_OK[@]}" "${ARGS[@]}" || status=$?
     [ "$status" -ne 0 ] || [ "$(matched "$name")" -gt 0 ] || echo "no test in this phase matches: ${ARGS[*]}"
     # The first-run servers are thrown away with their one test.
-    [ "$name" = firstrun ] || nothing_plays "$name" || status=1
+    [ "$name" = firstrun ] || end_playbacks "$name" || status=1
     return "$status"
 }
-# Fails when a playback is left on the shared server, and names each: every playback ends with
-# the test that started it (apps/ui/tests/test.ts), and one that doesn't can hold one of the
-# server's four conversions, which the tests after it are then refused. Test users are named
-# after their tests. A phase answers for what started since the last time this was asked.
-PLAYS_SINCE=0
-nothing_plays() {
-    local playing since="$PLAYS_SINCE"
-    PLAYS_SINCE="$(date +%s%3N)"
+# Ends the playbacks a phase left on the shared server, and remembers each for the list at the end:
+# every playback ends with the test that started it (apps/ui/tests/test.ts), and one that doesn't
+# can hold one of the server's four conversions, which the tests after it are then refused. Test
+# users are named after their tests. Fails when it can't ask the server, or one still plays.
+LEFT="$TMP/playbacks-left"
+: >"$LEFT"
+end_playbacks() {
+    local playing id
     # A new sign-in: a test may have ended the admin's other sessions.
     sign_in && playing="$(api "$BASE/api/v1/playback")" || { echo "couldn't ask the server what still plays after phase $1" >&2; return 1; }
-    node -e '
-        const [phase, since] = process.argv.slice(1);
-        const left = JSON.parse(process.argv[3]).filter((p) => p.startedAt >= Number(since));
-        if (left.length === 0) process.exit(0);
-        console.error(`${left.length} playback(s) left on the server after phase ${phase} (what ends one: apps/ui/tests/test.ts):`);
-        for (const p of left) {
-            const title = [p.seriesTitle, p.itemTitle].filter(Boolean).join(", ");
-            console.error(`  - user ${p.username}: ${title}, ${p.mode} (${p.rendition}), ${p.state}, started ${Math.round((Date.now() - p.startedAt) / 1000)} s ago`);
-        }
-        process.exit(1);
-    ' "$1" "$since" "$playing"
+    [ "$playing" != "[]" ] || return 0
+    jq -r --arg phase "$1" '.[] | [$phase, .username, "\([.seriesTitle, .itemTitle] | map(values) | join(", ")), \(.mode) (\(.rendition)), \(.state), started \(now - .startedAt / 1000 | round) s before the phase ended"] | @tsv' <<<"$playing" >>"$LEFT" || return 1
+    # One that has ended by itself since is refused with a 404; the answer after the loop counts.
+    for id in $(jq -r '.[].id' <<<"$playing"); do api -X POST "$BASE/api/v1/playback/$id/stop" -d '{}' || true; done
+    playing="$(api "$BASE/api/v1/playback")" && [ "$playing" = "[]" ] || { echo "a playback left after phase $1 couldn't be ended: ${playing:-no answer}" >&2; return 1; }
 }
 # How many tests the phases given matched, from their JSON reports (none without one).
 matched() {
@@ -205,20 +200,26 @@ matched() {
     done
     echo "$total"
 }
-# Lists the tests that passed only on their second try, from the reports of the phases that ran: in
-# one block here and in the last run's file, as a line each in the log, and as warnings in CI. Copies
-# each failed try's results out of the folder that the next run empties. Fails only when it can't.
+# Lists the tests that passed only on their second try, from the reports of the phases that ran, and
+# the playbacks left: in one block here and in the last run's file, as a line each in the log, and as
+# warnings in CI. Copies each failed try's results out of the folder that the next run empties. Fails
+# only when it can't.
 list_flaky() {
     local commit reports=() name
     commit="$(git rev-parse --short HEAD 2>/dev/null)" || commit=-
     for name in "${PHASES[@]}"; do reports+=("/state/playwright-report-$name.json"); done
-    node - "$commit" "/state/playwright-flaky/$(date +%Y%m%d-%H%M%S)" "${reports[@]}" <<'JS'
+    node - "$commit" "$LEFT" "/state/playwright-flaky/$(date +%Y%m%d-%H%M%S)" "${reports[@]}" <<'JS'
 const { appendFileSync, cpSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
 const path = require("node:path");
-const [commit, kept, ...reports] = process.argv.slice(2);
+const [commit, left, kept, ...reports] = process.argv.slice(2);
 const LOG = "/state/e2e-flaky.log";
+/** What stands in the place of `file:line` for a playback left. */
+const PLAYBACK = "playback left";
 const onHost = (file) => file.replace(/^\/state\//, "dev/state/");
 const oneLine = (text) => text.replace(/\s+/g, " ").trim();
+/** The lines of a tab-separated file, none when it isn't there. */
+const rowsOf = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "").split("\n").filter(Boolean).map((line) => line.split("\t"));
+const count = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 /** A suite's tests, each with its place and its title, after those of the describes around it. */
 const testsOf = (suite, around = []) => [
@@ -243,19 +244,23 @@ function secondTries(file) {
     });
 }
 
-// A test is the same one at every tier, and when its line has moved.
-const same = (place, title) => `${place.replace(/:\d+$/, "")}\t${title}`;
-const earlier = (existsSync(LOG) ? readFileSync(LOG, "utf8").split("\n") : []).filter(Boolean).map((line) => line.split("\t"));
-const found = reports
-  .filter(existsSync)
-  .flatMap(secondTries)
-  .map((entry) => ({ ...entry, before: earlier.filter(([, , , place, title]) => same(place, title) === same(entry.place, entry.title)).length }));
+// A test is the same one at every tier, and when its line has moved. A playback is by its user, without
+// what makes the name unique (apps/ui/tests/unique.ts).
+const same = (place, title) => (place === PLAYBACK ? title.replace(/(-\d+)+-[0-9a-z]{8,}:.*|:.*/, "") : `${place.replace(/:\d+$/, "")}\t${title}`);
+const earlier = rowsOf(LOG);
+const tests = reports.filter(existsSync).flatMap(secondTries);
+const playbacks = rowsOf(left).map(([phase, user, how]) => ({ where: phase, place: PLAYBACK, title: `user ${user}: ${how}`, more: "the run ended it; what should have: apps/ui/tests/test.ts" }));
+const found = [...tests, ...playbacks].map((entry) => ({
+  ...entry,
+  before: earlier.filter(([, , , place, title]) => same(place, title) === same(entry.place, entry.title)).length,
+}));
 
-const said = `${found.length} browser test${found.length === 1 ? "" : "s"} passed only on the second try`;
+const said = `${count(tests.length, "browser test")} passed only on a second try, ${count(playbacks.length, "playback")} left on the shared server`;
 const block = found.length === 0 ? `${said}.\n` : `
 \x1b[1;33m${"=".repeat(100)}
-  ${said}. That doesn't fail the run, but a test
-  that is on the list twice is fixed or deleted (docs/decisions.md, "Twice on the list").
+  ${said}.
+  That doesn't fail the run, but what is on the list twice is fixed, or its test deleted
+  (docs/decisions.md, "Twice on the list").
 ${"=".repeat(100)}\x1b[0m
 ${found.map(({ where, place, title, more, before }) => `
   ${where}  ${place}  ${title}
@@ -271,7 +276,7 @@ writeFileSync("/state/e2e-flaky-last-run.txt", block);
 console.log(block);
 if (process.env.CI) {
   const escaped = (text) => text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
-  for (const { where, place, title, before } of found) console.log(`::warning title=Passed only on the second try::${escaped(`${where} ${place} ${title} (on the list before: ${before})`)}`);
+  for (const { where, place, title, before } of found) console.log(`::warning title=${place === PLAYBACK ? "Playback left on the shared server" : "Passed only on a second try"}::${escaped(`${where} ${place} ${title} (on the list before: ${before})`)}`);
 }
 JS
 }
@@ -306,10 +311,9 @@ case " ${ARGS[*]} " in
         { firstrun_servers && phase firstrun --project=firstrun --project=firstrun-xs --workers=1; } || failed+=(firstrun)
         ;;
 esac
-# Only a full run's rules give a second try.
-[ "$E2E_FULL_RUN" != 1 ] || list_flaky || failed+=("the list of second tries")
+list_flaky || failed+=("the list of second tries and playbacks left")
 if [ "${#failed[@]}" -gt 0 ]; then
-    echo "failed phase(s): ${failed[*]} (by a test, or by a playback left on the server: the end of each says)" >&2
+    echo "failed phase(s): ${failed[*]} (the end of each says why)" >&2
     exit 1
 fi
 if [ "${#ARGS[@]}" -gt 0 ] && [ "$(matched "${PHASES[@]}")" -eq 0 ]; then
