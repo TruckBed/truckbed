@@ -2,6 +2,7 @@ import { expect, type Locator, type Page, type TestInfo } from "@playwright/test
 import { signIn, signInAs } from "./fixtures";
 import { saveBar } from "./settings";
 import { test } from "./test";
+import { unique } from "./unique";
 import { idle, opened, settled } from "./wait";
 
 /**
@@ -75,8 +76,8 @@ test("a dialog whose field takes focus gives it back to the button that opened i
 });
 
 test("a dialog opened from a menu item gives focus to the menu's trigger", async ({ page }, info) => {
-  await signInAs(page, `dialog-focus-${info.project.name}`);
-  const name = `Focus ${info.repeatEachIndex} ${Date.now().toString(36)}`;
+  await signInAs(page, unique(info, "dialog-focus"));
+  const name = unique(info, "Focus");
   const made = await page.request.post("/api/v1/playlists", { data: { name } });
   expect(made.status(), "create playlist").toBe(201);
   const { id } = (await made.json()) as { id: number };
@@ -177,7 +178,7 @@ test("the command palette gives focus back to the card it was opened on, or to t
 
 test("closing a dialog leaves the page where it is and focus on the button, not on a link used before", async ({ page }, info) => {
   test.skip(info.project.name !== "lg", "where the focus goes is the same at every tier");
-  await signInAs(page, `dialog-focus-back-${info.project.name}`);
+  await signInAs(page, unique(info, "dialog-focus-back"));
   const libs = (await (await page.request.get("/api/v1/libraries")).json()) as { id: number; name: string }[];
   await page.goto(`/library/${libs.find((l) => l.name === "Catalog")!.id}`);
   const card = page.locator("main a[href^='/item/'][title]").first();

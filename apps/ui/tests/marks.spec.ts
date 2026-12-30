@@ -152,7 +152,7 @@ test("a title marked and unmarked keeps the last choice when the first one fails
 });
 
 test("a playlist entry that can't be removed comes back to its place, and later changes stay", async ({ page }, info) => {
-  await signInAs(page, `marks-playlist-${info.project.name}-${info.repeatEachIndex}`);
+  await signInAs(page, unique(info, "marks-playlist"));
   const titles = ["Test Pattern One", "HDR Test Pattern", "Legacy Codec Test", "Subtitle Test"];
   const ids = await Promise.all(
     titles.map(async (title) => {
@@ -160,7 +160,7 @@ test("a playlist entry that can't be removed comes back to its place, and later 
       return found.find((i) => i.title === title)!.id;
     }),
   );
-  const made = await page.request.post("/api/v1/playlists", { data: { name: `Marks ${Date.now().toString(36)}` } });
+  const made = await page.request.post("/api/v1/playlists", { data: { name: unique(info, "Marks") } });
   expect(made.status()).toBe(201);
   const { id } = (await made.json()) as { id: number };
   expect((await page.request.post(`/api/v1/playlists/${id}/items`, { data: { itemIds: ids } })).ok()).toBe(true);

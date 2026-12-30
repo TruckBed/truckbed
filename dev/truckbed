@@ -112,9 +112,21 @@ fi
 # Opt-in host networking: TRUCKBED_DEV_HOSTNET=1. Only for when the Docker bridge is broken (e.g. the
 # kernel was upgraded and the running one can't load `veth` until a reboot). Less isolated:
 # the container shares the host's network, and servers bind wherever they're told.
+# Without it, `server` and `ui-dev` share a Docker network of their own, where ui-dev reaches the server by its
+# container's name: the server's port is published on the host's loopback, which no container can reach.
+listen=0.0.0.0 server_host=truckbed-dev-server
 if [[ "${TRUCKBED_DEV_HOSTNET:-0}" == "1" ]]; then
     common+=(--network host)
+    # On the host's network they must bind to loopback, or they would be reachable from the LAN.
+    listen=127.0.0.1 server_host=127.0.0.1
 fi
+join_dev_network() {
+    [[ "${TRUCKBED_DEV_HOSTNET:-0}" != "1" ]] || return 0
+    # The last inspect is for the other command having made it in between.
+    docker network inspect truckbed-dev >/dev/null 2>&1 || docker network create truckbed-dev >/dev/null \
+        || docker network inspect truckbed-dev >/dev/null
+    common+=(--network truckbed-dev)
+}
 
 run() { exec docker run "${common[@]}" "$@"; }
 
@@ -126,10 +138,7 @@ case "${1:-}" in
     gen-media) shift; run "$IMAGE" dev/scripts/gen-media.sh "$@" ;;
     server)
         shift
-        # Bridge networking publishes on loopback only; with TRUCKBED_DEV_HOSTNET the server itself must
-        # bind to loopback, or it would be reachable from the LAN.
-        bind=0.0.0.0:8420
-        [[ "${TRUCKBED_DEV_HOSTNET:-0}" == "1" ]] && bind=127.0.0.1:8420
+        join_dev_network
         # A UI build on the host empties dist and writes only the npm packages' license notices; About
         # links to the server's too, so they are written here when missing, as ui-e2e.sh does.
         # shellcheck disable=SC2016 # expanded in the container
@@ -139,15 +148,16 @@ case "${1:-}" in
             exec cargo run -p truckbed-server -- \
                 --config-dir /state/config --data-dir /state/data --cache-dir /state/cache "$@"'
         run --name truckbed-dev-server -p 127.0.0.1:8420:8420 \
-            -e TRUCKBED__SERVER__BIND="$bind" \
+            -e TRUCKBED__SERVER__BIND="$listen:8420" \
             -e TRUCKBED__SERVER__WEB_DIR=/src/apps/ui/dist \
             "$IMAGE" sh -ec "$start" server "$@"
         ;;
     ui-dev)
         shift
-        run --name truckbed-dev-ui -p 127.0.0.1:5173:5173 --add-host=host.docker.internal:host-gateway \
-            -e TRUCKBED_API_PROXY="${TRUCKBED_API_PROXY:-http://host.docker.internal:8420}" \
-            "$IMAGE" pnpm --filter @truckbed/ui dev --host 0.0.0.0 "$@"
+        join_dev_network
+        run --name truckbed-dev-ui -p 127.0.0.1:5173:5173 \
+            -e TRUCKBED_API_PROXY="${TRUCKBED_API_PROXY:-http://$server_host:8420}" \
+            "$IMAGE" pnpm --filter @truckbed/ui dev --host "$listen" "$@"
         ;;
     "") echo "usage: dev/truckbed <image|check [rest|browser|steps|docs]|codegen|ui|ui-e2e|server|ui-dev|gen-media|command...>" >&2; exit 2 ;;
     *) run "$IMAGE" "$@" ;;
