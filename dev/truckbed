@@ -5,7 +5,7 @@
 # Day-to-day cargo and pnpm commands also work on the host, on the toolchain rust-toolchain.toml,
 # .node-version and packageManager pin.
 #   dev/truckbed image               -> build the dev image
-#   dev/truckbed check               -> the check, every step once, as CI runs it: lints, licenses,
+#   dev/truckbed check               -> the check, every step once: lints, licenses,
 #                                       plugins, UI, Rust and real-tool tests, codegen drift, license
 #                                       notices, browser tests. Before work is merged or pushed
 #   dev/truckbed check rest          -> one half of the check: every step but the browser tests

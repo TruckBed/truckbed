@@ -41,7 +41,7 @@ TruckBed is for the owner who wants the last word on what their server does ([de
 - **Clean room.** Never copy, translate or consult Jellyfin (or Emby/Plex) source code for implementation. TruckBed is a ground-up design. Jellyfin's *published API docs* may be used only for a future, separate compat layer.
 - **Generated files are never hand-edited:** `openapi.json`, `settings.schema.json`, `packages/api-client-ts/src/schema.d.ts`. Change the Rust source, run `dev/truckbed codegen`, commit both.
 - **`dev/truckbed check` must pass on the final tree of any work that changes code, scripts, tests or build files,** before it is merged into `main`, pushed or handed over. One run on that tree serves all three. A commit that only touches prose docs (`*.md`) doesn't need it.
-- **There is one check.** It runs every step once, in the dev image: toolchain pins, spelling, fmt, licenses, clippy, plugins, UI typecheck/lint (with knip)/build, Rust and real-tool tests, codegen drift, license notices, browser tests. CI runs the same command ([decision](docs/decisions.md#one-check-in-one-shape)).
+- **There is one check.** It runs every step once, in the dev image: toolchain pins, spelling, fmt, licenses, clippy, plugins, UI typecheck/lint (with knip)/build, Rust and real-tool tests, codegen drift, license notices, browser tests. CI runs the same steps as two jobs, `dev/truckbed check rest` and `dev/truckbed check browser` ([decision](docs/decisions.md#one-check-in-one-shape)).
 - **Several worktrees building at once** each run the tests and browser specs their change touches; the check runs once, on the merged tree.
 - **A UI change also runs the specs it touches** before the commit: `dev/truckbed ui-e2e tests/<spec>.ts`.
 - **Commits and pushes.** Don't push or open PRs unless asked.
@@ -151,6 +151,7 @@ Comments are documentation, and the repo is public.
 - **Pixel baselines** are updated with a narrowed run (`dev/truckbed ui-e2e tests/pixels.spec.ts --update-snapshots`), for every tier, and the PNGs are looked at before they are committed.
 - **Pin build inputs.** Actions are pinned by commit SHA and base images by version or digest. Dependabot (`.github/dependabot.yml`) updates them.
 - **Toolchain pins move together.** The Rust version in `rust-toolchain.toml` and the Node major in `.node-version` match the `FROM` lines of `dev/Dockerfile` and `docker/Dockerfile`; the check fails when they differ.
+- **A check step names its half.** A new step is a line of `STEPS` in `dev/scripts/check.sh`: `rest`, `browser` or `both`. CI runs each half on a machine of its own, so a half builds what it uses from the tree: a restored build folder never stands in for a step.
 
 ## UI rules
 

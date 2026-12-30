@@ -28,12 +28,14 @@ Open that address and enter the setup token from the server's log or `dev/state/
 
 ## Commands
 
-`dev/truckbed` is the entry point to the dev image. Everything it runs is in the container, except `image` and `check docs`.
+`dev/truckbed` is the entry point to the dev image. Everything it runs is in the container, except `image`, `check steps` and `check docs`.
 
 | Command | What it does |
 |---|---|
 | `dev/truckbed image` | Builds the dev image: once, and when `dev/Dockerfile` changes |
 | `dev/truckbed check` | [The check](#the-check) |
+| `dev/truckbed check rest`, `dev/truckbed check browser` | One half of the check each, for CI's two jobs |
+| `dev/truckbed check steps` | On the host: the names of the check's steps, or a half's with `rest` or `browser` |
 | `dev/truckbed check docs` | On the host: the two checks that read the docs |
 | `dev/truckbed ui` | Builds the web UI into `apps/ui/dist`, with the third-party license notices |
 | `dev/truckbed server [args]` | Runs the server on `http://127.0.0.1:8420`, serving `apps/ui/dist` |
@@ -56,7 +58,8 @@ There is one check, [`dev/scripts/check.sh`](../dev/scripts/check.sh) ([decision
 
 | Command | What runs | When it must pass |
 |---|---|---|
-| `dev/truckbed check` | Every step once, as CI runs it | On the final tree of work that changes code, scripts, tests or build files, before it is merged, pushed or handed over |
+| `dev/truckbed check` | Every step once | On the final tree of work that changes code, scripts, tests or build files, before it is merged, pushed or handed over |
+| `dev/truckbed check rest`, `dev/truckbed check browser` | Every step but the browser tests; the browser tests and what they need | CI runs them as two jobs, side by side |
 | `dev/truckbed check docs` | On the host: spelling, and that the settings' help links name wiki pages and headings that exist | CI runs it for a docs-only change |
 
 A commit that only touches prose (`*.md`) doesn't need the full check. The full check's steps, in order:
@@ -68,16 +71,21 @@ A commit that only touches prose (`*.md`) doesn't need the full check. The full 
 5. Dependency licenses and sources (`deny.toml`), and `about.toml`'s list matching it.
 6. clippy, with warnings as errors.
 7. Plugins (SDK, examples, test plugin): rustfmt, clippy and build for `wasm32-wasip2`.
-8. UI: typecheck, lint (with knip) and build.
-9. UI size report ([report-only](decisions.md#size-budgets-are-report-only)).
-10. clippy for the server with the UI embedded (`embed-ui`).
-11. Synthetic sample media.
-12. Rust tests, with those that need ffmpeg, ffprobe and the built plugins; then the doc tests.
-13. Codegen drift, the demo library's credits, and the tests of the demo's update and library scripts.
-14. Third-party license notices for the server's crates.
-15. Browser tests.
+8. The npm packages.
+9. UI typecheck and lint (with knip).
+10. UI build.
+11. UI size report ([report-only](decisions.md#size-budgets-are-report-only)).
+12. clippy for the server with the UI embedded (`embed-ui`).
+13. Synthetic sample media.
+14. Rust tests, with those that need ffmpeg, ffprobe and the built plugins; then the doc tests.
+15. Codegen drift, the demo library's credits, and the tests of the demo's update and library scripts.
+16. The test plugin the browser tests install (built in step 7 already, when the whole check runs).
+17. Third-party license notices for the server's crates.
+18. Browser tests.
 
-A check that passes, `check docs` included, ends by [pruning](#build-folders) its build folder.
+Steps 16 to 18 are the `browser` half and steps 8 and 10 are in both; the others are the `rest` half. The list is `STEPS` in the script.
+
+A check that passes, a half or `check docs` included, ends by [pruning](#build-folders) its build folder.
 
 **Room and time,** roughly, on Linux x86_64: the dev image takes 4 GB, and a check fills 13 GB in `dev/state/target`, 2.2 GB of crates and test browsers and 0.4 GB of `node_modules`. It takes about 20 minutes with earlier build output and `CARGO_BUILD_JOBS=4`; the first one takes longer. `dev/truckbed` passes that variable into the container.
 
@@ -146,7 +154,8 @@ The render node defaults to `/dev/dri/renderD128`. `nvenc` and remote runs build
 
 | Job | When | What it does |
 |---|---|---|
-| check (Linux x86_64) | Full runs | `dev/truckbed check` in the dev image |
+| check, all but the browser tests (Linux x86_64) | Full runs | `dev/truckbed check rest` in the dev image |
+| check, the browser tests (Linux x86_64) | Full runs | `dev/truckbed check browser` in the dev image |
 | Linux aarch64 | Full runs | clippy and the Rust tests with the pinned toolchain; real-tool tests stay ignored |
 | image-build | Full runs | Builds the release image for amd64, starts it and waits for healthy |
 | docs | Pushes to `main` and pull requests that only touch docs | `dev/truckbed check docs` |
@@ -166,7 +175,7 @@ The release image is [`docker/Dockerfile`](../docker/Dockerfile). To build it: `
 
 | Trigger | What CI publishes | Needs to pass first |
 |---|---|---|
-| Push to `main`, not docs-only | `ghcr.io/truckbed/truckbed:edge`, amd64, labeled with its commit | check, aarch64, image-build |
+| Push to `main`, not docs-only | `ghcr.io/truckbed/truckbed:edge`, amd64, labeled with its commit | Both check jobs, aarch64, image-build |
 | `v*` tag | The tag and `:latest`, amd64 and arm64 | The same, advisories and the version job |
 | Run on demand with `image` ticked | The branch's name, amd64 and arm64 | The same as a tag |
 
