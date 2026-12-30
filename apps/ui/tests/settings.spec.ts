@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { signIn, signInAs } from "./fixtures";
+import { openAccountPlaces, place } from "./roles";
 import { saveBar } from "./settings";
 import { test } from "./test";
 import { unique } from "./unique";
@@ -251,6 +252,7 @@ test("Server and Activity live in the profile menu, not the sidebar", async ({ p
   await page.getByRole("button", { name: /^Account: / }).click();
   const menu = page.getByRole("menu");
   await expect(menu.getByRole("menuitem", { name: "My settings" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Server settings" })).toBeVisible();
   await expect(menu.getByRole("menuitem", { name: "Change password" })).toHaveCount(0);
   await menu.getByRole("menuitem", { name: "Activity" }).click();
   await expect(page).toHaveURL(/\/admin\/activity$/);
@@ -412,7 +414,8 @@ test("non-admins have no Server area", async ({ page }, info) => {
   await signIn(page, `viewer-${info.project.name}`);
   await page.goto("/settings/display");
   await expect(page.getByText("Show 4K and HDR badges")).toBeVisible();
-  await expect(page.getByRole("link", { name: /Server settings/ })).toHaveCount(0);
+  // The account menu is where an admin has it (the test of that menu, above).
+  await expect(place(page, await openAccountPlaces(page), "Server settings")).toHaveCount(0);
   await page.goto("/admin/general");
   await expect(page.getByRole("heading", { name: "You don't have access to this" })).toBeVisible();
   await expect(page.getByLabel("Server name")).toHaveCount(0);
