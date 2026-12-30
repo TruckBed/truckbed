@@ -237,8 +237,10 @@ pub struct LoginLimiter {
 /// so no name someone types is ever counted as an account.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum LimitKey {
-    /// A typed name (or another key the server makes up), trimmed and without case.
-    Name(String),
+    /// The hash of a typed name (or of another key the server makes up), trimmed and without
+    /// case. A name of any length can be typed, and each is kept for the whole window: as a
+    /// hash they all take the same room, and two different ones never share a count.
+    Name([u8; 32]),
     /// An account, whichever of its names (username, email address) was typed.
     Account(i64),
     Address(IpAddr),
@@ -246,7 +248,7 @@ pub enum LimitKey {
 
 impl From<&str> for LimitKey {
     fn from(name: &str) -> Self {
-        Self::Name(name.trim().to_lowercase())
+        Self::Name(Sha256::digest(name.trim().to_lowercase()).into())
     }
 }
 
@@ -319,19 +321,28 @@ impl LoginLimiter {
         username: &str,
         ip: Option<IpAddr>,
     ) -> Result<Attempt<'_>, Duration> {
-        self.wait(|| self.try_attempt(username, ip)).await
+        let keys = Self::keys(username, ip);
+        let counted = self.wait(|| self.count(keys.clone())).await?;
+        Ok(Attempt {
+            limiter: self,
+            counted,
+        })
     }
 
     /// [`attempt`](Self::attempt) without the wait.
+    #[cfg(test)]
     fn try_attempt(&self, username: &str, ip: Option<IpAddr>) -> Result<Attempt<'_>, Refusal> {
-        let mut keys = vec![(LimitKey::from(username), true)];
-        if let Some(ip) = ip {
-            keys.push((LimitKey::Address(ip), false));
-        }
         Ok(Attempt {
             limiter: self,
-            counted: self.count(keys)?,
+            counted: self.count(Self::keys(username, ip))?,
         })
+    }
+
+    /// What an attempt is counted under from the start, each with whether a success clears it.
+    fn keys(username: &str, ip: Option<IpAddr>) -> Vec<(LimitKey, bool)> {
+        let name = (LimitKey::from(username), true);
+        let address = ip.map(|ip| (LimitKey::Address(ip), false));
+        std::iter::once(name).chain(address).collect()
     }
 
     /// Tries until the answer isn't [`Refusal::Busy`], once after each attempt that ends.
@@ -584,6 +595,30 @@ mod tests {
             let _ = limiter.try_attempt("carol", None).unwrap().failed();
         }
         assert!(limiter.try_attempt("carol", None).is_err());
+    }
+
+    /// A typed name of any length takes the room of a short one while it is counted, and is
+    /// still its own: whatever is far behind in it, and whatever its case or padding.
+    #[test]
+    fn a_long_name_is_counted_and_not_kept() {
+        let limiter = LoginLimiter::new(1, Duration::from_secs(60));
+        let long = "x".repeat(1 << 20);
+        for name in ["bob", &format!("{long}a")] {
+            assert!(limiter.try_attempt(name, None).unwrap().failed());
+        }
+        let kept: Vec<usize> = (limiter.state.lock().unwrap().keys())
+            .map(|key| match key {
+                LimitKey::Name(name) => name.len(),
+                other => panic!("only names were counted, not {other:?}"),
+            })
+            .collect();
+        assert_eq!(kept.len(), 2);
+        assert!(kept.iter().all(|bytes| *bytes <= 64), "{kept:?} bytes");
+
+        let again = format!(" {}A ", long.to_uppercase());
+        assert!(limiter.try_attempt(&again, None).is_err(), "the same name");
+        assert!(limiter.try_attempt(&format!("{long}b"), None).is_ok());
+        assert!(limiter.try_attempt(&long, None).is_ok());
     }
 
     /// Many threads at once get exactly the limit, and one of them starts the lock.
