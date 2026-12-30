@@ -63,7 +63,7 @@ TruckBed is for the owner who wants the last word on what their server does ([de
   - **End-to-end tests.** `dev/truckbed ui-e2e` runs the Playwright axe/layout sweep.
   - **Long lists** are virtualized.
   - **Size budgets** (`apps/ui/scripts/check-budget.mjs`) are [report-only](docs/decisions.md#size-budgets-are-report-only): read the numbers, but don't trade features or React Compiler memoization for them.
-  - **Initial chunk.** `Home`, `ProfileMenu`, `Toaster` and the Radix tooltip implementation are deferred with `lazy()` + `Suspense`. Don't statically import them from the app entry or shell.
+  - **Initial chunk.** `Home`, `ProfileMenu`, `Toaster` and the Radix tooltip implementation are deferred with `deferred()` (`src/components/Boundary.tsx`) + `Suspense`. Don't statically import them from the app entry or shell.
   - **Deferred pieces stay usable.** `Tooltip` and `AccountButton` render their control beside the deferred implementation, so the control stays one element when the code arrives, and the toast store retains early messages.
 - **Platforms:** the server targets Linux (x86_64 and aarch64) and its OCI image, nothing else ([decision](docs/decisions.md#linux-and-docker)). No `cfg` split by operating system; `cfg(target_os = "linux")` only where code reads Linux's own interfaces.
 - **Media in tests:** synthetic only (`dev/truckbed gen-media`). Never commit real media.
@@ -163,8 +163,9 @@ These add to the **UI** convention above.
 - **Lazy bundle check.** The UI lint runs `apps/ui/scripts/check-i18n-bundles.mjs`: a module naming a lazy-only key must import the bundle itself. A bundle reached through another module's imports doesn't count.
 - **Live regions.** A live region stays mounted (only its text changes), and never sits on a value that changes more than about once a second.
 - **Mutations.** Toasts, Undo and cache writes go in `useMutation`'s own callbacks (or after `mutateAsync`), not per-call `mutate` callbacks that die on unmount. Mutations that write the same resource share a `scope`, so they run in order.
+- **Changes across a sign-in.** A change the server refuses because the session ended is kept, and made once its account signs in again (`src/api/client.ts`). A request that is wrong or of no use minutes later takes `middleware: [neverHeld]`.
 - **Offline state.** Only a real network failure marks the server unreachable. A proxy's 502/503/504 is an HTTP error, not "offline".
-- **Code that loads later.** Every `lazy()` and dynamic `import()` has a failure path the viewer can recover from: a boundary for a component (DESIGN.md §9, page stopped), a handled rejection for anything else.
+- **Code that loads later.** Every deferred component and dynamic `import()` has a failure path the viewer can recover from: a boundary for a component (DESIGN.md §9, page stopped), a handled rejection for anything else. A component is deferred with `deferred()` (`src/components/Boundary.tsx`), not React's `lazy()`, which keeps a failed import for as long as the page is open.
 - **Writes from queries.** Data that decides a write (a resume position, a chosen folder) never comes from a stale or placeholder query: wait for the fresh answer (`isPlaceholderData`).
 - **Form dialogs** are mounted only while open (`{editing && <RoleDialog … />}`), so a reopened one starts clean.
 - **Demo visitors.** What a visitor is shown is decided by `shows()` in `src/lib/session.ts` alone. A control whose first step is a read the server hides from visitors asks for a need of its own there; one whose change is refused stays, and the API client's one toast says so (DESIGN.md §2.4, §6.8).
