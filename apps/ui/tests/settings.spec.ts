@@ -2,6 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { signIn, signInAs } from "./fixtures";
 import { saveBar } from "./settings";
 import { test } from "./test";
+import { unique } from "./unique";
 import { idle, settled } from "./wait";
 
 /**
@@ -258,11 +259,7 @@ test("Server and Activity live in the profile menu, not the sidebar", async ({ p
 test("subtitle color and edges save and show in the preview", async ({ page }, info) => {
   test.skip(info.project.name !== "lg", "what is saved: one tier");
   // An account of its own: other tests rewrite the viewers' preferences in parallel.
-  await signIn(page);
-  const username = `subtitles-${info.project.name}`;
-  const created = await page.request.post("/api/v1/users", { data: { username, password: process.env.E2E_PASSWORD } });
-  expect(created.ok() || created.status() === 409).toBeTruthy();
-  await signIn(page, username);
+  await signInAs(page, unique(info, "subtitles"));
   await page.goto("/settings/subtitles");
   const preview = page.getByText("This is how subtitles look.");
   await expect(preview).toHaveAttribute("data-color", "white");
@@ -273,7 +270,7 @@ test("subtitle color and edges save and show in the preview", async ({ page }, i
   await expect(preview).toHaveAttribute("data-edge", "raised");
   const prefs = async () => (await (await page.request.get("/api/v1/me/preferences")).json()) as { subtitleColor: string; subtitleEdge: string };
   await expect.poll(async () => `${(await prefs()).subtitleColor} ${(await prefs()).subtitleEdge}`).toBe("yellow raised");
-  // Back to the defaults for the other tests.
+  // And back to the defaults.
   await page.getByRole("radio", { name: "White" }).click();
   await page.getByRole("radio", { name: "Outline" }).click();
   await expect.poll(async () => `${(await prefs()).subtitleColor} ${(await prefs()).subtitleEdge}`).toBe("white outline");
@@ -281,11 +278,7 @@ test("subtitle color and edges save and show in the preview", async ({ page }, i
 
 test("quick preference changes are saved one after the other, and an earlier answer doesn't undo a later change", async ({ page }, info) => {
   test.skip(info.project.name !== "lg", "the order of the saves: one tier");
-  await signIn(page);
-  const username = `prefs-order-${info.project.name}`;
-  const created = await page.request.post("/api/v1/users", { data: { username, password: process.env.E2E_PASSWORD } });
-  expect(created.ok() || created.status() === 409).toBeTruthy();
-  await signIn(page, username);
+  await signInAs(page, unique(info, "prefs-order"));
   await page.goto("/settings/subtitles");
   const preview = page.getByText("This is how subtitles look.");
   await expect(preview).toHaveAttribute("data-edge", "outline");
@@ -336,7 +329,7 @@ test("quick preference changes are saved one after the other, and an earlier ans
 
 test("changing one preference keeps what was changed on another device meanwhile", async ({ page }, info) => {
   test.skip(info.project.name !== "lg", "what is saved: one tier");
-  await signInAs(page, `prefs-elsewhere-${info.project.name}-${info.repeatEachIndex}`);
+  await signInAs(page, unique(info, "prefs-elsewhere"));
   await page.goto("/settings/playback");
   const autoplay = page.getByRole("switch", { name: "Play the next episode automatically" });
   await expect(autoplay).toBeVisible();
