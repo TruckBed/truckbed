@@ -198,12 +198,29 @@ impl Entry {
 
 /// The `TRUCKBED__SECTION__KEY` environment variables, as a figment provider. figment reads
 /// each value as a number, a boolean, a list or text, whichever it looks like; a text
-/// setting takes the text whatever it looks like.
-struct Environment<'a>(&'a BTreeMap<&'static str, Entry>);
+/// setting takes the text whatever it looks like. The type of a setting in a reserved table
+/// (`TRUCKBED__PLUGIN__<ID>__<KEY>`) isn't known here, so all but a list is given as text: the
+/// table's owner reads numbers and booleans out of it, and no text can be read back out of a
+/// number (`007`).
+struct Environment<'a>(&'a SettingsRegistry);
 
 impl Environment<'_> {
     fn variables() -> Env {
         Env::prefixed(ENV_PREFIX).split(ENV_SEPARATOR)
+    }
+
+    /// Whether the setting at `path` takes the variable's text instead of what figment `read`.
+    fn takes_text(&self, path: &[&str], read: &figment::value::Value) -> bool {
+        use figment::value::Value as Read;
+        match path {
+            _ if matches!(read, Read::String(..)) => false,
+            [root, _, _] if self.0.reserved.contains(root) => !matches!(read, Read::Array(..)),
+            [section, field] => {
+                let entry = self.0.sections.get(section);
+                entry.is_some_and(|entry| is_text(&entry.schema, field))
+            }
+            _ => false,
+        }
     }
 }
 
@@ -218,22 +235,17 @@ impl figment::Provider for Environment<'_> {
         use figment::value::Value as Read;
         let mut data = Self::variables().data()?;
         for (key, text) in Self::variables().iter() {
-            let Some((section, field)) = key.as_str().split_once('.') else {
-                continue;
-            };
-            if !self
-                .0
-                .get(section)
-                .is_some_and(|entry| is_text(&entry.schema, field))
-            {
-                continue;
-            }
+            let path: Vec<&str> = key.as_str().split('.').collect();
             for sections in data.values_mut() {
-                if let Some(Read::Dict(_, fields)) = sections.get_mut(section)
-                    && let Some(value) = fields.get_mut(field)
-                    && !matches!(value, Read::String(..))
-                {
-                    *value = Read::from(text.trim());
+                let mut read = sections.get_mut(path[0]);
+                for part in &path[1..] {
+                    read = match read {
+                        Some(Read::Dict(_, fields)) => fields.get_mut(*part),
+                        _ => None,
+                    };
+                }
+                if let Some(read) = read.filter(|read| self.takes_text(&path, read)) {
+                    *read = Read::from(text.trim());
                 }
             }
         }
@@ -429,7 +441,7 @@ impl SettingsRegistry {
 
     /// The settings environment variables set.
     fn environment(&self) -> Known {
-        self.known(&Environment(&self.sections))
+        self.known(&Environment(self))
     }
 
     /// The environment variables that name a registered section and no setting of it.
@@ -582,7 +594,7 @@ impl SettingsRegistry {
             &self
                 .defaults()
                 .merge(Toml::string(&old_text))
-                .merge(Environment(&self.sections)),
+                .merge(Environment(self)),
         )?;
         for (key, values) in sections {
             if self.reserved.contains(key.as_str()) {
@@ -860,7 +872,7 @@ impl SettingsRegistry {
         name: &str,
     ) -> Result<Map<String, Value>, SettingsError> {
         let mut all: Map<String, Value> = Figment::from(Toml::string(text))
-            .merge(Environment(&self.sections))
+            .merge(Environment(self))
             .extract()
             .map_err(|e| with_position(load_error(root, None, e), text))?;
         let not_a_table = |table: &str, key: Option<&str>| SettingsError::Load {
@@ -2035,6 +2047,51 @@ mod tests {
                 let speed = json!({"speed": 2}).as_object().unwrap().clone();
                 let saved = both().save_section(&path, "extras", &speed).unwrap();
                 assert_eq!(saved.settings.get::<Demo>().name, name, "{value}");
+            }
+            Ok(())
+        });
+    }
+
+    /// Nothing here knows the type of a plugin's setting: the plugin host reads a number or a
+    /// boolean out of the text, and text that looks like one has to reach it as it is.
+    #[test]
+    fn a_reserved_table_gets_environment_values_as_text() {
+        Jail::expect_with(|jail| {
+            let path = jail.directory().join("truckbed.toml");
+            let mut reg = registry();
+            reg.reserve("plugin");
+            jail.create_file(
+                "truckbed.toml",
+                "[plugin.hook]\npin = \"file\"\ncount = 3\n",
+            )?;
+            for (value, read) in [
+                ("1984", json!("1984")),
+                ("007", json!("007")),
+                ("1.50", json!("1.50")),
+                ("-3", json!("-3")),
+                ("true", json!("true")),
+                ("{a=1}", json!("{a=1}")),
+                (" 12 ", json!("12")),
+                ("\"1984\"", json!("1984")),
+                ("plain, text", json!("plain, text")),
+                // A list setting can't be told from a text one, and only the list is read here.
+                ("[a, \"1\"]", json!(["a", "1"])),
+            ] {
+                jail.set_env("TRUCKBED__PLUGIN__HOOK__PIN", value);
+                let table = reg.table(Some(&path), "plugin", "hook").unwrap();
+                assert_eq!(table["pin"], read, "{value}");
+                assert_eq!(table["count"], 3, "the file's types stay");
+                // The check of a save and of an import sees the same.
+                let sees = |table: &Map<String, Value>| {
+                    assert_eq!(table["pin"], read, "{value}");
+                    Ok(())
+                };
+                let count = json!({"count": 3}).as_object().unwrap().clone();
+                reg.save_table(&path, "plugin", "hook", &count, &[], sees)
+                    .unwrap();
+                let sections = reg.read_import("[plugin.hook]\ncount = 3\n").unwrap();
+                reg.import(&path, &sections, &|_, _| false, &|_, table| sees(table))
+                    .unwrap();
             }
             Ok(())
         });

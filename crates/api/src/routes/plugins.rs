@@ -624,9 +624,17 @@ fn settings_view(
     schema: Option<Value>,
     saved: &Map<String, Value>,
 ) -> PluginSettingsView {
-    let error = settings::resolve(schema.as_ref(), saved).err();
+    let resolved = settings::resolve(schema.as_ref(), saved);
     let (schema, secrets) = plugin_schema(id, schema);
     let mut values = saved.clone();
+    // An environment variable's number is text in the table: shown as what the plugin gets.
+    if let Ok(resolved) = &resolved {
+        for (field, value) in &mut values {
+            if let Some(typed) = resolved.get(field) {
+                *value = typed.clone();
+            }
+        }
+    }
     for field in &secrets {
         if values
             .get(field)
@@ -646,7 +654,7 @@ fn settings_view(
             .into_iter()
             .filter_map(|k| k.strip_prefix(&prefix).map(str::to_owned))
             .collect(),
-        error,
+        error: resolved.err(),
     }
 }
 
@@ -1210,6 +1218,45 @@ mod tests {
                 serde_json::Value::String(name.as_str().into())
             );
         }
+    }
+
+    /// What an environment variable sets is text in a plugin's table. The view has the values
+    /// the plugin gets, a text that looks like a number among them.
+    #[test]
+    fn a_view_has_the_values_the_plugin_gets() {
+        let mut registry = truckbed_settings::SettingsRegistry::new();
+        registry.reserve(TABLE);
+        let admin = crate::state::SettingsAdmin {
+            registry: Arc::new(registry),
+            config_file: "/nonexistent/truckbed.toml".into(),
+            running: Value::Null,
+            write_lock: tokio::sync::Mutex::new(()),
+            account_policy: None,
+            playback_policy: None,
+            allow_plugin_scripts: None,
+        };
+        let schema = serde_json::json!({"type": "object", "properties": {
+            "pin": {"type": "string"},
+            "count": {"type": "integer", "maximum": 10},
+            "on": {"type": "boolean"},
+            "ratio": {"type": "number"},
+            "unset": {"type": "integer", "default": 3},
+        }});
+        let view = |saved: Value| {
+            let saved = saved.as_object().unwrap();
+            settings_view(&admin, "demo", Some(schema.clone()), saved)
+        };
+        let shown =
+            view(serde_json::json!({"pin": "007", "count": "7", "on": "true", "ratio": "1.5"}));
+        assert_eq!(shown.error, None);
+        assert_eq!(
+            shown.values,
+            serde_json::json!({"pin": "007", "count": 7, "on": true, "ratio": 1.5})
+        );
+        // One the plugin can't take is shown as it is, with why.
+        let shown = view(serde_json::json!({"count": "70"}));
+        assert_eq!(shown.values, serde_json::json!({"count": "70"}));
+        assert_eq!(shown.error.as_deref(), Some("`count` must be at most 10"));
     }
 
     #[test]
