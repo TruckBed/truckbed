@@ -24,7 +24,9 @@ test("the player's panels, menus and tooltips are as wide as designed", async ({
   await openPlayer(page, episode, { orResume: true });
   await expect.poll(async () => (await fakeLog(page)).loads.length).toBe(1);
   await showControls(page);
-  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  // Paused from the keyboard: a tooltip opens for the focus that follows a key, not a click.
+  await page.keyboard.press("k");
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
 
   const details = page.getByRole("button", { name: "Playback information" });
   await details.focus();
