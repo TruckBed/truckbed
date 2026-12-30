@@ -12294,15 +12294,6 @@ export interface operations {
                     "application/json": components["schemas"]["PluginSettingsView"];
                 };
             };
-            /** @description `invalid_settings`: the config file can't be read */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorBody"];
-                };
-            };
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -12320,6 +12311,15 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description `config_unreadable`: the server's config file is broken, and the `message` says where */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12403,6 +12403,15 @@ export interface operations {
             };
             /** @description Changed by someone else since it was loaded */
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description `config_unreadable`: the server's config file is broken, and the `message` says where */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

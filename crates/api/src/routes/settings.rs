@@ -204,7 +204,8 @@ pub(crate) fn secret_required(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, "secret_required", message)
 }
 
-fn invalid(e: truckbed_settings::SettingsError) -> ApiError {
+/// What is wrong with the settings a request sends: 400, unless the server couldn't write them.
+pub(super) fn invalid(e: truckbed_settings::SettingsError) -> ApiError {
     use truckbed_settings::SettingsError as E;
     match e {
         E::UnknownSection(_) => ApiError::not_found("settings section"),

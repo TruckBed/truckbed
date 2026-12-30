@@ -931,6 +931,48 @@ async fn a_dropped_settings_save_is_not_half_made() {
     .await;
 }
 
+/// A config file somebody broke while the server runs is the server's error on a plugin's
+/// settings page as on the server's own, and the answer says where without what is there.
+#[tokio::test]
+#[ignore = "needs TRUCKBED_TEST_PLUGINS (dev/truckbed check sets it)"]
+async fn a_broken_config_file_is_the_servers_error_on_a_plugins_page() {
+    let h = harness(true).await;
+    let admin = running_probe(&h).await;
+    let uri = "/api/v1/plugins/probe/settings";
+    for (broken, place) in [
+        (
+            "[plugin.probe]\ntoken = hunter2\n",
+            "it isn't valid TOML at line 2, column 9",
+        ),
+        (
+            "[plugin]\nprobe = \"hunter2\"\n",
+            "the value of `plugin.probe` can't be used",
+        ),
+        ("plugin = \"hunter2\"\n", "[plugin] can't be used"),
+    ] {
+        std::fs::write(&h.config_file, broken).unwrap();
+        for answer in [
+            h.get(uri, Some(&admin)).await,
+            h.put(uri, Some(&admin), json!({"count": 4})).await,
+        ] {
+            let body = answer.json_at(StatusCode::INTERNAL_SERVER_ERROR);
+            let message = format!("the server's config file is broken: {place}");
+            let unreadable = json!({"code": "config_unreadable", "message": message});
+            assert_eq!(body, unreadable, "{broken}");
+        }
+        let kept = std::fs::read_to_string(&h.config_file).unwrap();
+        assert_eq!(kept, broken);
+    }
+
+    // Mended, it is read again. A value the plugin can't take is still the request's fault.
+    std::fs::write(&h.config_file, "[plugin.probe]\ncount = 5\n").unwrap();
+    let view = h.get(uri, Some(&admin)).await.json_ok();
+    assert_eq!(view["values"], json!({"count": 5}));
+    let refused = h.put(uri, Some(&admin), json!({"count": 50})).await;
+    let refused = refused.json_at(StatusCode::BAD_REQUEST);
+    assert_eq!(refused["code"], "invalid_settings");
+}
+
 /// A plugin that provides neither routes nor UI is listed without any, and nothing answers
 /// below its `/http/`.
 #[tokio::test]

@@ -8265,16 +8265,6 @@
               }
             }
           },
-          "400": {
-            "description": "`invalid_settings`: the config file can't be read",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            }
-          },
           "401": {
             "content": {
               "application/json": {
@@ -8294,6 +8284,16 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`config_unreadable`: the server's config file is broken, and the `message` says where",
             "content": {
               "application/json": {
                 "schema": {
@@ -8407,6 +8407,16 @@
           },
           "412": {
             "description": "Changed by someone else since it was loaded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`config_unreadable`: the server's config file is broken, and the `message` says where",
             "content": {
               "application/json": {
                 "schema": {

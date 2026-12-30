@@ -20,7 +20,7 @@ use truckbed_plugin_host::{
 };
 use utoipa::ToSchema;
 
-use super::settings::{check_if_match, record_changes, reject_env_overrides};
+use super::settings::{check_if_match, invalid, read_config, record_changes, reject_env_overrides};
 use super::to_its_end;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Bytes, Json, Path};
@@ -650,14 +650,13 @@ fn settings_view(
     }
 }
 
+/// The plugin's table as saved; 500 `config_unreadable` when the config file is broken.
 async fn saved_table(s: &crate::state::SettingsAdmin, id: &str) -> ApiResult<Map<String, Value>> {
-    let registry = s.registry.clone();
-    let path = s.config_file.clone();
     let id = id.to_owned();
-    tokio::task::spawn_blocking(move || registry.table(Some(&path), TABLE, &id))
-        .await
-        .map_err(ApiError::internal)?
-        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "invalid_settings", e.to_string()))
+    read_config(s, move |registry, path| {
+        registry.table(Some(path), TABLE, &id)
+    })
+    .await
 }
 
 /// A plugin's settings: schema, saved values and what environment variables set.
@@ -665,10 +664,10 @@ async fn saved_table(s: &crate::state::SettingsAdmin, id: &str) -> ApiResult<Map
     params(("id" = String, Path, description = "Plugin id")),
     responses(
         (status = 200, body = PluginSettingsView),
-        (status = 400, description = "`invalid_settings`: the config file can't be read", body = truckbed_core::ApiErrorBody),
         (status = 401, body = truckbed_core::ApiErrorBody),
         (status = 403, body = truckbed_core::ApiErrorBody),
         (status = 404, body = truckbed_core::ApiErrorBody),
+        (status = 500, description = "`config_unreadable`: the server's config file is broken, and the `message` says where", body = truckbed_core::ApiErrorBody),
         (status = 503, description = "Plugins are turned off, or `settings_unavailable`", body = truckbed_core::ApiErrorBody),
     ))]
 pub async fn get_plugin_settings(
@@ -703,6 +702,7 @@ pub async fn get_plugin_settings(
         (status = 403, body = truckbed_core::ApiErrorBody),
         (status = 404, body = truckbed_core::ApiErrorBody),
         (status = 412, description = "Changed by someone else since it was loaded", body = truckbed_core::ApiErrorBody),
+        (status = 500, description = "`config_unreadable`: the server's config file is broken, and the `message` says where", body = truckbed_core::ApiErrorBody),
         (status = 503, description = "Plugins are turned off, or `settings_unavailable`", body = truckbed_core::ApiErrorBody),
     ))]
 pub async fn put_plugin_settings(
@@ -752,7 +752,7 @@ async fn save_settings(
     })
     .await
     .map_err(ApiError::internal)?
-    .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "invalid_settings", e.to_string()))?;
+    .map_err(invalid)?;
 
     // The settings audit log, like the server's own settings.
     let changes = table_changes(id, &secrets, &before, &after);
