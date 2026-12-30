@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { audit, openPlayer, setUp, signIn } from "./fixtures";
 import { test } from "./test";
+import { unique } from "./unique";
 import { settled } from "./wait";
 
 /**
@@ -187,7 +188,7 @@ test("the player outside the app's shell gets the same message when its code is 
 
 test("a player whose engine is gone after an update says so at once, with Reload", async ({ page }, info) => {
   test.skip(!["xs", "lg"].includes(info.project.name), "the message on a phone and on a wide screen");
-  const movie = await setUp(page, `recovery-engine-${info.project.name}`);
+  const movie = await setUp(page, unique(info, "recovery-engine"));
   // hls.js and its glue (src/player/hls.ts), asked for when a stream first needs them.
   const gone = await chunkGone(page, "hls");
   await openPlayer(page, movie, { orResume: true });
@@ -202,8 +203,10 @@ test("a player whose engine is gone after an update says so at once, with Reload
   await page.keyboard.press("Enter");
   await reloaded;
   await expect(page).toHaveURL(/\/play\/\d+/);
-  // Playing: the engine has the stream's length. (The first segment is a conversion, which a busy machine takes a while over.)
-  await expect.poll(async () => Number(await page.getByRole("slider", { name: "Seek" }).getAttribute("aria-valuemax")), { timeout: 15_000 }).toBeGreaterThan(19);
+  // The engine has the stream, by the element's own length: the scrub bar has the title's before the start is
+  // answered, and a page left then can't end what it started. (The first segment is a conversion, which a busy
+  // machine takes a while over.)
+  await expect.poll(() => page.evaluate(() => document.querySelector("video")?.duration ?? 0), { timeout: 15_000 }).toBeGreaterThan(19);
   await expect(message).toHaveCount(0);
   // The session ends with the page.
   await page.goto("/");
