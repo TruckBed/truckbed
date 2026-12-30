@@ -672,7 +672,7 @@ pub async fn master(
         (status = 404, body = truckbed_core::ApiErrorBody),
         (status = 412, description = "`precondition_failed`: the file isn't the version a condition in the headers asks for", body = truckbed_core::ApiErrorBody),
         (status = 416, description = "`range_not_satisfiable`: the range isn't in the file, or is more than one. `Content-Range` says the file's length", body = truckbed_core::ApiErrorBody),
-        (status = 503, description = "Not ready in time; retry", body = truckbed_core::ApiErrorBody),
+        (status = 503, description = "`Retry-After: 1`: not ready in time, ask again. `Retry-After: 30`: the server is converting all the videos it may, so this rendition is refused until one ends; go on in another", body = truckbed_core::ApiErrorBody),
     ))]
 pub async fn rendition_file(
     State(state): State<AppState>,

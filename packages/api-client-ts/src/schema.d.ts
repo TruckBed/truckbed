@@ -11078,7 +11078,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Not ready in time; retry */
+            /** @description `Retry-After: 1`: not ready in time, ask again. `Retry-After: 30`: the server is converting all the videos it may, so this rendition is refused until one ends; go on in another */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -107,13 +107,24 @@ impl IntoResponse for ApiError {
     }
 }
 
+/// `Retry-After` (seconds) when the server is converting all the videos it may. A player tells
+/// this answer from [`RETRY_LATE_SEGMENT_SECS`]'s by the wait alone: both are 503 `unavailable`.
+/// The web player gives a rendition up at once when the wait is longer than its own longest
+/// pause between two tries, and asks again otherwise (`refusedAsFull` in
+/// `apps/ui/src/player/decisions.ts`; `apps/ui/tests/player-logic.spec.ts` holds the two to it).
+const RETRY_WHEN_FULL_SECS: u64 = 30;
+/// `Retry-After` (seconds) when a segment wasn't ready in time: players ask for it again.
+const RETRY_LATE_SEGMENT_SECS: u64 = 1;
+
 impl From<truckbed_transcode::SessionError> for ApiError {
     fn from(e: truckbed_transcode::SessionError) -> Self {
         use truckbed_transcode::SessionError as E;
         match e {
             E::NotFound => ApiError::not_found("playback session"),
             E::NoSuchSegment => ApiError::not_found("segment"),
-            E::Busy(..) | E::UserBusy(_) => ApiError::unavailable(e.to_string(), 30),
+            E::Busy(..) | E::UserBusy(_) => {
+                ApiError::unavailable(e.to_string(), RETRY_WHEN_FULL_SECS)
+            }
             // Trying again later doesn't help: the owner turned conversion off.
             E::ConversionOff => ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -121,7 +132,7 @@ impl From<truckbed_transcode::SessionError> for ApiError {
                 e.to_string(),
             ),
             // Players retry segment requests that fail with 503.
-            E::Timeout => ApiError::unavailable(e.to_string(), 1),
+            E::Timeout => ApiError::unavailable(e.to_string(), RETRY_LATE_SEGMENT_SECS),
             E::Failed(_) => ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "transcode_failed",

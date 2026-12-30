@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { expect } from "@playwright/test";
 import { BRIDGE_VERSION, MIN_BRIDGE_VERSION, resolveBridge } from "../src/platform/bridge";
 import type { Player } from "../src/player/types";
@@ -5,7 +7,7 @@ import { chapterAt, chapterTickPositions, neighborChapterStartSec } from "../src
 import { MAX_SHOWN, queueMessages } from "../src/lib/playerMessages";
 import { shouldRetry } from "../src/lib/retry";
 import { clampOffset, formatOffset, MAX_OFFSET_MS, shiftSubtitleCues } from "../src/lib/subtitleOffset";
-import { bestLevelAtMost, canKeepPlaying, conversionBy, levelCap, offersCap, playbackState, reportIsNews, reportsAtStart } from "../src/player/decisions";
+import { bestLevelAtMost, canKeepPlaying, conversionBy, levelCap, offersCap, playbackState, refusedAsFull, reportIsNews, reportsAtStart } from "../src/player/decisions";
 import { STALL_LONG_MS, STALL_WINDOW_MS, StallWatch } from "../src/player/stalls";
 import { test } from "./test";
 
@@ -291,4 +293,19 @@ test("messages to the viewer queue once each, in the order they were sent, up to
   const kept = queueMessages([], many);
   expect(kept).toHaveLength(MAX_SHOWN);
   expect(kept[0]!.id).toBe(4);
+});
+
+test("a full server and a late segment are told apart by the waits the server asks for", async ({}, info) => {
+  // Both are 503 `unavailable`: only `Retry-After` differs, and the server's two values are these.
+  const source = await readFile(path.join(info.project.testDir, "../../..", "crates/api/src/error.rs"), "utf8");
+  const seconds = (name: string) => {
+    const found = new RegExp(`const ${name}: u64 = (\\d+);`).exec(source);
+    expect(found, `${name} in crates/api/src/error.rs`).not.toBeNull();
+    return found![1]!;
+  };
+  expect(refusedAsFull(503, seconds("RETRY_WHEN_FULL_SECS")), "full: the rendition is given up").toBe(true);
+  expect(refusedAsFull(503, seconds("RETRY_LATE_SEGMENT_SECS")), "late: the segment is asked for again").toBe(false);
+  // Without the header, or with another status, hls.js's own tries stand.
+  expect(refusedAsFull(503, null)).toBe(false);
+  expect(refusedAsFull(500, seconds("RETRY_WHEN_FULL_SECS"))).toBe(false);
 });
