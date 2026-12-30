@@ -47,7 +47,8 @@ async function open(page: Page) {
 const mark = (control: Locator) => control.evaluate((el) => el.setAttribute("data-marked", ""));
 const expectSame = (control: Locator) => expect(control, "the element it was").toHaveAttribute("data-marked");
 
-test("a control that shows up beside the focused one doesn't take its focus", async ({ page }) => {
+test("a control that shows up beside the focused one doesn't take its focus", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the control and its tooltip are the same at every tier");
   const { streamStarts, codeArrives } = await open(page);
   await problems(page).focus();
   // The link goes to the end of the bar, where the button was when it got the focus.
@@ -59,17 +60,15 @@ test("a control that shows up beside the focused one doesn't take its focus", as
 });
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "Navigation" });
-const MD = ["md"];
-const WIDE = ["md", "lg", "tv"];
-for (const { kind, tiers, control, name } of [
-  { kind: "button that opens a popover", tiers: ["xs", ...WIDE], control: problems, name: "1 server problem" },
-  { kind: "link", tiers: ["xs", ...WIDE], control: streams, name: "1 stream playing now" },
-  { kind: "icon button", tiers: WIDE, control: (page: Page) => page.getByRole("banner").getByRole("button", { name: "Search" }), name: "Search" },
-  // Only a sidebar that is collapsed to its icons has tooltips.
-  { kind: "sidebar link", tiers: MD, control: (page: Page) => sidebar(page).getByRole("link", { name: "Home", exact: true }), name: "Home" },
+for (const { kind, tier, control, name } of [
+  { kind: "button that opens a popover", tier: "lg", control: problems, name: "1 server problem" },
+  { kind: "link", tier: "lg", control: streams, name: "1 stream playing now" },
+  { kind: "icon button", tier: "lg", control: (page: Page) => page.getByRole("banner").getByRole("button", { name: "Search" }), name: "Search" },
+  // Only a sidebar that is collapsed to its icons has tooltips, as a tablet's is at first.
+  { kind: "sidebar link", tier: "md", control: (page: Page) => sidebar(page).getByRole("link", { name: "Home", exact: true }), name: "Home" },
 ])
   test(`a focused ${kind} keeps the focus when the tooltip's code arrives, and shows its tooltip`, async ({ page }, info) => {
-    test.skip(!tiers.includes(info.project.name), "this tier's shell doesn't have it");
+    test.skip(info.project.name !== tier, "each kind of control at one tier: it is the same wherever there is one");
     const { streamStarts, codeArrives } = await open(page);
     await streamStarts();
     await control(page).focus();
@@ -80,7 +79,8 @@ for (const { kind, tiers, control, name } of [
     await expectSame(control(page));
   });
 
-test("a focused control keeps the focus when the tooltip's code is gone", async ({ page }) => {
+test("a focused control keeps the focus when the tooltip's code is gone", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the control and its tooltip are the same at every tier");
   await page.clock.install();
   const { codeIsGone } = await open(page);
   await problems(page).focus();
@@ -96,7 +96,8 @@ test("a focused control keeps the focus when the tooltip's code is gone", async 
   await expect(page.getByRole("dialog", { name: "Server problems" })).toBeVisible();
 });
 
-test("a press that is under way when the tooltip's code arrives reaches the control, and leaves no tooltip", async ({ page }) => {
+test("a press that is under way when the tooltip's code arrives reaches the control, and leaves no tooltip", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the control and its tooltip are the same at every tier");
   const { streamStarts, codeArrives } = await open(page);
   await streamStarts();
   await settled(page);

@@ -83,7 +83,7 @@ test("without results, with a failed search and with a failed pick it fits and p
 });
 
 test("while the first search runs, rows in the shape of the entries stand in for them", async ({ page }, info) => {
-  test.skip(!["xs", "lg"].includes(info.project.name), "posters have the phone's size and the wider screens'");
+  test.skip(!["xs", "lg"].includes(info.project.name), "a poster's size on a phone and on a desktop");
   let release = () => {};
   const until = new Promise<void>((resolve) => (release = resolve));
   const { dialog } = await openMovie(page, { search: () => until.then(() => found([MATRIX])) });

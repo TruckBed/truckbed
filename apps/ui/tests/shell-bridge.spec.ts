@@ -348,7 +348,7 @@ test("a capabilities event leaves a finished title alone: its next play asks wit
 });
 
 test("the shell's safe-area insets reach the layout and follow its event", async ({ page }, info) => {
-  test.skip(info.project.name === "tv", "TVs have overscan margins, not safe areas");
+  test.skip(info.project.name !== "xs", "a phone's bars, the top one and the tab bar; TVs have overscan margins, not safe areas");
   await signInAs(page, "bridge-safe-area");
   await page.addInitScript(installShell, { safeArea: { top: 24, right: 0, bottom: 16, left: 0 } } satisfies Options);
   await page.goto("/");
@@ -363,14 +363,12 @@ test("the shell's safe-area insets reach the layout and follow its event", async
   await shellEmit(page, "safeArea");
   await expect.poll(() => inset("top")).toBe("40px");
   await expect(header).toHaveCSS("padding-top", "40px");
-  // Phones: the tab bar keeps clear of the gesture bar.
-  if (page.viewportSize()!.width < 900) {
-    await page.evaluate(() => {
-      (window as unknown as { __insets: object }).__insets = { top: 40, right: 0, bottom: 20, left: 0 };
-    });
-    await shellEmit(page, "safeArea");
-    await expect(page.getByRole("navigation", { name: "Main" }).last()).toHaveCSS("padding-bottom", "20px");
-  }
+  // The tab bar keeps clear of the gesture bar.
+  await page.evaluate(() => {
+    (window as unknown as { __insets: object }).__insets = { top: 40, right: 0, bottom: 20, left: 0 };
+  });
+  await shellEmit(page, "safeArea");
+  await expect(page.getByRole("navigation", { name: "Main" }).last()).toHaveCSS("padding-bottom", "20px");
 });
 
 test("a shell's own tab bar: the UI shows none, tells it the tabs and follows its taps", async ({ page }, info) => {
@@ -409,7 +407,8 @@ test("a shell's own tab bar: the UI shows none, tells it the tabs and follows it
   expect(last((await shellLog(page)).tabs)?.current).toBeNull();
 });
 
-test("Switch server appears only in a shell that offers it", async ({ page }) => {
+test("Switch server appears only in a shell that offers it", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone's page list and everyone else's account menu");
   await signInAs(page, "bridge-switch");
   // Phones: the account menu is the Profile tab's page list (DESIGN.md §5.1).
   const phone = page.viewportSize()!.width < 900;

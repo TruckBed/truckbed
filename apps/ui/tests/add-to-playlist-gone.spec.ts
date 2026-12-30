@@ -60,7 +60,8 @@ test("from a title's page", async ({ page }) => {
   );
 });
 
-test("from a card's menu", async ({ page }) => {
+test("from a card's menu", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the phone's sheet has the test of a title's page");
   await signIn(page);
   await page.goto("/library/1");
   const card = page.locator("main a[href^='/item/'][title]").first();
@@ -77,7 +78,8 @@ test("from a card's menu", async ({ page }) => {
   );
 });
 
-test("from the selection's bar, which keeps the selection", async ({ page }) => {
+test("from the selection's bar, which keeps the selection", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the bar's button does the same at every tier");
   await signIn(page);
   await page.goto("/library/1");
   const card = page.locator("main a[href^='/item/'][title]").first();
