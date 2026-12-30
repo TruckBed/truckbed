@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { Suspense, useEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import { isApiError, setMfaSetupRequiredHandler, setReadOnlyHandler, setUnauthorizedHandler } from "@/api/client";
@@ -7,7 +7,7 @@ import { useUiExtensions } from "@/api/extensions";
 import { keys } from "@/api/keys";
 import { useAppearance, useMe, useSetupStatus } from "@/api/queries";
 import { AppShell } from "@/components/AppShell";
-import { Optional } from "@/components/Boundary";
+import { deferred, Optional } from "@/components/Boundary";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Delayed } from "@/components/Skeleton";
 import { ErrorState, NotFound, PermissionDenied, TopProgress } from "@/components/States";
@@ -25,26 +25,26 @@ import s from "./App.module.css";
 // The shell and auth screens are in the initial bundle; every route is its own chunk.
 // Toast UI (Radix Toast) also loads after first paint; the toast store keeps early messages.
 // (JS budget, scripts/check-budget.mjs).
-const Toaster = lazy(() => import("@/components/Toast").then((m) => ({ default: m.Toaster })));
-const Home = lazy(() => import("./routes/Home").then((m) => ({ default: m.Home })));
-const Setup = lazy(() => import("./routes/Setup"));
-const Search = lazy(() => import("./routes/Search"));
-const Libraries = lazy(() => import("./routes/Libraries"));
-const Library = lazy(() => import("./routes/Library"));
-const Item = lazy(() => import("./routes/Item"));
-const Playlists = lazy(() => import("./routes/Playlists"));
-const Playlist = lazy(() => import("./routes/Playlist"));
-const PluginPage = lazy(() => import("./routes/PluginPage"));
-const Player = lazy(() => import("./routes/Player"));
-const MySettings = lazy(() => import("./routes/settings/MySettings"));
-const ServerSettings = lazy(() => import("./routes/settings/ServerSettings"));
+const Toaster = deferred(async () => ({ default: (await import("@/components/Toast")).Toaster }));
+const Home = deferred(async () => ({ default: (await import("./routes/Home")).Home }));
+const Setup = deferred(() => import("./routes/Setup"));
+const Search = deferred(() => import("./routes/Search"));
+const Libraries = deferred(() => import("./routes/Libraries"));
+const Library = deferred(() => import("./routes/Library"));
+const Item = deferred(() => import("./routes/Item"));
+const Playlists = deferred(() => import("./routes/Playlists"));
+const Playlist = deferred(() => import("./routes/Playlist"));
+const PluginPage = deferred(() => import("./routes/PluginPage"));
+const Player = deferred(() => import("./routes/Player"));
+const MySettings = deferred(() => import("./routes/settings/MySettings"));
+const ServerSettings = deferred(() => import("./routes/settings/ServerSettings"));
 // Signed-out pages besides sign-in (DESIGN.md §11.1): each its own small chunk.
-const Signup = lazy(() => import("./routes/auth/Signup"));
-const ForgotPassword = lazy(() => import("./routes/auth/ForgotPassword"));
-const ResetPassword = lazy(() => import("./routes/auth/ResetPassword"));
-const VerifyEmail = lazy(() => import("./routes/auth/VerifyEmail"));
-const QuickConnect = lazy(() => import("./routes/auth/QuickConnect"));
-const ForcedSetup = lazy(() => import("./routes/settings/ForcedSetup"));
+const Signup = deferred(() => import("./routes/auth/Signup"));
+const ForgotPassword = deferred(() => import("./routes/auth/ForgotPassword"));
+const ResetPassword = deferred(() => import("./routes/auth/ResetPassword"));
+const VerifyEmail = deferred(() => import("./routes/auth/VerifyEmail"));
+const QuickConnect = deferred(() => import("./routes/auth/QuickConnect"));
+const ForcedSetup = deferred(() => import("./routes/settings/ForcedSetup"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
