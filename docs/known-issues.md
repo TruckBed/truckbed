@@ -57,6 +57,7 @@ Plans and status are in [`roadmap.md`](roadmap.md).
 - **TB-054** (`crates/server/src/main.rs`). The server runs on the first thread the system gives it. A debug build needs more than 1 MiB of stack to build the API's router, so it aborts where `ulimit -s` is 1024; the usual 8192 is enough. Nothing sets the size or says so at startup.
 - **TB-056** (`apps/ui/tests/recovery.spec.ts`). On a hosted runner a playback outlived its test once: the account `recovery-engine-tv` still held one after the tier phase, and `demo.alone.spec.ts` counted three playbacks for two. The test is inferred from the account's name; the cause isn't known.
 - **TB-057** (`apps/ui/tests/settings.spec.ts`). Unconfirmed: in "non-admins have no Server area" the line that no "Server settings" link shows can't fail, since it looks on `/settings/display`, where no account has that link.
+- **TB-058** (`crates/server/tests/cli.rs`). `every_request_shape_plays_from_what_prepare_made` doesn't notice a lower rendition that the store lacks for some request shapes and holds for others: those playbacks offer one quality less. A missing top rendition fails it, and so does a folder no shape reaches.
 
 **Tooling to consider**
 - `cargo-machete` in the check, so an unused crate dependency fails it instead of waiting for a review (knip already does this for the UI). It needs the tool in `dev/Dockerfile`.

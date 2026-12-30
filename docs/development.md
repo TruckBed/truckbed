@@ -87,7 +87,7 @@ Steps 16 to 18 are the `browser` half and steps 8 and 10 are in both; the others
 
 A check that passes, a half or `check docs` included, ends by [pruning](#build-folders) its build folder.
 
-**Room and time,** roughly, on Linux x86_64: the dev image takes 4 GB, and a check fills 13 GB in `dev/state/target`, 2.2 GB of crates and test browsers and 0.4 GB of `node_modules`. It takes about 20 minutes with earlier build output and `CARGO_BUILD_JOBS=4`; the first one takes longer. `dev/truckbed` passes that variable into the container.
+**Room and time,** roughly, on Linux x86_64: the dev image takes 4 GB, and a check fills 13 GB in `dev/state/target`, 2.2 GB of crates and test browsers and 0.4 GB of `node_modules`. It takes 10 to 12 minutes with earlier build output and `CARGO_BUILD_JOBS=4`; the first one takes longer. `dev/truckbed` passes that variable into the container.
 
 ## Tests
 
