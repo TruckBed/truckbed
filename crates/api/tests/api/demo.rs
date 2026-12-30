@@ -23,10 +23,11 @@ use truckbed_settings::{Settings, SettingsRegistry, SettingsSection};
 use crate::accounts::confirmed_address;
 use crate::caps::together;
 use crate::common::{
-    ADMIN_PASSWORD, Harness, Resp, direct, movie, next_frame, open_events, read_until, series,
-    start, user, with_files, with_live_accounts,
+    ADMIN_PASSWORD, Harness, Resp, direct, hang_up_after, movie, next_frame, open_events,
+    read_until, series, start, user, with_files, with_live_accounts,
 };
 use crate::contract::{OPERATIONS, example, wrong};
+use crate::hang_ups::heard;
 use crate::notifications::drain;
 
 const ENTER: &str = "/api/v1/auth/demo";
@@ -888,6 +889,29 @@ async fn one_more_than_fit_takes_the_place_of_the_visitor_idle_longest() {
         .unwrap();
     let fifth = demo::enter(&h.state, &THREE).await.unwrap().id;
     assert_eq!(visitors(&h).await, [ids[0], fourth, fifth]);
+}
+
+/// A visitor who goes away while the server makes room for them: the one whose place it was
+/// ends whole all the same.
+#[tokio::test]
+async fn a_replaced_visitor_ends_whole_when_the_new_one_goes_away() {
+    let (h, _) = a_demo().await;
+    let (_, film) = movie(&h, "Film").await;
+    let (first, token) = visitor(&h).await;
+    start(&h, &token, film, None).await;
+    idle_for(&h, first, Duration::from_secs(70)).await;
+    let mut bus = h.state.bus.subscribe();
+    let one = Limits {
+        visitors: 1,
+        ..THREE
+    };
+    let enter = async {
+        let entered = demo::enter(&h.state, &one).await;
+        panic!("it answered: {}", entered.is_ok())
+    };
+    hang_up_after(&h, "DELETE ON users", enter).await;
+    heard(&mut bus, &Event::UserDeleted { user_id: first }).await;
+    assert!(h.state.playbacks.list().is_empty());
 }
 
 /// Entries at the same moment: exactly as many as there is room for. A count followed by an

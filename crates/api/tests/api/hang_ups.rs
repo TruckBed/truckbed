@@ -4,9 +4,13 @@
 use std::time::Duration;
 
 use serde_json::json;
+use truckbed_core::events::Event;
+use truckbed_events::Receiver;
 
 use crate::accounts::{self, harness, link_token, next_mails};
 use crate::common::{Harness, PASSWORD, hang_up_after, user, wait_for};
+use crate::notifications::drain;
+use crate::revocation::{is_unauthorized, token_url};
 
 const LIMIT: Duration = Duration::from_secs(5);
 const NEW_PASSWORD: &str = "another password 1";
@@ -78,4 +82,41 @@ async fn an_account_given_a_password_or_disabled_is_signed_out() {
         sign_ins_left(&h, &admin, id, 0).await;
     }
     sign_in(&h, "sam", NEW_PASSWORD).await;
+}
+
+/// Waits until the bus has had this event.
+pub async fn heard(bus: &mut Receiver, event: &Event) {
+    let mut seen = Vec::new();
+    wait_for("an event", LIMIT, async || {
+        seen.extend(drain(bus));
+        match seen.contains(event) {
+            true => Ok(()),
+            false => Err(format!("{seen:?}, no {event:?}")),
+        }
+    })
+    .await;
+}
+
+/// A deleted account's id can go to the next account made (SQLite gives the highest one out
+/// again), so what it plays ends with it, and whoever shows it hears that it is gone.
+#[tokio::test]
+async fn a_deleted_account_ends_with_what_it_plays() {
+    let h = Harness::new().await;
+    let admin = h.admin().await;
+    let (viewer, url) = token_url(&h, &admin).await;
+    let mut bus = h.state.bus.subscribe();
+    let delete = format!("/api/v1/users/{viewer}");
+    hang_up_after(&h, "DELETE ON users", h.delete(&delete, Some(&admin))).await;
+    wait_for("the account's playback to end", LIMIT, async || {
+        match h.state.playbacks.list().len() {
+            0 => Ok(()),
+            n => Err(format!("{n} still running")),
+        }
+    })
+    .await;
+    heard(&mut bus, &Event::UserDeleted { user_id: viewer }).await;
+
+    let (next, _) = user(&h, &admin, "next", json!({})).await;
+    assert_eq!(next, viewer, "the next account has the deleted one's id");
+    is_unauthorized(&h, &url, "the id is another account's").await;
 }

@@ -269,6 +269,18 @@ pub enum Pending {
     },
 }
 
+impl Pending {
+    /// The account the step is about, once it is known.
+    fn account(&self) -> Option<i64> {
+        match self {
+            Self::Mfa { user_id, .. } | Self::PasskeyRegistration { user_id, .. } => Some(*user_id),
+            Self::QuickConnect { approved_by, .. } => *approved_by,
+            // The passkey says whose it is, or the challenge the step belongs to does.
+            Self::PasskeyDiscoverable { .. } | Self::PasskeySecondStep { .. } => None,
+        }
+    }
+}
+
 /// Short-lived sign-in state, in memory: a restart just means starting the step again.
 /// Entries are keyed by an unguessable token and expire.
 #[derive(Default)]
@@ -338,6 +350,13 @@ impl PendingSteps {
             .values_mut()
             .find(|(pending, expires)| *expires > now && matches(pending))
             .map(|(pending, _)| f(pending))
+    }
+
+    /// Drops the steps of an account that goes. Its id can go to the next account made, and a
+    /// device whose code it approved would sign in as that one.
+    pub fn end_of(&self, user_id: i64) {
+        let mut entries = self.entries.lock().expect("pending lock");
+        entries.retain(|_, (pending, _)| pending.account() != Some(user_id));
     }
 }
 
@@ -464,6 +483,37 @@ mod tests {
             .expect("asking for a step that ran out never came back");
         assert!(!held, "ran out");
         assert!(steps.insert(mfa(), Duration::from_secs(60)).is_some());
+    }
+
+    #[test]
+    fn an_account_that_goes_takes_its_steps_along() {
+        let steps = PendingSteps::default();
+        let insert = |step| steps.insert(step, Duration::from_secs(60)).unwrap();
+        let challenge = |user_id| Pending::Mfa {
+            user_id,
+            device: "d".into(),
+            client: "c".into(),
+            failures: 0,
+        };
+        let code = |approved_by| Pending::QuickConnect {
+            code: "ABCDEF".into(),
+            device: "d".into(),
+            client: "c".into(),
+            approved_by,
+        };
+        let its = [insert(challenge(1)), insert(code(Some(1)))];
+        let others = [
+            insert(challenge(2)),
+            insert(code(Some(2))),
+            insert(code(None)),
+        ];
+        steps.end_of(1);
+        assert!(its.iter().all(|token| steps.with(token, |_| ()).is_none()));
+        assert!(
+            others
+                .iter()
+                .all(|token| steps.with(token, |_| ()).is_some())
+        );
     }
 
     #[test]

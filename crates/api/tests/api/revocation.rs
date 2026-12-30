@@ -11,7 +11,7 @@ use crate::direct_play::{CONTENT, film_on_disk};
 
 /// A viewer playing a film as it is with a stream token. Returns the viewer's id and the file
 /// URL that carries the token, checked to serve the file.
-async fn token_url(h: &Harness, admin: &str) -> (i64, String) {
+pub async fn token_url(h: &Harness, admin: &str) -> (i64, String) {
     let (item, _) = film_on_disk(h, "Film").await;
     let (viewer, session) = user(h, admin, "viewer", json!({})).await;
     let mut body = direct();
@@ -36,7 +36,7 @@ async fn serves_the_file(h: &Harness, url: &str, when: &str) {
     assert_eq!(file.body, CONTENT, "{when}");
 }
 
-async fn is_unauthorized(h: &Harness, url: &str, when: &str) {
+pub async fn is_unauthorized(h: &Harness, url: &str, when: &str) {
     let r = h.get(url, None).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{when}: {}", r.text());
     assert_eq!(r.json()["code"], "unauthorized", "{when}");

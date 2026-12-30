@@ -192,6 +192,16 @@ impl AppState {
         }
     }
 
+    /// Ends what the server keeps in memory by the id of an account that goes: its playbacks,
+    /// and with them their stream tokens, and its sign-in steps. SQLite gives the highest id
+    /// out again, so the next account made can get this one. Live feeds end by themselves: they
+    /// look at the account again when they hear that it changed, and every few seconds. What the
+    /// throttles counted for the account stays until its window ends.
+    pub(crate) async fn end_account(&self, user_id: i64) {
+        self.accounts.pending.end_of(user_id);
+        crate::playbacks::end_of(self, user_id).await;
+    }
+
     /// Whether approved plugin scripts may be loaded (`plugins.allow_scripts`).
     pub fn plugin_scripts_allowed(&self) -> bool {
         self.allow_plugin_scripts

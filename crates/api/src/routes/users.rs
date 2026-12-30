@@ -298,12 +298,15 @@ pub async fn delete_user(
     if id == actor.user.id {
         return Err(ApiError::conflict("you can't delete your own account"));
     }
-    if !users::delete_as(&state.db, id, actor.user.permissions).await? {
-        return Err(ApiError::not_found("user"));
-    }
-    crate::playbacks::end_of(&state, id).await;
-    state.bus.publish(Event::UserDeleted { user_id: id });
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        if !users::delete_as(&state.db, id, actor.user.permissions).await? {
+            return Err(ApiError::not_found("user"));
+        }
+        state.end_account(id).await;
+        state.bus.publish(Event::UserDeleted { user_id: id });
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 fn links_unavailable() -> ApiError {
