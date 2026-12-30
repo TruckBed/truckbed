@@ -856,7 +856,9 @@ function PlayerView({ item, onBack, initialPreferences }: { item: ItemDetail; on
     setIdle(true);
   };
   const hideWhenIdle = useEffectEvent(hideControls);
+  // Over an error the top bar stays (DESIGN.md §8), also one that comes while the controls are hidden.
   const failed = failure !== null;
+  if (failed && idle) setIdle(false);
   // The 3 s also start when the controls appear, when a press held on one ends, when a menu closes
   // or an error is gone, and at every `play`: while paused or starting up there is nothing to hide
   // them for.
