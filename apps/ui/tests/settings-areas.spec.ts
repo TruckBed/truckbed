@@ -1,7 +1,8 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import type { SettingsArea } from "../src/lib/session";
 import { audit, signIn } from "./fixtures";
 import { Admin, forbidden, noAccess, openAccountPlaces, place, serverNav, unique } from "./roles";
-import { type Area, CASES, FINDS, holdsArea, PAGE_IDS, type PageId, PAGES } from "./settings-areas";
+import { CASES, FINDS, holdsArea, PAGE_IDS, type PageId, PAGES } from "./settings-areas";
 import { test } from "./test";
 import { idle, settled } from "./wait";
 
@@ -39,7 +40,7 @@ for (const { name, areas, permissions = [], pages } of CASES.filter((c) => c.inA
   test(`${name}: the Server area shows what the role holds, and nothing else`, async ({ page }, info) => {
     test.skip(info.project.name !== "lg", "what the role opens: one tier (a phone's way in has its own test)");
     test.setTimeout(120_000);
-    const holds = (area: Area | "any") => holdsArea(areas, area);
+    const holds = (area: SettingsArea | "any") => holdsArea(areas, area);
     const admin = await Admin.open();
     try {
       const role = await admin.role({ name: unique(info, "Areas"), permissions: [...permissions], settingsAreas: [...areas] });
@@ -111,7 +112,7 @@ for (const { name, areas, permissions = [], pages } of CASES.filter((c) => c.inA
 }
 
 /** Signs in as a new account whose role holds just these areas. */
-async function signInHolding(admin: Admin, page: Page, base: string, settingsAreas: Area[], permissions: string[] = []) {
+async function signInHolding(admin: Admin, page: Page, base: string, settingsAreas: SettingsArea[], permissions: string[] = []) {
   const role = await admin.role({ name: base, settingsAreas, permissions });
   const user = await admin.user(base.toLowerCase(), role.id);
   await signIn(page, user.username);
@@ -146,7 +147,7 @@ test("on a phone, My settings leads to the Server area's page list, for a role t
     await page.goto("/admin");
     await expect(noAccess(page)).toBeVisible();
 
-    const roles: { base: string; areas: Area[]; permissions: string[]; pages: string[] }[] = [
+    const roles: { base: string; areas: SettingsArea[]; permissions: string[]; pages: string[] }[] = [
       { base: "Mailer", areas: ["email"], permissions: [], pages: ["Users", "About"] },
       { base: "Librarian", areas: [], permissions: ["manage_libraries"], pages: ["Libraries", "Activity"] },
     ];
@@ -336,7 +337,7 @@ test("an open Server page follows a change of the role's areas without a reload"
     await expect(page.getByLabel("Mail server")).toBeVisible();
     expect((await stream).status(), "the live event stream").toBe(200);
     await settled(page);
-    const areas = async (settingsAreas: Area[]) => expect((await admin.api.patch(`/api/v1/roles/${role.id}`, { data: { settingsAreas } })).status(), "change the role").toBe(200);
+    const areas = async (settingsAreas: SettingsArea[]) => expect((await admin.api.patch(`/api/v1/roles/${role.id}`, { data: { settingsAreas } })).status(), "change the role").toBe(200);
     // On the same page: from one of its two parts to the other.
     await areas(["sign_in"]);
     await expect(page.getByRole("switch", { name: "Anyone can create an account" })).toBeVisible({ timeout: 20_000 });
