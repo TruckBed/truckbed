@@ -301,7 +301,8 @@ test("a new email address asks for the current password", async ({ page }, info)
   expect(sent[sent.length - 1]).toEqual({ email: "new@example.test", currentPassword: PASSWORD });
 });
 
-test("sign-up says at its field what another account has", async ({ page }) => {
+test("sign-up says at its field what another account has", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the form says: one tier");
   await page.route("**/api/v1/auth/options", (route) =>
     route.fulfill({ json: { openSignup: true, verifyEmail: false, passwordReset: false, quickConnect: true, emailLinks: true } }),
   );
@@ -323,7 +324,8 @@ test("sign-up says at its field what another account has", async ({ page }) => {
   await expect(username).not.toHaveAttribute("aria-invalid", "true");
 });
 
-test("sign-up says whether the confirmation link was sent", async ({ page }) => {
+test("sign-up says whether the confirmation link was sent", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the page says: one tier");
   await page.route("**/api/v1/auth/options", (route) =>
     route.fulfill({ json: { openSignup: true, verifyEmail: true, passwordReset: false, quickConnect: true, emailLinks: true } }),
   );

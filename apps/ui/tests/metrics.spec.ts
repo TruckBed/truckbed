@@ -98,6 +98,7 @@ const sections = (page: Page) =>
     .evaluateAll((all) => all.map((el) => document.getElementById(el.getAttribute("aria-labelledby") ?? "")?.textContent));
 
 test("one graph per measurement, each with its figures as text, and the range in the URL", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone's one column of graphs, and the grid every other size has");
   await signIn(page);
   const asked = await answer(page, () => report());
   await page.goto("/admin/activity");
@@ -140,7 +141,8 @@ test("one graph per measurement, each with its figures as text, and the range in
   await expect(page.getByRole("combobox", { name: "Time range" })).toHaveText("Last 7 days");
 });
 
-test("a graph steps through its points from the keyboard", async ({ page }) => {
+test("a graph steps through its points from the keyboard", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "arrow keys: a keyboard's and a remote's");
   await signIn(page);
   await answer(page, () => report());
   await page.goto("/admin/activity");
@@ -166,7 +168,8 @@ test("a graph steps through its points from the keyboard", async ({ page }) => {
   await expect(figure).toContainText("Now 50%");
 });
 
-test("without a card the page says why, and nothing measured says so", async ({ page }) => {
+test("without a card the page says why, and nothing measured says so", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the section says: one tier");
   await signIn(page);
   let current = report({ sources: { cpu: true, memory: true, memoryLimit: false, gpu: null, gpuUnavailable: "intel" } });
   await answer(page, () => current);
@@ -191,6 +194,7 @@ test("without a card the page says why, and nothing measured says so", async ({ 
 });
 
 test("the real server's figures come out as graphs", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the server measured: one tier");
   await signIn(page);
   // The e2e server samples every 10 s from the moment it starts.
   await expect
@@ -216,7 +220,8 @@ test("the real server's figures come out as graphs", async ({ page }, info) => {
   await page.screenshot({ path: `${SHOTS}/pw-${info.project.name}-admin-activity-metrics.png`, fullPage: true });
 });
 
-test("another range leaves the page where it is", async ({ page }) => {
+test("another range leaves the page where it is", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the graphs stay while others load: one tier");
   await signIn(page);
   await nothingPlays(page);
   await answer(page, () => report());
@@ -235,7 +240,8 @@ test("another range leaves the page where it is", async ({ page }) => {
   await expect(range).toBeFocused();
 });
 
-test("the search finds a metrics setting on Activity, and leads to it under the graphs", async ({ page }) => {
+test("the search finds a metrics setting on Activity, and leads to it under the graphs", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "where the search leads: one tier");
   await signIn(page);
   await answer(page, () => report());
   await page.goto("/admin/activity?q=record%20system%20metrics");
@@ -248,7 +254,8 @@ test("the search finds a metrics setting on Activity, and leads to it under the 
   await expect(page.locator("[data-highlight]").getByRole("switch", { name: "Record system metrics" })).toBeVisible();
 });
 
-test("a link to a metrics setting still shows it once the graphs above it have arrived", async ({ page }) => {
+test("a link to a metrics setting still shows it once the graphs above it have arrived", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the page scrolls back to the setting: one tier");
   await signIn(page);
   await nothingPlays(page);
   // The graphs come after the settings, as over a slow connection.
@@ -269,6 +276,7 @@ test("a link to a metrics setting still shows it once the graphs above it have a
 });
 
 test("with only the metrics area, Activity is the Metrics section alone", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the role is shown: one tier");
   const admin = await Admin.open();
   try {
     const role = await admin.role({ name: unique(info, "Gauges"), settingsAreas: ["metrics"] });
@@ -298,6 +306,7 @@ test("with only the metrics area, Activity is the Metrics section alone", async 
 });
 
 test("without the metrics area, Activity has no Metrics section and doesn't ask for it", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the role is shown: one tier");
   const admin = await Admin.open();
   try {
     const role = await admin.role({ name: unique(info, "Hosts"), permissions: ["manage_users"] });
@@ -319,14 +328,14 @@ test("without the metrics area, Activity has no Metrics section and doesn't ask 
   }
 });
 
-test("/admin/metrics is no page, also for who holds every area", async ({ page }) => {
+test("/admin/metrics is no page, also for who holds every area", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "which pages there are: one tier");
   await signIn(page);
   await page.goto("/admin/metrics");
   await expect(page.getByRole("heading", { name: "There's nothing here" })).toBeVisible();
   await expect(noAccess(page)).toHaveCount(0);
   await expect(page).toHaveURL(/\/admin\/metrics$/);
-  // Nor is it in the page list, which phones have on the area's own page.
-  if (isPhone(page)) await page.goto("/admin");
+  // Nor is it in the page list.
   await expect(serverNav(page).getByRole("link", { name: "Activity" })).toBeVisible();
   await expect(serverNav(page).getByRole("link", { name: "Metrics" })).toHaveCount(0);
 });

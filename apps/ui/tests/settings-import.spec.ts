@@ -23,6 +23,7 @@ async function exported(page: Page): Promise<string> {
 }
 
 test("an export says when it holds only the settings the role manages", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the page and the file say: one tier");
   const admin = await Admin.open();
   try {
     const every = (await admin.listRoles()).find((r) => r.builtin === "admin")!.settingsAreas;

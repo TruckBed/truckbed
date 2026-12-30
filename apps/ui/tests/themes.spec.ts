@@ -20,6 +20,7 @@ type Choice = typeof DEFAULT;
 const worn = (page: Page) => page.evaluate(() => document.documentElement.dataset.theme);
 
 test("a user picks a theme of their own, and it is worn at once and after a reload", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is saved and worn: one tier");
   const admin = await Admin.open();
   try {
     await signIn(page, await admin.viewer(info, { chooseTheme: true }));
@@ -77,6 +78,7 @@ test("an animated theme passes the accessibility rules and stays still with redu
 });
 
 test("a role that fixes the theme offers no choice, and one that narrows it offers only its themes", async ({ page, browser }, info) => {
+  test.skip(info.project.name !== "lg", "which themes are offered: one tier");
   const admin = await Admin.open();
   try {
     await signIn(page, await admin.viewer(info, { chooseTheme: false }));
@@ -115,7 +117,8 @@ async function serverSays(page: Page, choice: Choice) {
   await page.route("**/api/v1/appearance", (route) => route.fulfill({ json: { choice, source: "server", themes: [midnight, light] } }));
 }
 
-test("signed-out pages wear the server's theme, and a pair follows the device", async ({ browser }) => {
+test("signed-out pages wear the server's theme, and a pair follows the device", async ({ browser }, info) => {
+  test.skip(info.project.name !== "lg", "which theme is worn: one tier");
   const context = await browser.newContext({ colorScheme: "dark" });
   try {
     const page = await context.newPage();
@@ -146,7 +149,8 @@ test("signed-out pages wear the server's theme, and a pair follows the device", 
   }
 });
 
-test("a remembered theme this version doesn't have is not worn while the server hasn't answered", async ({ browser }) => {
+test("a remembered theme this version doesn't have is not worn while the server hasn't answered", async ({ browser }, info) => {
+  test.skip(info.project.name !== "lg", "which theme is worn: one tier");
   const context = await browser.newContext({ colorScheme: "light" });
   try {
     const page = await context.newPage();

@@ -57,7 +57,8 @@ const px = (page: Page, length: string) =>
     return pixels;
   }, length);
 
-test("signed out: the server's logo stands for its name, and the tab says it", async ({ page }) => {
+test("signed out: the server's logo stands for its name, and the tab says it", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "the logo is as tall as a button, which is larger on a TV");
   await fakeBrand(page, { logo: true });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
@@ -68,7 +69,8 @@ test("signed out: the server's logo stands for its name, and the tab says it", a
   await expect(page.getByText("TruckBed")).toHaveCount(0);
 });
 
-test("signed out without a logo: TruckBed's whole mark with the server's name beside it", async ({ page }) => {
+test("signed out without a logo: TruckBed's whole mark with the server's name beside it", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "the mark is as tall as a button, which is larger on a TV");
   await fakeBrand(page, { logo: false });
   await page.goto("/forgot-password");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -100,7 +102,8 @@ test("the app shell shows the server's name and logo", async ({ page }) => {
   await expect(page.getByText("TruckBed", { exact: true })).toHaveCount(0);
 });
 
-test("an open app picks up a new logo when the server announces it", async ({ page }) => {
+test("an open app picks up a new logo when the server announces it", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "a live update of the page: one tier");
   const state = { logo: false };
   await fakeBrand(page, state);
   // The live event stream, held until the test announces the change, then ended.

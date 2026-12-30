@@ -63,7 +63,8 @@ test("a plugin page has a navigation entry that opens it in a sandboxed frame", 
   await page.screenshot({ path: `${SHOTS}/page-${info.project.name}.png` });
 });
 
-test("without plugin pages there's no entry for them", async ({ page }) => {
+test("without plugin pages there's no entry for them", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone lists them on the Libraries tab, every other size in the sidebar");
   await signIn(page);
   await page.route("**/api/v1/ui/extensions", (route) => route.fulfill({ json: { plugins: [] } }));
   await page.goto(isPhone(page) ? "/libraries" : "/");
@@ -72,7 +73,8 @@ test("without plugin pages there's no entry for them", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Plugin pages" })).toHaveCount(0);
 });
 
-test("the theme's tokens reach the page and follow the app's theme", async ({ page }) => {
+test("the theme's tokens reach the page and follow the app's theme", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "the page is told whether it is on a TV");
   await fake(page);
   await page.goto(`/plugin/${ID}/main`);
   const frame = await pageFrame(page, "Fake page");
@@ -103,13 +105,13 @@ test("the theme's tokens reach the page and follow the app's theme", async ({ pa
   await page.screenshot({ path: `${SHOTS}/page-light-${test.info().project.name}.png` });
 });
 
-test("Escape inside the page goes back, unless the page used it", async ({ page }) => {
+test("Escape inside the page goes back, unless the page used it", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "a keyboard's Escape: one tier (a remote's Back is in the next test)");
   await fake(page);
   await page.goto("/search");
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   // In the app's own history, so there's somewhere to go back to.
   await navTo(page, "Fake page");
-  const from = isPhone(page) ? "/libraries" : "/search";
   const frame = await pageFrame(page, "Fake page");
   await page.frameLocator('iframe[title="Fake page"]').getByRole("heading", { name: "Fake page heading" }).click();
   // The page keeps Escape for itself: nothing happens (a later message round trip shows the frame's handlers ran).
@@ -119,15 +121,15 @@ test("Escape inside the page goes back, unless the page used it", async ({ page 
   await idle(page);
   await expect(page).toHaveURL(`/plugin/${ID}/main`);
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(from);
+  await expect(page).toHaveURL("/search");
 });
 
 test("Tab and the D-pad move into the page; Back leaves it", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "a keyboard's Tab and a remote's arrows");
   await fake(page);
   await page.goto("/search");
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   await navTo(page, "Fake page");
-  const from = isPhone(page) ? "/libraries" : "/search";
   const frame = await pageFrame(page, "Fake page");
   const inFrameFocus = () => frame.evaluate(() => [document.hasFocus(), document.activeElement?.id ?? ""]);
   if (info.project.name === "tv") {
@@ -148,5 +150,5 @@ test("Tab and the D-pad move into the page; Back leaves it", async ({ page }, in
   }
   // Back (Escape inside the page) leaves it.
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(from);
+  await expect(page).toHaveURL("/search");
 });

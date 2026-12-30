@@ -1,81 +1,19 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import type { SettingsArea } from "../src/lib/session";
 import { audit, signIn } from "./fixtures";
-import { Admin, forbidden, isPhone, noAccess, openAccountPlaces, place, serverNav, unique } from "./roles";
+import { Admin, forbidden, noAccess, openAccountPlaces, place, serverNav, unique } from "./roles";
+import { CASES, FINDS, holdsArea, PAGE_IDS, type PageId, PAGES } from "./settings-areas";
 import { test } from "./test";
 import { idle, settled } from "./wait";
 
 /**
  * Settings areas (DESIGN.md §2.4, §11): what an account sees of the Server area for the areas its
- * role holds, against the real server. Each case makes a role and an account in it, and looks at
- * the way in, the page list, the settings search, the command palette, and every Server page
+ * role holds, against the real server. Each role case makes a role and an account in it, and looks
+ * at the way in, the page list, the settings search, the command palette, and every Server page
  * opened by its address. What isn't shown must say so instead of trying: the server refuses none
- * of the requests a page makes. No setting is saved.
+ * of the requests a page makes. No setting is saved. Which pages every other set of areas opens is
+ * in settings-areas-logic.spec.ts.
  */
-
-/** The Server pages, in the sub-nav's order. */
-const PAGES = {
-  general: "General",
-  appearance: "Appearance",
-  libraries: "Libraries",
-  users: "Users",
-  roles: "Roles",
-  transcoding: "Transcoding",
-  playback: "Playback",
-  networking: "Networking",
-  plugins: "Plugins",
-  notifications: "Notifications",
-  activity: "Activity",
-  statistics: "Statistics",
-  logs: "Logs",
-  about: "About",
-} as const;
-type PageId = keyof typeof PAGES;
-const PAGE_IDS = Object.keys(PAGES) as PageId[];
-
-const AREAS = ["server", "sign_in", "email", "library", "metadata", "transcoding", "playback", "plugins", "metrics", "logs", "notifications", "appearance"] as const;
-type Area = (typeof AREAS)[number];
-
-/** Something the settings search and the palette can find, what finds it, the area it takes and, for a setting on a page not named like its category, that page. */
-const FINDS: { title: string; query: string; area: Area | "any"; on?: PageId }[] = [
-  { title: "Server name", query: "TRUCKBED__SERVER__NAME", area: "server" },
-  { title: "Restart now", query: "Restart now", area: "server" },
-  { title: "Anyone can create an account", query: "TRUCKBED__AUTH__OPEN_SIGNUP", area: "sign_in" },
-  { title: "HTTPS-only sign-in cookie", query: "TRUCKBED__AUTH__SECURE_COOKIES", area: "sign_in" },
-  { title: "Mail server", query: "TRUCKBED__EMAIL__SMTP_HOST", area: "email" },
-  { title: "Scan every", query: "TRUCKBED__LIBRARY__SCAN_INTERVAL_MINUTES", area: "library" },
-  { title: "Metadata language", query: "TRUCKBED__METADATA__LANGUAGE", area: "metadata" },
-  { title: "Highest quality", query: "TRUCKBED__TRANSCODING__MAX_HEIGHT", area: "transcoding" },
-  { title: "Bitrate limit for remote streams", query: "TRUCKBED__PLAYBACK__REMOTE_MAX_BITRATE_MBPS", area: "playback" },
-  { title: "Allow plugin scripts", query: "TRUCKBED__PLUGINS__ALLOW_SCRIPTS", area: "plugins" },
-  { title: "Record system metrics", query: "TRUCKBED__METRICS__ENABLED", area: "metrics", on: "activity" },
-  { title: "Log detail", query: "TRUCKBED__LOGGING__LEVEL", area: "logs" },
-  { title: "Add destination", query: "Add destination", area: "notifications" },
-  { title: "Custom themes", query: "Custom themes", area: "appearance" },
-  { title: "Export settings", query: "Export settings", area: "any" },
-];
-
-type Case = { name: string; areas: readonly Area[]; permissions?: string[]; pages: readonly PageId[] };
-const CASES: Case[] = [
-  { name: "no area", areas: [], pages: [] },
-  { name: "only email", areas: ["email"], pages: ["users", "about"] },
-  // The sign-in settings are on two pages.
-  { name: "only sign_in", areas: ["sign_in"], pages: ["users", "networking", "about"] },
-  { name: "only metrics", areas: ["metrics"], pages: ["activity", "about"] },
-  { name: "only logs", areas: ["logs"], pages: ["logs", "about"] },
-  { name: "only notifications", areas: ["notifications"], pages: ["notifications", "about"] },
-  { name: "only appearance", areas: ["appearance"], pages: ["appearance", "about"] },
-  {
-    name: "every area but server",
-    areas: AREAS.filter((a) => a !== "server"),
-    pages: ["appearance", "libraries", "users", "transcoding", "playback", "networking", "plugins", "notifications", "activity", "logs", "about"],
-  },
-  {
-    name: "every area",
-    areas: AREAS,
-    pages: ["general", "appearance", "libraries", "users", "transcoding", "playback", "networking", "plugins", "notifications", "activity", "logs", "about"],
-  },
-  { name: "every area and permission", areas: AREAS, permissions: ["manage_users", "manage_libraries", "manage_plugins"], pages: PAGE_IDS },
-];
 
 /** The command palette, open and with everything it lists loaded. */
 async function openPalette(page: Page): Promise<Locator> {
@@ -90,13 +28,22 @@ async function openPalette(page: Page): Promise<Locator> {
 const option = (page: Page, palette: Locator, label: string, hint: string) =>
   palette.getByRole("option").filter({ has: page.getByText(label, { exact: true }) }).filter({ hasText: hint });
 
-for (const { name, areas, permissions = [], pages } of CASES) {
+/** Opens a Server page at its address: it is there, and shows no error. */
+async function opensPage(page: Page, id: PageId) {
+  await page.goto(`/admin/${id}`);
+  await expect(page.getByRole("heading", { level: 1, name: PAGES[id], exact: true }), `/admin/${id}`).toBeVisible();
+  await settled(page);
+  await expect(page.getByRole("main").getByRole("alert").filter({ hasText: /\S/ }), `an error on /admin/${id}`).toHaveCount(0);
+}
+
+for (const { name, areas, permissions = [], pages } of CASES.filter((c) => c.inApp)) {
   test(`${name}: the Server area shows what the role holds, and nothing else`, async ({ page }, info) => {
+    test.skip(info.project.name !== "lg", "what the role opens: one tier (a phone's way in has its own test)");
     test.setTimeout(120_000);
-    const holds = (area: Area | "any") => (area === "any" ? areas.length > 0 : areas.includes(area));
+    const holds = (area: SettingsArea | "any") => holdsArea(areas, area);
     const admin = await Admin.open();
     try {
-      const role = await admin.role({ name: unique(info, "Areas"), permissions, settingsAreas: [...areas] });
+      const role = await admin.role({ name: unique(info, "Areas"), permissions: [...permissions], settingsAreas: [...areas] });
       const user = await admin.user(unique(info, "areas"), role.id);
       expect(user.settingsAreas, "the contract's areas, in its order").toEqual([...areas]);
       const refused = forbidden(page);
@@ -110,8 +57,7 @@ for (const { name, areas, permissions = [], pages } of CASES) {
         await page.goto("/admin");
         if (pages.length === 0) return expect(noAccess(page)).toBeVisible();
         await expect(serverNav(page).getByRole("link")).toHaveText(pages.map((id) => PAGES[id]));
-        // Tablets up open the first page; phones list them.
-        await expect(page).toHaveURL(isPhone(page) ? /\/admin$/ : new RegExp(`/admin/${pages[0]}$`));
+        await expect(page).toHaveURL(new RegExp(`/admin/${pages[0]}$`));
       });
 
       if (pages.length > 0)
@@ -148,12 +94,11 @@ for (const { name, areas, permissions = [], pages } of CASES) {
 
       await test.step("every page by its address", async () => {
         for (const id of PAGE_IDS) {
-          await page.goto(`/admin/${id}`);
-          if (pages.includes(id)) {
-            await expect(page.getByRole("heading", { level: 1, name: PAGES[id], exact: true }), `/admin/${id}`).toBeVisible();
-            await settled(page);
-            await expect(page.getByRole("main").getByRole("alert").filter({ hasText: /\S/ }), `an error on /admin/${id}`).toHaveCount(0);
-          } else await expect(noAccess(page), `/admin/${id}`).toBeVisible();
+          if (pages.includes(id)) await opensPage(page, id);
+          else {
+            await page.goto(`/admin/${id}`);
+            await expect(noAccess(page), `/admin/${id}`).toBeVisible();
+          }
         }
       });
 
@@ -167,14 +112,61 @@ for (const { name, areas, permissions = [], pages } of CASES) {
 }
 
 /** Signs in as a new account whose role holds just these areas. */
-async function signInHolding(admin: Admin, page: Page, base: string, settingsAreas: Area[], permissions: string[] = []) {
+async function signInHolding(admin: Admin, page: Page, base: string, settingsAreas: SettingsArea[], permissions: string[] = []) {
   const role = await admin.role({ name: base, settingsAreas, permissions });
   const user = await admin.user(base.toLowerCase(), role.id);
   await signIn(page, user.username);
   return role;
 }
 
+test("a role with one area alone opens its pages, and they ask for nothing the server refuses", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the pages ask for: one tier");
+  // The areas whose own page no other test opens with a role that holds nothing else.
+  const alone = CASES.filter((c) => ["only logs", "only notifications", "only appearance"].includes(c.name));
+  expect(alone, "their rows in CASES").toHaveLength(3);
+  const admin = await Admin.open();
+  try {
+    const refused = forbidden(page);
+    for (const { name, areas, pages } of alone) {
+      await signInHolding(admin, page, unique(info, name.replace(" ", "-")), [...areas]);
+      for (const id of pages) await opensPage(page, id);
+      expect(refused, `${name}: requests the server refused`).toEqual([]);
+    }
+  } finally {
+    await admin.close();
+  }
+});
+
+test("on a phone, My settings leads to the Server area's page list, for a role that opens any of it", async ({ page }, info) => {
+  test.skip(info.project.name !== "xs", "a phone lists the pages; every other size has the account menu and the sub-nav");
+  const admin = await Admin.open();
+  try {
+    const refused = forbidden(page);
+    await signInHolding(admin, page, unique(info, "Watcher"), []);
+    await expect(place(page, await openAccountPlaces(page), "Server settings")).toHaveCount(0);
+    await page.goto("/admin");
+    await expect(noAccess(page)).toBeVisible();
+
+    const roles: { base: string; areas: SettingsArea[]; permissions: string[]; pages: string[] }[] = [
+      { base: "Mailer", areas: ["email"], permissions: [], pages: ["Users", "About"] },
+      { base: "Librarian", areas: [], permissions: ["manage_libraries"], pages: ["Libraries", "Activity"] },
+    ];
+    for (const { base, areas, permissions, pages } of roles) {
+      await signInHolding(admin, page, unique(info, base), areas, permissions);
+      await place(page, await openAccountPlaces(page), "Server settings").click();
+      await expect(serverNav(page).getByRole("link")).toHaveText(pages);
+      // The list is the area's own page: no page of it opens by itself.
+      await settled(page);
+      await expect(page).toHaveURL(/\/admin$/);
+    }
+    expect(refused, "requests the server refused").toEqual([]);
+  } finally {
+    await admin.close();
+  }
+});
+
 test("the page the email and sign-in settings share shows the part the account holds", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "which settings a role is shown: one tier");
   const admin = await Admin.open();
   try {
     await signInHolding(admin, page, unique(info, "Mailer"), ["email"]);
@@ -216,6 +208,7 @@ test("two areas together: the Server menu has the pages of both", async ({ page 
 });
 
 test("restarting takes the Server area; who can't is told who can", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the page says and offers: one tier");
   const admin = await Admin.open();
   try {
     // A setting waits for a restart: answered here, the shared server's settings stay as they are.
@@ -250,6 +243,7 @@ test("restarting takes the Server area; who can't is told who can", async ({ pag
 });
 
 test("a server problem links to where it's fixed only for a role that opens that place", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "where the links lead: one tier");
   const admin = await Admin.open();
   try {
     await page.route("**/api/v1/system/problems", (route) =>
@@ -287,6 +281,7 @@ test("a server problem links to where it's fixed only for a role that opens that
 });
 
 test("the palette doesn't offer a remembered page the account can't open", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the palette lists: one tier");
   const admin = await Admin.open();
   try {
     await signInHolding(admin, page, unique(info, "Mailer"), ["email"]);
@@ -310,6 +305,7 @@ test("the palette doesn't offer a remembered page the account can't open", async
 });
 
 test("settings that can't be loaded say so, with a retry, not that the account has no access", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the page says: one tier");
   const admin = await Admin.open();
   try {
     await signInHolding(admin, page, unique(info, "Mailer"), ["email"]);
@@ -330,6 +326,7 @@ test("settings that can't be loaded say so, with a retry, not that the account h
 });
 
 test("an open Server page follows a change of the role's areas without a reload", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "a live update of the page: one tier");
   test.setTimeout(60_000);
   const admin = await Admin.open();
   try {
@@ -340,7 +337,7 @@ test("an open Server page follows a change of the role's areas without a reload"
     await expect(page.getByLabel("Mail server")).toBeVisible();
     expect((await stream).status(), "the live event stream").toBe(200);
     await settled(page);
-    const areas = async (settingsAreas: Area[]) => expect((await admin.api.patch(`/api/v1/roles/${role.id}`, { data: { settingsAreas } })).status(), "change the role").toBe(200);
+    const areas = async (settingsAreas: SettingsArea[]) => expect((await admin.api.patch(`/api/v1/roles/${role.id}`, { data: { settingsAreas } })).status(), "change the role").toBe(200);
     // On the same page: from one of its two parts to the other.
     await areas(["sign_in"]);
     await expect(page.getByRole("switch", { name: "Anyone can create an account" })).toBeVisible({ timeout: 20_000 });
