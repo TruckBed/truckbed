@@ -48,6 +48,18 @@ export function bestLevelAtMost(levels: readonly PlayerLevel[], maxHeight: numbe
   return best;
 }
 
+/** hls.js waits at most this long (seconds) between two tries for a segment. */
+const LONGEST_PAUSE_SEC = 8;
+
+/**
+ * Whether a segment was refused because every conversion slot is taken. The server also answers 503
+ * when its encoder is late with a segment, and then asks for another try a second later. A full one
+ * asks for a wait that is longer than any between two tries, which would all be refused.
+ */
+export function refusedAsFull(status: number, retryAfter: string | null): boolean {
+  return status === 503 && Number(retryAfter) > LONGEST_PAUSE_SEC;
+}
+
 /**
  * What made a converted video, by the encoder the server names: `prepared`, made ahead of time;
  * `cpu`, `software` or none named; `gpu`, any other. Ask only about a transcode: the `copy` of
@@ -102,6 +114,12 @@ export type PlaybackFailure = {
   exhausted?: boolean;
 };
 
+/**
+ * Why the server has no stream for a choice: it converts no video, and the choice is subtitles only
+ * it can draw, or another quality or sound (`stream`); or it is converting all it can (`busy`).
+ */
+export type RefusedChoice = "subtitles" | "stream" | "busy";
+
 /** The failure a refused start leads to, by the server's code; any other refusal is `server`. */
 const REFUSALS: ReadonlyMap<string, PlaybackFailure["kind"]> = new Map([
   ["remote_stream_limit", "remoteLimit"],
@@ -122,4 +140,14 @@ export function afterConversionOff({ forced, playing, asked, burning }: { forced
   if (forced) return "device";
   if (playing !== null) return playing === asked ? "fail" : "back";
   return burning ? "without-subtitles" : "fail";
+}
+
+/**
+ * What to do about a start refused because the server is full. A choice that needs a stream of its
+ * own goes back to what played (`back`), which the server has ended for it, so it is started again.
+ * A conversion that was the way out of an engine that failed (`forced`) has nothing to go back to.
+ * `playing` and `asked` as in `afterConversionOff`.
+ */
+export function afterFullServer({ forced, playing, asked }: { forced: boolean; playing: string | null; asked: string }): "back" | "fail" {
+  return forced || playing === null || playing === asked ? "fail" : "back";
 }

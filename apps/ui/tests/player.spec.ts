@@ -314,6 +314,10 @@ test("the top bar stays over an error, and hides 3 s after Try again plays", asy
   await expect.poll(async () => (await fakeLog(page)).loads.length).toBe(2);
   await expect(alert).toHaveCount(0);
   expect(await controlsStay(page, title), "since it plays").toBe(3000);
+  // And it comes with an error that finds it hidden.
+  await page.evaluate(() => (window as unknown as Engine).__fakePlayer.fail("unsupported"));
+  await expect(alert).toBeVisible();
+  await expect.poll(() => controlsShown(page, title), "over an error that came while it was hidden").toBe(true);
   await leavePlayer(page);
 });
 

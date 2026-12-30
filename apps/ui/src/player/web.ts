@@ -54,6 +54,9 @@ export class WebPlayer implements Player {
   playingLevel = -1;
   readonly cast?: PlayerCast;
   private hls: HlsHandle | null = null;
+  /** The rendition the viewer picked (-1: Auto), and the pick to go back to if the server refuses it: the last one that played. */
+  private picked = -1;
+  private pickedBefore = -1;
   private source: PlayerSource | null = null;
   private listeners = new Map<PlayerEvent, Set<() => void>>();
   /** Whether this source has played yet (a new one, e.g. after a track change, starts over). */
@@ -126,6 +129,7 @@ export class WebPlayer implements Player {
     this.hls = null;
     this.error = null;
     this.playingLevel = -1;
+    this.picked = this.pickedBefore = -1;
     this.source = source;
     this.setTracks(source);
     const native = source.kind === "file" || prefersNativeHls();
@@ -146,6 +150,7 @@ export class WebPlayer implements Player {
             this.playingLevel = level;
             this.emit("stream");
           },
+          refused: (level) => this.refused(level),
           error: (e) => this.fail(e),
         });
       },
@@ -223,6 +228,8 @@ export class WebPlayer implements Player {
   }
   setLevel(index: number) {
     if (!this.hls) return;
+    if (this.picked === -1 || this.picked === this.playingLevel) this.pickedBefore = this.picked;
+    this.picked = index;
     this.hls.currentLevel = index;
     this.emit("stream");
   }
@@ -274,6 +281,22 @@ export class WebPlayer implements Player {
     this.hls.startLoad();
     this.emit("state");
   };
+
+  /**
+   * The server is full and refused to convert rendition `level`: playback goes on in the one that
+   * played. hls.js has gone over to Auto and to a rendition of its own choice, which would be
+   * refused as well where it is a converted one.
+   */
+  private refused(level: number) {
+    const { hls } = this;
+    if (!hls) return;
+    const wasPicked = level === this.picked;
+    if (wasPicked) this.picked = this.pickedBefore;
+    if (this.picked !== -1) hls.loadLevel = this.picked;
+    else if (this.playingLevel !== -1) hls.nextAutoLevel = hls.nextLoadLevel = this.playingLevel;
+    this.emit("stream");
+    if (wasPicked) this.emit("refused");
+  }
 
   private emit(event: PlayerEvent) {
     this.listeners.get(event)?.forEach((fn) => fn());

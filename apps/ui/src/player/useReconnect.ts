@@ -132,7 +132,7 @@ export function useReconnect({
         since = null;
         return;
       }
-      since ??= Date.now();
+      if (since === null) since = Date.now();
       if (asking || Date.now() - since < STALL_PROBE_MS) return;
       asking = true;
       void serverAnswers(STALL_PROBE_MS).then((answers) => {
