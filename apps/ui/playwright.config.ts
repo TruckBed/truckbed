@@ -112,9 +112,9 @@ export const LOGIC = [
   "unique.spec.ts",
 ];
 /** Tests that change the shared server for everyone: the `alone` project, after the tiers. */
-const ALONE = "*.alone.spec.ts";
+export const ALONE = "*.alone.spec.ts";
 /** Tests that set a new server up: the `firstrun` projects, last. */
-const FIRST_RUN = "*.firstrun.spec.ts";
+export const FIRST_RUN = "*.firstrun.spec.ts";
 /** The specs routed to a tier. */
 const routedTo = (tier: Tier) => ROUTED.filter(({ tiers }) => tiers.includes(tier)).map(({ spec }) => spec);
 /** What `lg` leaves out, the project of every spec that no list names. */
