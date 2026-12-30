@@ -6,8 +6,8 @@ import { test } from "./test";
 
 /**
  * Where each spec runs (playwright.config.ts): a name that no file has would send a renamed spec
- * back to every tier unnoticed, and a spec no project takes would never run. No page, so it runs
- * once, in the `logic` project.
+ * back to the desktop tier alone unnoticed, and a spec no project takes would never run. No page, so
+ * it runs once, in the `logic` project.
  */
 
 const specFiles = async (testDir: string) => (await readdir(testDir, { recursive: true })).filter((file) => file.endsWith(".spec.ts")).map((file) => path.basename(file));
@@ -26,7 +26,7 @@ const projectsOf = (file: string) =>
 
 test("every spec named in the routing exists, and is named once", async ({}, info) => {
   const files = await specFiles(info.project.testDir);
-  const routed = [...ROUTED.flatMap(({ specs }) => specs), ...LOGIC];
+  const routed = [...ROUTED.map(({ spec }) => spec), ...LOGIC];
   expect(routed.filter((name) => !files.includes(name)), "routed, but no such file").toEqual([]);
   expect(routed.filter((name, i) => routed.indexOf(name) !== i), "routed twice").toEqual([]);
 });
@@ -35,6 +35,6 @@ test("every spec runs in the projects it is routed to, and in at least one", asy
   const files = await specFiles(info.project.testDir);
   expect(files.length, "spec files found").toBeGreaterThan(50);
   expect(files.filter((file) => projectsOf(file).length === 0), "in no project").toEqual([]);
-  for (const { tiers, specs } of ROUTED) for (const spec of specs) expect(projectsOf(spec), spec).toEqual([...tiers]);
+  for (const { spec, tiers } of ROUTED) expect(projectsOf(spec), spec).toEqual([...tiers]);
   for (const spec of LOGIC) expect(projectsOf(spec), spec).toEqual(["logic"]);
 });
