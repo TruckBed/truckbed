@@ -75,6 +75,10 @@ pub(crate) async fn scaled(
     SCALED.run(out, make).await
 }
 
+async fn exists(out: &Path) -> bool {
+    tokio::fs::try_exists(out).await.unwrap_or(false)
+}
+
 struct Scaler {
     turns: Arc<Semaphore>,
     in_flight: InFlight<Result<(), String>>,
@@ -93,10 +97,19 @@ impl Scaler {
         out: &Path,
         make: impl FnOnce() -> Result<(), String> + Send + 'static,
     ) -> Result<(), String> {
-        let exists = async || tokio::fs::try_exists(out).await.unwrap_or(false);
-        if exists().await {
+        if exists(out).await {
             return Ok(());
         }
+        self.join(out, make).await
+    }
+
+    /// Waits for the run that makes `out`, and is it when there is none. There is no wait
+    /// before that is decided: a request shares the run from the moment it is first polled.
+    async fn join(
+        &self,
+        out: &Path,
+        make: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) -> Result<(), String> {
         let run = async {
             let turn = self
                 .turns
@@ -104,8 +117,8 @@ impl Scaler {
                 .acquire_owned()
                 .await
                 .map_err(|e| e.to_string())?;
-            // Made between the check above and this turn.
-            if exists().await {
+            // Made before this turn came.
+            if exists(out).await {
                 return Ok(());
             }
             // The turn ends with the work: a request that is given up doesn't stop it.
@@ -163,10 +176,14 @@ mod tests {
     }
 
     /// Asks `scaler` for every one of `outs` at once, and lets the runs finish only after
-    /// all of them have asked and the first ones are running.
-    async fn ask_at_once(scaler: Arc<Scaler>, outs: Vec<std::path::PathBuf>) -> Arc<Runs> {
+    /// all of them have joined a run or stand in line, and `first` runs have started.
+    async fn ask_at_once(
+        scaler: Arc<Scaler>,
+        outs: Vec<std::path::PathBuf>,
+        first: usize,
+    ) -> Arc<Runs> {
         let runs = Arc::new(Runs::default());
-        let asked = Arc::new(AtomicUsize::new(0));
+        let joined = Arc::new(AtomicUsize::new(0));
         let total = outs.len();
         let held = runs.clone();
         let (hold, wait) = std::sync::mpsc::channel::<()>();
@@ -180,11 +197,13 @@ mod tests {
         let tasks: Vec<_> = outs
             .into_iter()
             .map(|out| {
-                let (scaler, runs, asked) = (scaler.clone(), runs.clone(), asked.clone());
+                let (scaler, runs, joined) = (scaler.clone(), runs.clone(), joined.clone());
                 tokio::spawn(async move {
-                    asked.fetch_add(1, Ordering::SeqCst);
+                    // Seen by the test only after this task's first poll, which joins too: the
+                    // test's runtime has one thread.
+                    joined.fetch_add(1, Ordering::SeqCst);
                     scaler
-                        .run(&out, move || {
+                        .join(&out, move || {
                             runs.run();
                             Err("not made".into())
                         })
@@ -193,16 +212,19 @@ mod tests {
             })
             .collect();
         tokio::time::timeout(std::time::Duration::from_secs(20), async {
-            while asked.load(Ordering::SeqCst) < total || runs.started.load(Ordering::SeqCst) == 0 {
-                tokio::task::yield_now().await;
-            }
-            // Give every request the chance to go as far as it can.
-            for _ in 0..1_000 {
+            while joined.load(Ordering::SeqCst) < total
+                || runs.started.load(Ordering::SeqCst) < first
+            {
                 tokio::task::yield_now().await;
             }
         })
         .await
-        .expect("a run starts");
+        .expect("every request joins and the first runs start");
+        // One with a line of its own, asked for last: by its end, a run that was let through
+        // too early has started as well.
+        let last = Scaler::new(1);
+        let last = last.join(Path::new("/nonexistent/last.jpg"), || Ok(()));
+        assert_eq!(last.await, Ok(()));
         hold.send(()).unwrap();
         gate.join().unwrap();
         for task in tasks {
@@ -217,7 +239,7 @@ mod tests {
         let outs = (0..12)
             .map(|i| dir.path().join(format!("{i}.jpg")))
             .collect();
-        let runs = ask_at_once(Arc::new(Scaler::new(2)), outs).await;
+        let runs = ask_at_once(Arc::new(Scaler::new(2)), outs, 2).await;
         assert_eq!(runs.started.load(Ordering::SeqCst), 12);
         assert_eq!(runs.most.load(Ordering::SeqCst), 2);
     }
@@ -227,7 +249,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("poster.jpg");
         let scaler = Arc::new(Scaler::new(4));
-        let runs = ask_at_once(scaler.clone(), vec![out.clone(); 12]).await;
+        let runs = ask_at_once(scaler.clone(), vec![out.clone(); 12], 1).await;
         assert_eq!(runs.started.load(Ordering::SeqCst), 1);
         // A failure isn't remembered: the next request tries again, and what is there isn't
         // made again.
