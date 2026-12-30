@@ -22,7 +22,7 @@ use truckbed_settings::{SettingChange, SettingsRegistry};
 
 use super::{plugins, to_its_end};
 use crate::error::{ApiError, ApiResult};
-use crate::extract::{Json, Path, Query};
+use crate::extract::{Json, Path, Query, unknown_field};
 use crate::state::{
     AnyArea, AppState, CurrentUser, ServerArea, SettingsAdmin, require, require_any_area,
     require_area,
@@ -585,9 +585,7 @@ fn check_import(
     }
     match unknown {
         None => Ok(()),
-        Some(section) => Err(ApiError::bad_request(format!(
-            "unknown field `{section}`: this request doesn't take it"
-        ))),
+        Some(section) => Err(unknown_field(section)),
     }
 }
 
