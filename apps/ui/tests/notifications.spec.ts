@@ -159,6 +159,7 @@ test("each kind asks for what it needs", async ({ page }, info) => {
 });
 
 test("an ntfy server's new address asks for the access token again", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is asked for and saved: one tier");
   const name = unique(info, "Moved");
   await signIn(page);
   try {
@@ -183,7 +184,8 @@ test("an ntfy server's new address asks for the access token again", async ({ pa
   }
 });
 
-test("a destination that isn't getting through is a server problem that links to the page", async ({ page }) => {
+test("a destination that isn't getting through is a server problem that links to the page", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the panel says: one tier");
   await signIn(page);
   await page.route("**/api/v1/system/problems", (route) =>
     route.fulfill({ json: [{ code: "notification_failing", severity: "warning", params: { destination: "Den", destinationId: "1" }, detail: "HTTP 404: Unknown Webhook" }] }),

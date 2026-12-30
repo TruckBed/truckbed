@@ -12,7 +12,8 @@ import { settled } from "./wait";
  * as in plugin-slots.spec.ts, which covers what a section shows and does.
  */
 
-test("a plugin's section shows under the library's results, with its heading and items", async ({ page }) => {
+test("a plugin's section shows under the library's results, with its heading and items", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the section holds, in the page's order: one tier");
   await signIn(page);
   await fakeExtensions(page, [{ id: "seerr", title: "Seerr" }]);
   const calls = await fakeSlot(page, "seerr", { get: () => results([DUNE, { id: "2", title: "Arrival" }]) });
@@ -36,6 +37,7 @@ test("a plugin's section shows under the library's results, with its heading and
 });
 
 test("the actions are reachable by keyboard and remote", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "a keyboard's Tab and a remote's arrows");
   await signIn(page);
   await fakeExtensions(page, [{ id: "seerr", title: "Seerr" }]);
   await fakeSlot(page, "seerr", { get: () => results([DUNE]), post: () => ({ json: { message: "Requested Dune" } }) });

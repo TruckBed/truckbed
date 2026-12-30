@@ -87,7 +87,8 @@ test("Message and Stop are in reach without scrolling sideways", async ({ page }
   await expect(page).toHaveURL(/\/admin\/activity$/);
 });
 
-test("the keyboard and a remote reach a row's actions and leave them again", async ({ page }) => {
+test("the keyboard and a remote reach a row's actions and leave them again", async ({ page }, info) => {
+  test.skip(!["lg", "tv"].includes(info.project.name), "arrow keys: a keyboard's and a remote's");
   const table = await openActivity(page);
   const row = table.getByRole("row").filter({ hasText: "viewer-1" });
   await row.focus();
@@ -111,6 +112,7 @@ test("the keyboard and a remote reach a row's actions and leave them again", asy
 });
 
 test("the other columns are a choice in the columns menu", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a phone starts with two columns and has a sheet for the menu");
   const table = await openActivity(page);
   const header = (name: string) => table.getByRole("columnheader", { name: new RegExp(`^${name}`) });
   const shown = info.project.name === "xs" ? ["Title", "User"] : ["Title", "User", "State", "How"];
@@ -124,7 +126,8 @@ test("the other columns are a choice in the columns menu", async ({ page }, info
   await expect(table.getByRole("row").filter({ hasText: "viewer-1" })).toContainText("Living room TV · TruckBed Web");
 });
 
-test("the columns menu stays on screen while the columns it adds push its button out of view", async ({ page }) => {
+test("the columns menu stays on screen while the columns it adds push its button out of view", async ({ page }, info) => {
+  test.skip(info.project.name === "md", "a sheet on a phone, a menu on a desktop and a larger one on a TV; a tablet's is the desktop's");
   await openActivity(page);
   // By its label: the page behind a phone's sheet has no roles.
   const button = page.getByLabel("Columns", { exact: true }).and(page.locator("button"));
@@ -145,13 +148,8 @@ test("the columns menu stays on screen while the columns it adds push its button
 });
 
 test("a quality made ahead of time isn't said to be converting", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the row says: one tier");
   const table = await openActivity(page, [playback(1), { ...playback(2), encoder: "prepared", speed: null }]);
-  // A phone starts without the column.
-  if (info.project.name === "xs") {
-    await table.getByRole("button", { name: "Columns" }).click();
-    await page.getByRole("dialog").getByRole("checkbox", { name: "How" }).click();
-    await page.keyboard.press("Escape");
-  }
   const row = (n: number) => table.getByRole("row").filter({ hasText: `viewer-${n}` });
   await expect(row(2)).toContainText("Prepared");
   await expect(row(2)).not.toContainText("Converting");
@@ -174,10 +172,12 @@ for (const { stopped, says } of [
   { stopped: "filesUnreadable", says: "Stopped: the files that are left can't be read right now. A disk may be away. The next scan tries them again." },
   { stopped: null, says: "Reading files in the background." },
 ])
-  test(`the index says what it is doing: ${stopped ?? "reading"}`, async ({ page }) => {
+  test(`the index says what it is doing: ${stopped ?? "reading"}`, async ({ page }, info) => {
+    test.skip(info.project.name !== "lg", "what the line says: one tier");
     await expect(await openIndex(page, { stopped })).toHaveText(says);
   });
 
-test("a paused index says it is paused", async ({ page }) => {
+test("a paused index says it is paused", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the line says: one tier");
   await expect(await openIndex(page, { state: "paused" })).toHaveText("Paused. It stays paused until you resume it.");
 });

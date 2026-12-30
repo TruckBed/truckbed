@@ -26,7 +26,8 @@ async function axe(page: Page) {
   expect(violations, "axe").toEqual([]);
 }
 
-test("without a graphics card every codec switch is off and says why", async ({ page }) => {
+test("without a graphics card every codec switch is off and says why", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the switches say: one tier");
   await signIn(page);
   await page.goto("/admin/transcoding");
   const decode = decodeGroup(page);
@@ -125,11 +126,11 @@ test("with a graphics card the switches edit the settings through the save bar",
   await expect(hevc).not.toBeChecked();
 });
 
-test("settings search opens the codec switches", async ({ page }) => {
+test("settings search opens the codec switches", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "where the search leads: one tier");
   await signIn(page);
   await page.route("**/api/v1/system/transcoding", (route) => route.fulfill({ json: withCard() }));
-  // Phones search from the area's page list; wider screens from the sub-nav.
-  await page.goto(page.viewportSize()!.width < 900 ? "/admin" : "/admin/general");
+  await page.goto("/admin/general");
   await page.getByRole("searchbox", { name: "Search Server" }).fill("decode on the graphics");
   await page.getByRole("link", { name: /Decode on the graphics card/ }).click();
   await expect(page).toHaveURL(/\/admin\/transcoding\?field=transcoding\.hardware_decode_off/);

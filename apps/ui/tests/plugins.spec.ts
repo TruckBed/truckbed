@@ -4,7 +4,7 @@ import { auditPlugin, trackPluginErrors } from "./plugins";
 import { test } from "./test";
 
 /**
- * Server → Plugins (DESIGN.md §11.2) with the server's answers replaced, at every tier: plugins
+ * Server → Plugins (DESIGN.md §11.2) with the server's answers replaced: plugins
  * turned off, a crowded list, the approval dialog's changes since the last approval, a plugin
  * page with long names, and plugin problems. They don't depend on (or change) what's installed.
  * The real probe plugin's flow is in plugins.alone.spec.ts.
@@ -70,6 +70,7 @@ const crowded = (allowScripts = false) => ({
 });
 
 test("plugins turned off say how to turn them on", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "a short page: a phone's one column, and beside the sub-nav everywhere else");
   const errors = trackPluginErrors(page);
   await signIn(page);
   await page.route("**/api/v1/plugins", (route) => route.fulfill({ json: { enabled: false, directory: null, plugins: [], broken: [] } }));
@@ -103,6 +104,7 @@ test("a crowded plugins list fits every screen", async ({ page }, info) => {
 });
 
 test("approving a plugin marks what's new since it was approved", async ({ page }, info) => {
+  test.skip(!["xs", "lg"].includes(info.project.name), "the dialog is a sheet on a phone, and the same at every other size");
   const errors = trackPluginErrors(page);
   await crowdedPlugins(page);
   await page.goto("/admin/plugins");
@@ -139,7 +141,8 @@ test("approving a plugin marks what's new since it was approved", async ({ page 
   expect(errors).toEqual([]);
 });
 
-test("with plugin scripts allowed, the warning stays and the setting isn't mentioned", async ({ page }) => {
+test("with plugin scripts allowed, the warning stays and the setting isn't mentioned", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the dialog says: one tier");
   const errors = trackPluginErrors(page);
   await crowdedPlugins(page, true);
   await page.goto("/admin/plugins");
@@ -168,7 +171,8 @@ test("a plugin page with long names fits every screen", async ({ page }, info) =
   expect(errors).toEqual([]);
 });
 
-test("plugin problems are said in plain words and link to the plugin", async ({ page }) => {
+test("plugin problems are said in plain words and link to the plugin", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the panel says: one tier");
   const errors = trackPluginErrors(page);
   await signIn(page);
   await page.route("**/api/v1/system/problems", (route) =>

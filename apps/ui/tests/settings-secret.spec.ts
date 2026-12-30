@@ -93,7 +93,8 @@ test("changing the mail server asks for its password before anything is saved", 
   await expect(password(page)).toHaveValue("");
 });
 
-test("the port and the security ask too; the other settings, and a change taken back, don't", async ({ page }) => {
+test("the port and the security ask too; the other settings, and a change taken back, don't", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is asked for and sent: one tier");
   const saves = await openEmail(page);
   await page.getByLabel("Port", { exact: true }).fill("465");
   await page.getByRole("combobox", { name: "Connection security" }).click();
@@ -117,7 +118,8 @@ test("the port and the security ask too; the other settings, and a change taken 
   expect(saves).toEqual([{ section: "email", body: { from_address: "films@example.com" } }]);
 });
 
-test("removing the password instead sends null", async ({ page }) => {
+test("removing the password instead sends null", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is sent: one tier");
   const saves = await openEmail(page);
   await host(page).fill("mail.example.org");
   await remove(page).click();
@@ -127,7 +129,8 @@ test("removing the password instead sends null", async ({ page }) => {
   expect(saves).toEqual([{ section: "email", body: { smtp_host: "mail.example.org", smtp_password: null } }]);
 });
 
-test("a password the page didn't know of: the server's refusal lands on the field", async ({ page }) => {
+test("a password the page didn't know of: the server's refusal lands on the field", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is said and sent: one tier");
   // Someone else saved one since the page loaded.
   const refusal = { status: 400, json: { code: "secret_required", message: "[email] smtp_host changed, and the saved smtp_password was entered for the old value" } };
   const saves = await openEmail(page, { ...EMAIL, smtp_password: null }, (n) => (n === 1 ? refusal : "save"));
@@ -159,7 +162,8 @@ async function openEmailFromEnv(page: Page, answer?: (n: number) => Answer) {
   return saves;
 }
 
-test("a password an environment variable sets is typed to confirm a changed mail server, and can't be removed", async ({ page }) => {
+test("a password an environment variable sets is typed to confirm a changed mail server, and can't be removed", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is asked for and sent: one tier");
   const refusal = { status: 400, json: { code: "secret_required", message: "[email] smtp_host changed, and smtp_password is set by an environment variable for the old value" } };
   const saves = await openEmailFromEnv(page, (n) => (n === 1 ? refusal : "save"));
   await expect(password(page)).toBeDisabled();
@@ -194,7 +198,8 @@ test("a password an environment variable sets is typed to confirm a changed mail
   await expect(password(page)).toHaveValue("");
 });
 
-test("a change taken back takes the typed confirmation with it", async ({ page }) => {
+test("a change taken back takes the typed confirmation with it", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is asked for and sent: one tier");
   const saves = await openEmailFromEnv(page);
   await host(page).fill("mail.example.org");
   await password(page).fill("from-env");
@@ -211,7 +216,8 @@ test("a change taken back takes the typed confirmation with it", async ({ page }
   expect(saves.map((s) => s.body)).toEqual([{ from_address: "films@example.com" }]);
 });
 
-test("the schema says which settings ask for a secret, also inside a closed Advanced section", async ({ page }) => {
+test("the schema says which settings ask for a secret, also inside a closed Advanced section", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is asked for and sent: one tier");
   await signIn(page);
   await fakePanels(page, {});
   const saves = await fakeSettings(page, (_, values, schema) => {

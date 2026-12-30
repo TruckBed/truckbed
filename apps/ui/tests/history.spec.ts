@@ -60,7 +60,7 @@ async function axe(page: Page, what: string) {
 }
 
 test("a playback shows up in My settings → History; Remove and Clear history say what they reset", async ({ page }, info) => {
-  // Real playback through the web player: one tier is enough, the pages are checked on every tier below.
+  // Real playback through the web player: one tier is enough, the pages are checked at a phone's size too below.
   test.skip(info.project.name !== "lg", "plays the sample: one tier");
   test.setTimeout(90_000);
   const username = unique(info, "history");

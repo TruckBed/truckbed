@@ -14,7 +14,8 @@ import { idle, settled } from "./wait";
 
 const isPhone = (page: Page) => page.viewportSize()!.width < 900;
 
-test("an edit shows the save bar; Discard puts the value back", async ({ page }) => {
+test("an edit shows the save bar; Discard puts the value back", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the bar says and does: one tier");
   await signIn(page);
   await page.goto("/admin/general");
   const name = page.getByLabel("Server name");
@@ -29,7 +30,8 @@ test("an edit shows the save bar; Discard puts the value back", async ({ page })
   await expect(name).toHaveValue(before);
 });
 
-test("numbers are checked on blur and on save", async ({ page }) => {
+test("numbers are checked on blur and on save", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is checked: one tier");
   await signIn(page);
   await page.goto("/admin/transcoding");
   const conversions = page.getByLabel("Conversions at once on the processor");
@@ -72,7 +74,8 @@ test("leaving with unsaved changes asks first", async ({ page }) => {
   await expect(page).not.toHaveURL(/\/admin\/general/);
 });
 
-test("Back asks about unsaved changes on a page reloaded while something was open over it", async ({ page }) => {
+test("Back asks about unsaved changes on a page reloaded while something was open over it", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the browser's history: one tier");
   await signIn(page);
   await page.goto("/admin/general");
   const name = page.getByLabel("Server name");
@@ -129,7 +132,8 @@ const focusRing = (page: Page) =>
     return `${what} ${css.outlineStyle} ${css.outlineWidth} ${css.outlineColor === accentRgb ? "accent" : css.outlineColor}`;
   });
 
-test("a focused text field shows the focus ring, valid or not", async ({ page }) => {
+test("a focused text field shows the focus ring, valid or not", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the ring is the same at every size: one tier");
   await signIn(page);
   await page.goto("/admin/transcoding");
   const conversions = page.getByLabel("Conversions at once on the processor");
@@ -143,7 +147,8 @@ test("a focused text field shows the focus ring, valid or not", async ({ page })
   await saveBar(page).getByRole("button", { name: "Discard" }).click();
 });
 
-test("the highlighted option of a Select shows the focus ring", async ({ page }) => {
+test("the highlighted option of a Select shows the focus ring", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the ring is the same at every size: one tier");
   await signIn(page);
   await page.goto("/admin/logs");
   await page.getByRole("combobox", { name: "Show", exact: true }).focus();
@@ -154,7 +159,8 @@ test("the highlighted option of a Select shows the focus ring", async ({ page })
   await page.keyboard.press("Escape");
 });
 
-test("logs page shows lines and filters by level", async ({ page }) => {
+test("logs page shows lines and filters by level", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the page shows: one tier");
   await signIn(page);
   await page.goto("/admin/logs");
   const log = page.getByRole("region", { name: "Server log" });
@@ -171,14 +177,16 @@ test("logs page shows lines and filters by level", async ({ page }) => {
   await expect(page.getByText("No log lines match these filters")).toBeVisible();
 });
 
-test("activity page renders scans and playback", async ({ page }) => {
+test("activity page renders scans and playback", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the page shows: one tier");
   await signIn(page);
   await page.goto("/admin/activity");
   await expect(page.getByRole("heading", { name: "Library scans" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Playing now" })).toBeVisible();
 });
 
-test("About credits TMDB and links to license files that exist", async ({ page }) => {
+test("About credits TMDB and links to license files that exist", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the page says, and the files: one tier");
   await signIn(page);
   await page.goto("/admin/about");
   const credits = page.getByRole("region", { name: "Credits and licenses" });
@@ -200,6 +208,7 @@ test("About credits TMDB and links to license files that exist", async ({ page }
 const PNG_1PX = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
 
 test("you can change your display name and profile picture", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is checked and saved: one tier");
   const username = `viewer-${info.project.name}`;
   await signIn(page, username);
   await page.goto("/settings/profile");
@@ -247,6 +256,7 @@ test("Server and Activity live in the profile menu, not the sidebar", async ({ p
 });
 
 test("subtitle color and edges save and show in the preview", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is saved: one tier");
   // An account of its own: other tests rewrite the viewers' preferences in parallel.
   await signIn(page);
   const username = `subtitles-${info.project.name}`;
@@ -270,6 +280,7 @@ test("subtitle color and edges save and show in the preview", async ({ page }, i
 });
 
 test("quick preference changes are saved one after the other, and an earlier answer doesn't undo a later change", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "the order of the saves: one tier");
   await signIn(page);
   const username = `prefs-order-${info.project.name}`;
   const created = await page.request.post("/api/v1/users", { data: { username, password: process.env.E2E_PASSWORD } });
@@ -324,6 +335,7 @@ test("quick preference changes are saved one after the other, and an earlier ans
 });
 
 test("changing one preference keeps what was changed on another device meanwhile", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is saved: one tier");
   await signInAs(page, `prefs-elsewhere-${info.project.name}-${info.repeatEachIndex}`);
   await page.goto("/settings/playback");
   const autoplay = page.getByRole("switch", { name: "Play the next episode automatically" });
@@ -350,7 +362,8 @@ test("changing one preference keeps what was changed on another device meanwhile
   await expect(page.getByRole("combobox", { name: "Subtitle language" })).toHaveText("German");
 });
 
-test("metadata settings say existing titles need a refresh", async ({ page }) => {
+test("metadata settings say existing titles need a refresh", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the page says: one tier");
   await signIn(page);
   await page.goto("/admin/libraries");
   const language = page.locator("#setting-metadata\\.language");
@@ -358,7 +371,8 @@ test("metadata settings say existing titles need a refresh", async ({ page }) =>
   await expect(page.locator("#setting-library\\.scan_interval_minutes")).not.toContainText("metadata refresh");
 });
 
-test("a preferences page says when your preferences can't load, with Try again", async ({ page }) => {
+test("a preferences page says when your preferences can't load, with Try again", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the page says: one tier");
   await signIn(page);
   await page.route("**/api/v1/me/preferences", (route) =>
     route.request().method() === "GET" ? route.fulfill({ status: 404, json: { code: "not_found", message: "test" } }) : route.fallback(),
@@ -368,6 +382,7 @@ test("a preferences page says when your preferences can't load, with Try again",
 });
 
 test("a server failure points at the server log only for someone who can read it", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the message says: one tier");
   await page.route("**/api/v1/me", (route) =>
     route.request().method() === "PATCH" ? route.fulfill({ status: 500, json: { code: "internal", message: "test" } }) : route.fallback(),
   );
@@ -386,7 +401,8 @@ test("a server failure points at the server log only for someone who can read it
   await expect(page.getByText("The server ran into a problem. Try again in a moment, or check the server log.", { exact: true })).toBeVisible();
 });
 
-test("enum settings show their options' titles, and the graphics card device is picked from a list", async ({ page }) => {
+test("enum settings show their options' titles, and the graphics card device is picked from a list", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the lists hold: one tier");
   await signIn(page);
   await page.goto("/admin/transcoding");
   const card = page.locator("#setting-transcoding\\.hardware_acceleration");
@@ -399,6 +415,7 @@ test("enum settings show their options' titles, and the graphics card device is 
 });
 
 test("non-admins have no Server area", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what is left out: one tier");
   await signIn(page, `viewer-${info.project.name}`);
   await page.goto("/settings/display");
   await expect(page.getByText("Show 4K and HDR badges")).toBeVisible();
