@@ -20,7 +20,7 @@ export const PAGES = {
   logs: "Logs",
   about: "About",
 } as const;
-type PageId = keyof typeof PAGES;
+export type PageId = keyof typeof PAGES;
 export const PAGE_IDS = Object.keys(PAGES) as PageId[];
 
 const AREAS = ["server", "sign_in", "email", "library", "metadata", "transcoding", "playback", "plugins", "metrics", "logs", "notifications", "appearance"] as const;

@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { audit, signIn } from "./fixtures";
 import { Admin, forbidden, noAccess, openAccountPlaces, place, serverNav, unique } from "./roles";
-import { type Area, CASES, FINDS, holdsArea, PAGE_IDS, PAGES } from "./settings-areas";
+import { type Area, CASES, FINDS, holdsArea, PAGE_IDS, type PageId, PAGES } from "./settings-areas";
 import { test } from "./test";
 import { idle, settled } from "./wait";
 
@@ -26,6 +26,14 @@ async function openPalette(page: Page): Promise<Locator> {
 /** Options with exactly this label, and `hint` in the line under it. */
 const option = (page: Page, palette: Locator, label: string, hint: string) =>
   palette.getByRole("option").filter({ has: page.getByText(label, { exact: true }) }).filter({ hasText: hint });
+
+/** Opens a Server page at its address: it is there, and shows no error. */
+async function opensPage(page: Page, id: PageId) {
+  await page.goto(`/admin/${id}`);
+  await expect(page.getByRole("heading", { level: 1, name: PAGES[id], exact: true }), `/admin/${id}`).toBeVisible();
+  await settled(page);
+  await expect(page.getByRole("main").getByRole("alert").filter({ hasText: /\S/ }), `an error on /admin/${id}`).toHaveCount(0);
+}
 
 for (const { name, areas, permissions = [], pages } of CASES.filter((c) => c.inApp)) {
   test(`${name}: the Server area shows what the role holds, and nothing else`, async ({ page }, info) => {
@@ -85,12 +93,11 @@ for (const { name, areas, permissions = [], pages } of CASES.filter((c) => c.inA
 
       await test.step("every page by its address", async () => {
         for (const id of PAGE_IDS) {
-          await page.goto(`/admin/${id}`);
-          if (pages.includes(id)) {
-            await expect(page.getByRole("heading", { level: 1, name: PAGES[id], exact: true }), `/admin/${id}`).toBeVisible();
-            await settled(page);
-            await expect(page.getByRole("main").getByRole("alert").filter({ hasText: /\S/ }), `an error on /admin/${id}`).toHaveCount(0);
-          } else await expect(noAccess(page), `/admin/${id}`).toBeVisible();
+          if (pages.includes(id)) await opensPage(page, id);
+          else {
+            await page.goto(`/admin/${id}`);
+            await expect(noAccess(page), `/admin/${id}`).toBeVisible();
+          }
         }
       });
 
@@ -110,6 +117,24 @@ async function signInHolding(admin: Admin, page: Page, base: string, settingsAre
   await signIn(page, user.username);
   return role;
 }
+
+test("a role with one area alone opens its pages, and they ask for nothing the server refuses", async ({ page }, info) => {
+  test.skip(info.project.name !== "lg", "what the pages ask for: one tier");
+  // The areas whose own page no other test opens with a role that holds nothing else.
+  const alone = CASES.filter((c) => ["only logs", "only notifications", "only appearance"].includes(c.name));
+  expect(alone, "their rows in CASES").toHaveLength(3);
+  const admin = await Admin.open();
+  try {
+    const refused = forbidden(page);
+    for (const { name, areas, pages } of alone) {
+      await signInHolding(admin, page, unique(info, name.replace(" ", "-")), [...areas]);
+      for (const id of pages) await opensPage(page, id);
+      expect(refused, `${name}: requests the server refused`).toEqual([]);
+    }
+  } finally {
+    await admin.close();
+  }
+});
 
 test("on a phone, My settings leads to the Server area's page list, for a role that opens any of it", async ({ page }, info) => {
   test.skip(info.project.name !== "xs", "a phone lists the pages; every other size has the account menu and the sub-nav");
