@@ -126,9 +126,10 @@ Comments are documentation, and the repo is public.
 - **Timeouts.** Every await on something the server doesn't control (a provider, a mail server, a plugin call, a child process) has a wall-clock limit.
 - **Addresses in errors.** An HTTP client error loses its URL (`without_url()`) before it is logged or shown: addresses carry keys and tokens.
 - **Second routes.** Another way to the same data (an import, a bulk form, a stream) runs the same checks as the first.
+- **Changes in more than one step.** A handler is dropped at whichever wait it is at when its client goes away. A change with a step after its first write (an event, a worker told, sessions ended, a file removed) runs in `to_its_end` (`crates/api/src/routes/mod.rs`), after every check that can refuse the request.
 - **Video leaves paced.** A response that carries a title's video to a playback goes through `pacing::paced` (`crates/api/src/pacing.rs`), or the total rate for remote streams doesn't hold it.
 - **Demo visitors.** A route that changes something is refused for visitors until `crates/api/src/demo.rs` names it, and a read nobody classed fails the contract walk in `crates/api/tests/api/demo.rs`. A read that acts outside the server (a provider call, plugin code, the machine's folders) is hidden from them.
-- **Account ids come back.** SQLite gives the highest id out again once its row is gone. Whatever the server keeps by account id in memory (playbacks, stream tokens, live feeds) ends when the account is deleted.
+- **Account ids come back.** SQLite gives the highest id out again once its row is gone. Whatever the server keeps by account id in memory (playbacks, stream tokens, live feeds, sign-in steps such as an approved quick-connect code) ends when the account is deleted: `AppState::end_account` is where.
 
 ## Tests and CI
 

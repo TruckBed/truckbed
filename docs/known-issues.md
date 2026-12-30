@@ -15,6 +15,7 @@ Plans and status are in [`roadmap.md`](roadmap.md).
 - **RUST-094** (`crates/library/src/scan.rs`). In a library below a folder the server may enter but not list, links to folders aren't followed; the scan reports each one.
 - **RUST-095** (`crates/plugin-host/src/lib.rs`). Read in the code, not run: a scheduled plugin task that a settings save stops counts as run until its next interval.
 - **RUST-096** (`crates/server/src/startup.rs`). Read in the code, not run: two servers that share `plugins.directory` aren't noticed, and removing a plugin on one deletes the other's file.
+- **RUST-097** (`crates/auth/src/lib.rs`, `crates/api/src/state.rs`). What the throttles counted for an account stays when it is deleted: the next account made can get its id, and is then refused with the right password until the window ends (a minute for sign-ins, up to 15 minutes for the others).
 
 ### Web UI screens (components, CSS, copy, accessibility)
 
