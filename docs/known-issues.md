@@ -16,6 +16,7 @@ Plans and status are in [`roadmap.md`](roadmap.md).
 - **RUST-090** (`crates/api/src/routes/plugins.rs`, `crates/settings`). Unconfirmed: a plugin's settings page still answers 400 `invalid_settings` for a broken config file, where the settings routes answer 500 `config_unreadable`; where the file is broken is read out of the settings crate's error text; the "unknown field" wording is written twice (`crates/api/src/extract.rs`, `crates/api/src/routes/settings.rs`); and the problems list says nothing of a broken config file.
 - **RUST-091** (`crates/library/src/scan.rs`). Unconfirmed: a link directly in a library's folder to a folder that can't be opened makes the whole library count as unreadable. walkdir gives that error no path and depth 1, which `is_of_root` takes for the folder's own. Tell the two apart (the link can be looked at by itself), with a test beside `links_are_followed_and_a_dangling_one_costs_only_itself`.
 - **RUST-092** (`crates/plugin-host/src/lib.rs`). Unconfirmed: a metadata lookup that is stopped because the plugin's settings were saved, or it was turned on again, counts as failed for its title, which then waits an hour instead of being tried at the next scan. Leave a stopped lookup's title due at once.
+- **RUST-093** (`crates/transcode/src/session.rs`). A player that is closed before the server has answered its start never learns the playback's id, so nothing ends that playback until its idle limit does: five minutes for a stream, 90 s in direct play (the limits read in the code, not run). A converted title holds a conversion meanwhile.
 
 ### Web UI logic (API hooks, player, platform, tooling)
 
@@ -49,15 +50,12 @@ Plans and status are in [`roadmap.md`](roadmap.md).
 
 **Smaller**
 - **TB-027** (`apps/ui/scripts/check-budget.mjs`). The header of `check-budget.mjs` still calls the account JS class "PROPOSED, pending a decision" although the script reports it like the others; settle the open question in `docs/roadmap.md` and drop the wording.
-- **TB-047** (`apps/ui/tests`). `marks.spec.ts` and `dialog-focus.spec.ts` still name what they create by the millisecond alone, and `themes.ts` keeps its own copy of `unique` (`tests/unique.ts`).
 - **TB-044** (`.github/workflows/ci.yml`). The docs-only job, image publishing and the job that holds a version tag to the code's version have never run: each is proven only by the first docs-only push or version tag that starts it.
 - **TB-050** (`crates/api/src/images.rs`). `requests_for_one_copy_share_a_run` failed once on a busy machine (two runs where one was expected) and passed ten reruns: it counts on 1,000 `yield_now` calls being enough for the second request to arrive.
 - **TB-036** (`.github/workflows/ci.yml`). The `image` job pushes the multi-arch image on a `v*` tag, but asks for no SBOM, provenance or signature, and nothing creates a GitHub release. Turn on provenance and SBOM and add the release step, once the tag scheme and signing are decided. Its `docker/metadata-action` tags and labels haven't run yet: check them on the first tag push.
-- **TB-053** (`dev/truckbed`). Unconfirmed: `ui-dev` sends the API's requests to `host.docker.internal:8420`, and `dev/truckbed server` publishes that port on `127.0.0.1` only, which the container's gateway address doesn't reach. Try it without `TRUCKBED_DEV_HOSTNET`.
 - **TB-054** (`crates/server/src/main.rs`). The server runs on the first thread the system gives it. A debug build needs more than 1 MiB of stack to build the API's router, so it aborts where `ulimit -s` is 1024; the usual 8192 is enough. Nothing sets the size or says so at startup.
-- **TB-056** (`apps/ui/tests/recovery.spec.ts`). On a hosted runner a playback outlived its test once: the account `recovery-engine-tv` still held one after the tier phase, and `demo.alone.spec.ts` counted three playbacks for two. The test is inferred from the account's name; the cause isn't known.
-- **TB-057** (`apps/ui/tests/settings.spec.ts`). Unconfirmed: in "non-admins have no Server area" the line that no "Server settings" link shows can't fail, since it looks on `/settings/display`, where no account has that link.
 - **TB-058** (`crates/server/tests/cli.rs`). `every_request_shape_plays_from_what_prepare_made` doesn't notice a lower rendition that the store lacks for some request shapes and holds for others: those playbacks offer one quality less. A missing top rendition fails it, and so does a folder no shape reaches.
+- **TB-059** (`apps/ui/tests`). Unconfirmed: many specs sign in as an account with a fixed name, and a test that changes such an account and expects its defaults can't pass a second try (`AGENTS.md`, "A second try must be able to pass"). Which tests do hasn't been checked.
 
 **Tooling to consider**
 - `cargo-machete` in the check, so an unused crate dependency fails it instead of waiting for a review (knip already does this for the UI). It needs the tool in `dev/Dockerfile`.

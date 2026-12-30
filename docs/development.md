@@ -49,6 +49,7 @@ On the host, plain `cargo ...` and `pnpm ...` work, as do `dev/scripts/codegen.s
 
 - `TRUCKBED_DEV_VAAPI=1` passes a GPU render node into the container, e.g. for `dev/truckbed server`. `TRUCKBED_DEV_VAAPI_DEVICE` picks the node.
 - `TRUCKBED_DEV_HOSTNET=1` uses the host's network, only for when Docker's bridge is broken.
+- `dev/truckbed server` and `dev/truckbed ui-dev` share a Docker network, `truckbed-dev`, made on first use: the UI's dev server reaches the API by the server container's name.
 - [`AGENTS.md`](../AGENTS.md#environment-variables) lists every environment variable.
 - [`dev/demo/README.md`](../dev/demo/README.md) covers the demo library.
 
