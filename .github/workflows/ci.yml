@@ -4,7 +4,8 @@ name: CI
 # - pushes and PRs that only touch docs or the issue forms run one small job instead of the full
 #   ones: the two checks that read those files (`dev/truckbed check docs`);
 # - every other push to main and PR, version tags and runs on demand get the check on Linux x86_64,
-#   lints and tests on Linux aarch64, and a test build of the release image;
+#   as two jobs side by side (the browser tests, and every other step), lints and tests on Linux
+#   aarch64, and a test build of the release image;
 # - the advisory lookup runs weekly, on version tags and on demand;
 # - a push to main that ran the full jobs and passed them all also publishes the image as :edge
 #   (amd64): the image a demo server follows (docker/demo/update.sh);
@@ -12,10 +13,11 @@ name: CI
 #   for version tags (v*) and on demand, and only when every job above has passed;
 # - a version tag that doesn't name the code's version fails its own small job, and nothing is
 #   published for it.
-# The check is `dev/truckbed check`, the command that must pass locally before every push. It
-# runs in the dev image. The aarch64 job is plain cargo steps on the runner's own toolchain: the
-# UI, the licenses and the generated files don't depend on the architecture. The Rust version
-# comes from rust-toolchain.toml.
+# The check is `dev/truckbed check`, the command that must pass locally before every push. Its steps
+# are one list (dev/scripts/check.sh), and each job runs its half of it in the dev image:
+# `dev/truckbed check rest` and `dev/truckbed check browser`. The aarch64 job is plain cargo steps
+# on the runner's own toolchain: the UI, the licenses and the generated files don't depend on the
+# architecture. The Rust version comes from rust-toolchain.toml.
 # Actions are pinned by commit, with the version in a comment.
 on:
   # No path filters: they skip the whole workflow. The `changes` job picks the jobs instead.
@@ -93,20 +95,21 @@ jobs:
   # The full jobs' `if`s start with `!cancelled()`, so they also run when `changes` fails: a
   # skipped job would satisfy a required check.
 
-  # The whole check, in the dev image, so its ffmpeg, fonts and browser libraries are the ones the
-  # pixel baselines were made with.
+  # The check is two jobs, this one and `browser`, so a push hears back after the longer half and not
+  # after both. Both run in the dev image, so the ffmpeg, fonts and browser libraries are the ones
+  # the pixel baselines were made with. This half is every step but the browser tests.
   check:
     needs: changes
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.docs-only != 'true' }}
-    name: check (linux x86_64)
+    name: check, all but the browser tests (linux x86_64)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The dev image, the build folder and the test browsers need about 15 GB together, which is
-      # all a hosted runner promises. With less than twice that free, preinstalled toolchains
-      # that are never used go; deleting them takes over a minute.
+      # The dev image, the build folder and (in the browser job) the test browsers need about 15 GB
+      # together, which is all a hosted runner promises. With less than twice that free,
+      # preinstalled toolchains that are never used go; deleting them takes over a minute.
       - name: Free disk space, if there is little
         run: |
           df -h /
@@ -114,9 +117,9 @@ jobs:
             sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
             df -h /
           fi
-      # Registry, pnpm store, sample media and the build output of the dependencies. The test
-      # browsers aren't in it: fetching them takes less time than moving them through the cache
-      # would.
+      # Registry, pnpm store, sample media and the build output of the dependencies. The browser job
+      # restores this cache too and never saves one: the repository's caches share 10 GB, and this
+      # one takes about 1 GB per branch.
       # A new prefix starts clean, so artifacts built with other settings aren't restored next
       # to the new ones.
       - name: Restore cargo and pnpm state
@@ -132,13 +135,13 @@ jobs:
           restore-keys: |
             check-v1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'plugin-api/Cargo.lock', 'pnpm-lock.yaml', 'dev/Dockerfile', 'dev/scripts/gen-media.sh') }}-
             check-v1-
-      # Unpacking counts as a use, and the check ends by deleting build output that no build has
+      # Unpacking counts as a use, and this half ends by deleting build output that no build has
       # used for a week. Dated back, what this run doesn't read goes, so output for old dependency
       # versions isn't carried from cache to cache.
       - name: Mark the restored build output as unused
         run: if [ -d dev/state/target ]; then find dev/state/target -type f -exec touch -a -d '8 days ago' {} +; fi
       - run: dev/truckbed image
-      - run: dev/truckbed check
+      - run: dev/truckbed check rest
         env:
           CI: "1"
       - name: Disk space left
@@ -149,7 +152,7 @@ jobs:
       - name: Leave the workspace's own crates out of the cache
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: dev/truckbed cargo clean --workspace
-      # Saved when the check fails too: what was compiled is still good, and the run that
+      # Saved when this half fails too: what was compiled is still good, and the run that
       # fixes the failure shouldn't start from nothing. A failed run's state gets a key of its
       # own, which the next run falls back to, so a half-built folder never becomes the entry
       # that later runs treat as complete.
@@ -163,6 +166,49 @@ jobs:
             dev/state/target
             ~/.local/share/pnpm/store
           key: ${{ steps.cache.outputs.cache-primary-key }}${{ job.status != 'success' && format('-partial-{0}', github.run_id) || '' }}
+
+  # The other half: the browser tests, and what they need from this tree (the UI, the test plugin,
+  # the license notices).
+  browser:
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.docs-only != 'true' }}
+    name: check, the browser tests (linux x86_64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # As in the check job.
+      - name: Free disk space, if there is little
+        run: |
+          df -h /
+          if [ "$(df --output=avail --block-size=1G / | tail -n 1)" -lt 30 ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+            df -h /
+          fi
+      # The check job's cache, found by the same paths and keys. That job's steps compile every
+      # dependency of the server these tests run, so what is left to compile is the workspace's own
+      # crates. The test browsers aren't in it: fetching them takes less time than moving them
+      # through the cache would.
+      - name: Restore cargo and pnpm state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            dev/state/home/.cargo/registry
+            dev/state/media
+            dev/state/target
+            ~/.local/share/pnpm/store
+          key: check-v1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'plugin-api/Cargo.lock', 'pnpm-lock.yaml', 'dev/Dockerfile', 'dev/scripts/gen-media.sh') }}
+          restore-keys: |
+            check-v1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'plugin-api/Cargo.lock', 'pnpm-lock.yaml', 'dev/Dockerfile', 'dev/scripts/gen-media.sh') }}-
+            check-v1-
+      - run: dev/truckbed image
+      - run: dev/truckbed check browser
+        env:
+          CI: "1"
+      - name: Disk space left
+        if: always()
+        run: df -h /
       # Playwright's traces, screenshots and error context for failed UI tests, and the log
       # of the server they ran against.
       - name: Upload UI test results
@@ -269,7 +315,7 @@ jobs:
   # that is skipped skips this job. Pushes to main run one after the other (`concurrency`), so
   # :edge is the newest of them that passed.
   edge:
-    needs: [changes, check, aarch64, image-build]
+    needs: [changes, check, browser, aarch64, image-build]
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.changes.outputs.docs-only != 'true'
@@ -347,7 +393,7 @@ jobs:
   image:
     # Everything that can reject a release. A job listed here that a trigger skips would skip this
     # one too, so each of them runs on version tags and on demand.
-    needs: [version, check, aarch64, advisories, image-build]
+    needs: [version, check, browser, aarch64, advisories, image-build]
     if: >-
       startsWith(github.ref, 'refs/tags/v')
       || (github.event_name == 'workflow_dispatch' && inputs.image)
