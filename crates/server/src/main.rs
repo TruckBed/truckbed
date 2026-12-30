@@ -66,7 +66,24 @@ enum Command {
     },
 }
 
+/// The stack the command runs on. A debug build takes more than 1 MiB of it to build the
+/// API's router.
+const STACK_SIZE: usize = 8 * 1024 * 1024;
+
+/// Runs the command on a thread of its own. The first thread's stack is as large as the
+/// system says (`ulimit -s`), which can be too small, so nothing else happens on it.
 fn main() -> anyhow::Result<()> {
+    let command = std::thread::Builder::new()
+        .name("main".into())
+        .stack_size(STACK_SIZE)
+        .spawn(run)
+        .context("cannot start the thread the command runs on")?;
+    command
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn run() -> anyhow::Result<()> {
     let Cli {
         config_dir,
         data_dir,

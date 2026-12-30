@@ -92,6 +92,16 @@ fn a_password_of_digits_works_from_the_environment_and_is_never_printed() {
     assert!(!printed.contains("12345678"), "{printed}");
 }
 
+/// Writes the config file of a server that [`Running::run`] can follow, with `settings` added:
+/// it listens on a free port and logs as JSON.
+fn configure(dir: &Path, settings: &str) {
+    std::fs::write(
+        dir.join("truckbed.toml"),
+        format!("server.bind = \"127.0.0.1:0\"\nlogging.format = \"json\"\n{settings}"),
+    )
+    .unwrap();
+}
+
 /// A running server, stopped when dropped.
 struct Running {
     child: Child,
@@ -122,12 +132,13 @@ impl Running {
 
     /// [`start`](Self::start) without creating the admin.
     fn launch(dir: &Path, settings: &str, env: &[(&str, &str)]) -> Self {
-        std::fs::write(
-            dir.join("truckbed.toml"),
-            format!("server.bind = \"127.0.0.1:0\"\nlogging.format = \"json\"\n{settings}"),
-        )
-        .unwrap();
-        let mut child = server(dir, env)
+        configure(dir, settings);
+        Self::run(server(dir, env))
+    }
+
+    /// Runs `server`, whose folder is [`configure`]d, and waits until it listens.
+    fn run(mut server: Command) -> Self {
+        let mut child = server
             .env("TRUCKBED__TRANSCODING__HARDWARE_ACCELERATION", "none")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -158,10 +169,7 @@ impl Running {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let Ok(line) = self.lines.recv_timeout(left) else {
-                let _ = self.child.kill();
-                let mut stderr = String::new();
-                let pipe = self.child.stderr.as_mut().unwrap();
-                pipe.read_to_string(&mut stderr).unwrap();
+                let stderr = self.stop();
                 panic!(
                     "the server didn't start listening: {stderr}\n{:#?}",
                     self.log
@@ -176,6 +184,15 @@ impl Running {
                 return;
             }
         }
+    }
+
+    /// Kills the server, unless it has ended; what it wrote to stderr.
+    fn stop(&mut self) -> String {
+        let _ = self.child.kill();
+        let mut stderr = String::new();
+        let pipe = self.child.stderr.as_mut().unwrap();
+        pipe.read_to_string(&mut stderr).unwrap();
+        stderr
     }
 
     /// Creates the first admin with the setup token in the config folder.
@@ -460,6 +477,39 @@ fn a_restart_takes_the_folders_again() {
     server.wait_until_listening();
     assert!(healthy(dir.path(), server.addr));
     assert!(refused(self::server(dir.path(), &[])).contains("is in use by another"));
+}
+
+/// `server`, started where the system gives a process's first thread 1 MiB of stack.
+fn with_a_small_stack(server: &Command) -> Command {
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", "ulimit -s 1024 && exec \"$0\" \"$@\""])
+        .arg(server.get_program())
+        .args(server.get_args());
+    for (key, value) in server.get_envs() {
+        match value {
+            Some(value) => shell.env(key, value),
+            None => shell.env_remove(key),
+        };
+    }
+    shell
+}
+
+/// Building the API's router and describing the API each take more than that in a debug build.
+#[test]
+fn a_small_stack_from_the_system_is_enough() {
+    let dir = tempfile::tempdir().unwrap();
+    configure(dir.path(), "");
+    let mut running = Running::run(with_a_small_stack(&server(dir.path(), &[])));
+    let answers = healthy(dir.path(), running.addr);
+    assert!(answers, "it doesn't answer: {}", running.stop());
+
+    let mut openapi = server(dir.path(), &[]);
+    openapi.arg("openapi");
+    let out = with_a_small_stack(&openapi).output().unwrap();
+    assert!(out.status.success(), "{}: {}", out.status, said(&out));
+    let contract: Value = serde_json::from_slice(&out.stdout).expect("the contract is JSON");
+    assert!(contract["paths"].is_object());
 }
 
 /// Docker kills a container 10 seconds after asking it to stop. A connection that never
@@ -1100,7 +1150,7 @@ fn printed(out: &std::process::Output) -> Vec<Vec<String>> {
     lines.lines().map(fields).collect()
 }
 
-/// What `prepare` said beside its lines.
+/// What a command said beside what it printed.
 fn said(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
