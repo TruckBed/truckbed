@@ -24,6 +24,7 @@ use truckbed_db::users::{self, NewUser};
 use utoipa::ToSchema;
 
 use super::auth::{client_ip, client_name, device_name, sign_in};
+use super::to_its_end;
 use super::users::{invalid, valid_email, valid_password, valid_username};
 use crate::accounts::Pending;
 use crate::demo;
@@ -509,13 +510,16 @@ pub async fn confirm_reset(
         return Err(link_invalid());
     }
     let hash = truckbed_auth::hash_password(req.new_password).await?;
-    let user_id = accounts::reset_password(&state.db, &token, &hash)
-        .await?
-        .ok_or_else(link_invalid)?;
-    sessions::delete_for_user(&state.db, user_id, None).await?;
-    state.bus.publish(Event::UserUpdated { user_id });
-    tracing::info!(user_id, "password reset with an email link");
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        let user_id = accounts::reset_password(&state.db, &token, &hash)
+            .await?
+            .ok_or_else(link_invalid)?;
+        sessions::delete_for_user(&state.db, user_id, None).await?;
+        state.bus.publish(Event::UserUpdated { user_id });
+        tracing::info!(user_id, "password reset with an email link");
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 // ---------------------------------------------------------------------------------------

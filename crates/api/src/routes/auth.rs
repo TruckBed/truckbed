@@ -14,6 +14,7 @@ use truckbed_db::sessions;
 use truckbed_db::users::{self, NewUser, User, UserUpdate};
 use utoipa::ToSchema;
 
+use super::to_its_end;
 use super::users::{valid_password, valid_username};
 use crate::accounts::Pending;
 use crate::dto::{
@@ -416,17 +417,20 @@ pub async fn change_password(
     }
     valid_password(&req.new_password)?;
     let hash = truckbed_auth::hash_password(req.new_password).await?;
-    users::update(
-        &state.db,
-        current.user.id,
-        &UserUpdate {
-            password_hash: Some(hash),
-            ..Default::default()
-        },
-    )
-    .await?;
-    sessions::delete_for_user(&state.db, current.user.id, current.session_id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    to_its_end(async move {
+        users::update(
+            &state.db,
+            current.user.id,
+            &UserUpdate {
+                password_hash: Some(hash),
+                ..Default::default()
+            },
+        )
+        .await?;
+        sessions::delete_for_user(&state.db, current.user.id, current.session_id).await?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 #[cfg(test)]

@@ -18,6 +18,7 @@ use truckbed_db::users::{self, NewUser, User, UserUpdate};
 use truckbed_db::{sessions, user_data};
 use utoipa::{IntoParams, ToSchema};
 
+use super::to_its_end;
 use crate::dto::{
     CreateUserRequest, DeviceDto, GroupBy, LibraryFilters, SortField, SortOrder, UpdateMeRequest,
     UserDto,
@@ -250,36 +251,33 @@ pub async fn update_user(
         (Some(Some(_)), None) => Some(true),
         _ => None,
     };
-    let updated = users::update_as(
-        &state.db,
-        id,
-        &UserUpdate {
-            display_name: display_name(req.display_name)?,
-            password_hash,
-            role: new_role.as_ref().map(super::roles::by_id),
-            library_access: req.library_access,
-            library_ids: req.library_ids,
-            disabled: req.disabled,
-            email,
-            email_verified,
-            // A confirmed address leaves nothing to wait for.
-            awaiting_email: (email_verified == Some(true)).then_some(false),
-        },
-        actor.user.permissions,
-    )
-    .await?;
-    if !updated {
-        return Err(ApiError::not_found("user"));
-    }
-    if sign_out {
-        // Never the caller's own account: both are refused for it above.
-        sessions::delete_for_user(&state.db, id, None).await?;
-    }
-    state.bus.publish(Event::UserUpdated { user_id: id });
-    let user = users::get(&state.db, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("user"))?;
-    Ok(Json(user.into()))
+    let update = UserUpdate {
+        display_name: display_name(req.display_name)?,
+        password_hash,
+        role: new_role.as_ref().map(super::roles::by_id),
+        library_access: req.library_access,
+        library_ids: req.library_ids,
+        disabled: req.disabled,
+        email,
+        email_verified,
+        // A confirmed address leaves nothing to wait for.
+        awaiting_email: (email_verified == Some(true)).then_some(false),
+    };
+    to_its_end(async move {
+        if !users::update_as(&state.db, id, &update, actor.user.permissions).await? {
+            return Err(ApiError::not_found("user"));
+        }
+        if sign_out {
+            // Never the caller's own account: both are refused for it above.
+            sessions::delete_for_user(&state.db, id, None).await?;
+        }
+        state.bus.publish(Event::UserUpdated { user_id: id });
+        let user = users::get(&state.db, id)
+            .await?
+            .ok_or_else(|| ApiError::not_found("user"))?;
+        Ok(Json(user.into()))
+    })
+    .await
 }
 
 /// Deletes an account and its watch history.
