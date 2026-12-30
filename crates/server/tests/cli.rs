@@ -418,14 +418,20 @@ fn healthy(dir: &Path, addr: SocketAddr) -> bool {
         .success()
 }
 
+/// Puts a playback's folder into a conversion folder; the segment in it.
+fn add_playback(conversions: &Path) -> PathBuf {
+    let segment = conversions.join("session-1/0.m4s");
+    std::fs::create_dir_all(segment.parent().unwrap()).unwrap();
+    std::fs::write(&segment, "video").unwrap();
+    segment
+}
+
 #[test]
 fn a_second_server_on_the_same_folders_is_refused_and_touches_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let mut first = Running::launch(dir.path(), "", &[]);
     let token = std::fs::read_to_string(dir.path().join("setup-token")).unwrap();
-    let segment = dir.path().join("cache/transcodes/session-1/0.m4s");
-    std::fs::create_dir_all(segment.parent().unwrap()).unwrap();
-    std::fs::write(&segment, "video").unwrap();
+    let segment = add_playback(&dir.path().join("cache/transcodes"));
 
     let same = first.addr.to_string();
     let other = tempfile::tempdir().unwrap();
@@ -469,9 +475,10 @@ fn a_second_server_on_the_same_folders_is_refused_and_touches_nothing() {
 
 /// A server deletes the playbacks it finds in its conversion folder when it starts. Two servers
 /// with folders of their own can still be given one conversion folder: the one the first
-/// server's settings name, or the one it has in its cache.
+/// server's settings name, or the one it has in its cache. The second leaves it alone, says so
+/// and converts in its own cache folder.
 #[test]
-fn a_second_server_on_the_same_conversion_folder_is_refused_and_touches_nothing() {
+fn a_second_server_on_the_same_conversion_folder_starts_on_its_own() {
     for named in [true, false] {
         let (first_dir, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (settings, folder) = if named {
@@ -482,28 +489,68 @@ fn a_second_server_on_the_same_conversion_folder_is_refused_and_touches_nothing(
             (String::new(), first_dir.path().join("cache/transcodes"))
         };
         let first = Running::launch(first_dir.path(), &settings, &[]);
-        let segment = folder.join("session-1/0.m4s");
-        std::fs::create_dir_all(segment.parent().unwrap()).unwrap();
-        std::fs::write(&segment, "video").unwrap();
+        let segment = add_playback(&folder);
+        // A file made in the folder and removed again changes this too.
+        let changed = || std::fs::metadata(&folder).unwrap().modified().unwrap();
+        let before = changed();
 
         let shared = format!("transcoding.transcode_dir = {}\n", json!(folder));
-        configure(dir.path(), &shared);
-        let printed = refused(server(dir.path(), &[]));
-        let wanted = format!("{} is in use by another", folder.display());
-        assert!(printed.contains(&wanted), "{printed}");
+        let left_over = add_playback(&dir.path().join("cache/transcodes"));
+        let second = Running::start(dir.path(), &shared, &[]);
+        assert!(healthy(dir.path(), second.addr));
         assert!(segment.exists(), "the playback's folder is gone");
+        assert_eq!(changed(), before, "the second server wrote into the folder");
         assert!(healthy(first_dir.path(), first.addr));
+        assert!(!left_over.exists(), "the second server has another folder");
+
+        let problems = second.fallbacks();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0]["severity"], "warning");
+        assert_eq!(
+            problems[0]["params"],
+            json!({"setting": "transcoding.transcode_dir"})
+        );
+        let reason = format!("{}: in use by another TruckBed server", folder.display());
+        assert_eq!(problems[0]["detail"], json!(reason));
+        assert!(second.warned("transcoding.transcode_dir can't be used"));
 
         // What a killed server leaves behind blocks nothing.
-        drop(first);
-        let second = Running::launch(dir.path(), &shared, &[]);
+        let token = second.token.clone();
+        drop((first, second));
+        let mut second = Running::launch(dir.path(), &shared, &[]);
+        second.token = token;
         assert!(healthy(dir.path(), second.addr));
+        assert_eq!(second.fallbacks(), [] as [Value; 0]);
         assert!(!segment.exists(), "a playback that is over is still there");
     }
 }
 
-/// A conversion folder another server has would end the next start, so it can't be saved. The
-/// server's own can, and a new one is the server's from its restart on.
+/// Another server's settings can name the conversion folder this one has in its cache. There
+/// is no other to use then, also where this one's settings name the same.
+#[test]
+fn a_server_whose_default_conversion_folder_another_has_is_refused_and_touches_nothing() {
+    let (first_dir, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folder = dir.path().join("cache/transcodes");
+    let named = format!("transcoding.transcode_dir = {}\n", json!(folder));
+    let first = Running::launch(first_dir.path(), &named, &[]);
+    let segment = add_playback(&folder);
+    for settings in ["", &named] {
+        configure(dir.path(), settings);
+        let printed = refused(server(dir.path(), &[]));
+        let wanted = format!(
+            "{} is in use by another TruckBed server: stop that one",
+            folder.display()
+        );
+        assert!(printed.contains(&wanted), "{printed}");
+        assert!(segment.exists(), "the playback's folder is gone");
+        assert!(!dir.path().join("data/truckbed.db").exists());
+        assert!(!dir.path().join("setup-token").exists());
+        assert!(healthy(first_dir.path(), first.addr));
+    }
+}
+
+/// A server doesn't use a conversion folder another one has, so it can't be saved. The server's
+/// own can, and a new one is the server's from its restart on.
 #[test]
 fn a_conversion_folder_is_saved_unless_another_server_has_it() {
     let (first_dir, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

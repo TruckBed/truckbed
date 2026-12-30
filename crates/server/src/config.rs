@@ -1193,7 +1193,7 @@ impl SettingsSection for TranscodingSettings {
                     dir.display()
                 )
             })?;
-            // The next start would end there.
+            // The next start would pass it over for the default folder.
             if crate::startup::in_use_by_another(dir) {
                 return Err(format!(
                     "transcode_dir: `{}` is in use by another TruckBed server",

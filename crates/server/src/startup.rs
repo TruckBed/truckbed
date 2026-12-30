@@ -30,13 +30,19 @@ pub struct Started {
 }
 
 /// Keeps other servers off this one's folders while it lives: the data folder, the cache folder
-/// and the one conversions are written to ([`transcode_dir`]). A second server on them would
-/// delete the folders of running playbacks and replace the setup token.
+/// and the one conversions are written to. A second server on them would delete the folders of
+/// running playbacks and replace the setup token.
 ///
 /// The lock is the operating system's, on an empty file that stays behind in each folder, so
 /// it is gone when the process is, however that ended.
 pub struct FolderLock {
     files: Vec<(FileId, File)>,
+    /// Where conversions are written: the folder `transcoding.transcode_dir` names, or one in
+    /// the cache. Chosen once, with its lock, so a server never writes into one that another
+    /// had when this one started.
+    conversions: PathBuf,
+    /// The folder the setting names and why it isn't used, where it isn't.
+    passed_over: Option<String>,
 }
 
 /// The device and inode of a file, which the system tells locks apart by.
@@ -48,40 +54,80 @@ static HELD: Mutex<BTreeSet<FileId>> = Mutex::new(BTreeSet::new());
 
 impl FolderLock {
     /// Creates the folders of a server with these settings where they don't exist and locks
-    /// them. Fails when another server has one of them. Blocks.
+    /// them. A conversion folder the settings name that can't be used, or that another server
+    /// has, is passed over for the default one ([`start`] reports it). Fails when another
+    /// server has one of the others. Blocks.
     pub fn take(dirs: &Dirs, settings: &Settings) -> anyhow::Result<Self> {
         dirs.create_all()
             .context("cannot create server directories")?;
-        let mut transcoding: TranscodingSettings = settings.get();
-        // One that can't be used is left out here too: [`start`] reports it, and the default
-        // stands in for it.
-        transcoding.transcode_dir = crate::config::folder(&transcoding.transcode_dir)
-            .filter(|dir| crate::config::try_folder(dir).is_ok())
-            .map(Path::to_path_buf);
-        let transcodes = transcode_dir(&transcoding, dirs);
-        std::fs::create_dir_all(&transcodes)
-            .with_context(|| format!("cannot create {}", transcodes.display()))?;
-        let mut lock = Self { files: Vec::new() };
-        for dir in [&dirs.data, &dirs.cache, &transcodes] {
-            match try_lock(dir, true) {
-                Ok((id, Some(file))) => {
-                    HELD.lock().expect("not poisoned").insert(id);
-                    lock.files.push((id, file));
+        let mut lock = Self {
+            files: Vec::new(),
+            conversions: dirs.cache.join("transcodes"),
+            passed_over: None,
+        };
+        lock.add_own(&dirs.data)?;
+        lock.add_own(&dirs.cache)?;
+        let transcoding: TranscodingSettings = settings.get();
+        if let Some(named) = crate::config::folder(&transcoding.transcode_dir) {
+            match lock.add_named(named) {
+                Ok(()) => {
+                    lock.conversions = named.to_path_buf();
+                    return Ok(lock);
                 }
-                // One folder can be several of them.
-                Ok((id, None)) if lock.files.iter().any(|(held, _)| *held == id) => {}
-                Ok((_, None)) => anyhow::bail!(
-                    "{} is in use by another TruckBed server: stop that one, or give this one folders of its own",
-                    dir.display()
-                ),
-                // Some network shares have no locks; the server works there all the same.
-                Err(e) => tracing::warn!(
-                    dir = %dir.display(),
-                    "the folder can't be locked, so a second server using it wouldn't be noticed: {e}"
-                ),
+                Err(reason) => {
+                    lock.passed_over = Some(format!("{}: {reason}", named.display()));
+                }
             }
         }
+        let default = lock.conversions.clone();
+        std::fs::create_dir_all(&default)
+            .with_context(|| format!("cannot create {}", default.display()))?;
+        lock.add_own(&default)?;
         Ok(lock)
+    }
+
+    /// Locks a folder the server can't do without.
+    fn add_own(&mut self, dir: &Path) -> anyhow::Result<()> {
+        if self.add(dir) {
+            return Ok(());
+        }
+        anyhow::bail!(
+            "{} is in use by another TruckBed server: stop that one, or give this one folders of its own",
+            dir.display()
+        )
+    }
+
+    /// Creates and locks the conversion folder the settings name, or says why it can't be
+    /// used. Nothing is written into one that another server has.
+    fn add_named(&mut self, dir: &Path) -> Result<(), String> {
+        let taken = || "in use by another TruckBed server".to_owned();
+        if in_use_by_another(dir) {
+            return Err(taken());
+        }
+        crate::config::try_folder(dir).map_err(|e| e.to_string())?;
+        // Another server can have come first since.
+        self.add(dir).then_some(()).ok_or_else(taken)
+    }
+
+    /// Locks a folder that exists. `false`: another server has it.
+    fn add(&mut self, dir: &Path) -> bool {
+        match try_lock(dir, true) {
+            Ok((id, Some(file))) => {
+                HELD.lock().expect("not poisoned").insert(id);
+                self.files.push((id, file));
+                true
+            }
+            // One folder can be several of a server's.
+            Ok((id, None)) => self.files.iter().any(|(held, _)| *held == id),
+            // Some network shares have no locks; the server works there all the same.
+            Err(e) => {
+                tracing::warn!(
+                    dir = %dir.display(),
+                    "the folder can't be locked, so a second server using it wouldn't be noticed: {e}"
+                );
+                true
+            }
+        }
     }
 }
 
@@ -121,13 +167,14 @@ pub(crate) fn in_use_by_another(dir: &Path) -> bool {
     }
 }
 
-/// Opens everything and starts the background workers, in folders that exist and that no
-/// other server uses ([`FolderLock::take`]). `logs` is the in-memory log the
-/// dashboard reads and `problems` what is already known to be wrong (both from
-/// [`crate::init_logging`]).
+/// Opens everything and starts the background workers, in the folders `lock` keeps other
+/// servers off ([`FolderLock::take`] with the same `dirs` and `settings`). `logs` is the
+/// in-memory log the dashboard reads and `problems` what is already known to be wrong (both
+/// from [`crate::init_logging`]).
 pub async fn start(
     dirs: &Dirs,
     settings: &Settings,
+    lock: &FolderLock,
     logs: truckbed_events::LogBuffer,
     mut problems: Vec<Problem>,
 ) -> anyhow::Result<Started> {
@@ -252,9 +299,12 @@ pub async fn start(
         (None, None)
     };
 
-    problems.extend(drop_unusable_transcode_dir(&mut transcoding).await);
+    if let Some(reason) = &lock.passed_over {
+        let problem = setting_fallback("transcoding.transcode_dir", reason.clone());
+        problems.push(problem);
+    }
     problems.extend(drop_unusable_prepared_dir(&mut transcoding).await);
-    let work_dir = transcode_dir(&transcoding, dirs);
+    let work_dir = lock.conversions.clone();
     let (transcoder, hardware) = transcoder(&transcoding, work_dir, &dirs.cache).await?;
     match tokio::process::Command::new(&transcoding.ffmpeg_path)
         .arg("-version")
@@ -437,24 +487,6 @@ pub fn setting_unknown(unknown: &UnknownKey) -> Problem {
         .param("place", place)
 }
 
-/// Unsets `transcoding.transcode_dir` when that folder can't be created or written, so
-/// [`transcode_dir`] gives the default. Returns the problem to list.
-async fn drop_unusable_transcode_dir(transcoding: &mut TranscodingSettings) -> Option<Problem> {
-    let dir = crate::config::folder(&transcoding.transcode_dir)?.to_path_buf();
-    let tried = dir.clone();
-    let reason = match tokio::task::spawn_blocking(move || crate::config::try_folder(&tried)).await
-    {
-        Ok(Ok(())) => return None,
-        Ok(Err(e)) => e.to_string(),
-        Err(e) => e.to_string(),
-    };
-    transcoding.transcode_dir = None;
-    Some(setting_fallback(
-        "transcoding.transcode_dir",
-        format!("{}: {reason}", dir.display()),
-    ))
-}
-
 /// Unsets `transcoding.prepared_dir` when that folder isn't there or can't be listed, so the
 /// server plays as it does without one: a playback then looks nothing up. Returns the problem
 /// to list. The folder is read only, so it is never created here.
@@ -472,12 +504,6 @@ async fn drop_unusable_prepared_dir(transcoding: &mut TranscodingSettings) -> Op
         "transcoding.prepared_dir",
         format!("{}: {reason}", dir.display()),
     ))
-}
-
-/// Where transcodes are written: `transcoding.transcode_dir`, or a folder in the cache.
-fn transcode_dir(transcoding: &TranscodingSettings, dirs: &Dirs) -> PathBuf {
-    crate::config::folder(&transcoding.transcode_dir)
-        .map_or_else(|| dirs.cache.join("transcodes"), Path::to_path_buf)
 }
 
 /// How a server with these settings reads its libraries' files.
@@ -764,10 +790,50 @@ mod tests {
         let (data, cache) = (folder.clone(), folder.clone());
         let dirs = Dirs::resolve(Some(folder.clone()), Some(data), Some(cache)).unwrap();
         let lock = FolderLock::take(&dirs, &settings.settings).unwrap();
+        assert_eq!(lock.conversions, link);
         assert!(!in_use_by_another(&link), "it is this server's own");
         assert!(FolderLock::take(&dirs, &settings.settings).is_err());
         drop(lock);
         FolderLock::take(&dirs, &settings.settings).unwrap();
+    }
+
+    /// Another server can end between the two steps of this one's start.
+    #[tokio::test]
+    async fn a_folder_another_server_had_at_the_locking_stays_unused() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = |name| Some(dir.path().join(name));
+        let dirs = Dirs::resolve(folder("config"), folder("data"), folder("cache")).unwrap();
+        let shared = dir.path().join("shared");
+        let segment = shared.join("session-1/0.m4s");
+        std::fs::create_dir_all(segment.parent().unwrap()).unwrap();
+        std::fs::write(&segment, "video").unwrap();
+        let file = dir.path().join("truckbed.toml");
+        let named = format!("transcoding.transcode_dir = \"{}\"\n", shared.display());
+        std::fs::write(&file, named).unwrap();
+        let settings = crate::config::registry()
+            .load(Some(&file))
+            .unwrap()
+            .settings;
+
+        // Locked as another process does it: this one's list of its locks doesn't have it.
+        let (_, other) = try_lock(&shared, true).unwrap();
+        assert!(other.is_some());
+        let lock = FolderLock::take(&dirs, &settings).unwrap();
+        drop(other);
+        assert!(!in_use_by_another(&shared), "the other server is gone");
+        let started = start(&dirs, &settings, &lock, Default::default(), vec![])
+            .await
+            .unwrap();
+
+        let used = &started.state.transcoder.config().work_dir;
+        assert_eq!(*used, dirs.cache.join("transcodes"));
+        assert!(segment.exists(), "the other server's playback is gone");
+        let problems = started.state.startup_problems.iter();
+        let fallbacks: Vec<_> = problems.filter(|p| p.code == "setting_fallback").collect();
+        assert_eq!(fallbacks.len(), 1, "{fallbacks:?}");
+        assert_eq!(fallbacks[0].params["setting"], "transcoding.transcode_dir");
+        let reason = format!("{}: in use by another TruckBed server", shared.display());
+        assert_eq!(fallbacks[0].detail, Some(reason));
     }
 
     /// The cleanup runs in a server that is no demo any more, too: the first round is at its
@@ -778,7 +844,7 @@ mod tests {
         let folder = |name| Some(dir.path().join(name));
         let dirs = Dirs::resolve(folder("config"), folder("data"), folder("cache")).unwrap();
         let settings = crate::config::registry().load(None).unwrap().settings;
-        let _lock = FolderLock::take(&dirs, &settings).unwrap();
+        let lock = FolderLock::take(&dirs, &settings).unwrap();
         let db = Db::open(&dirs.data.join("truckbed.db")).await.unwrap();
         let mut ids = Vec::new();
         for name in ["visitor-idle", "visitor-active"] {
@@ -798,7 +864,7 @@ mod tests {
             .await
             .unwrap();
 
-        let started = start(&dirs, &settings, Default::default(), vec![])
+        let started = start(&dirs, &settings, &lock, Default::default(), vec![])
             .await
             .unwrap();
         let mut bus = started.state.bus.subscribe();

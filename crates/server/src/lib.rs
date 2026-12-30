@@ -498,8 +498,8 @@ mod tests {
         )
         .unwrap();
         let settings = config::registry().load(None).unwrap().settings;
-        let _lock = startup::FolderLock::take(&dirs, &settings).unwrap();
-        let started = startup::start(&dirs, &settings, Default::default(), vec![])
+        let lock = startup::FolderLock::take(&dirs, &settings).unwrap();
+        let started = startup::start(&dirs, &settings, &lock, Default::default(), vec![])
             .await
             .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -579,8 +579,8 @@ mod tests {
         )
         .unwrap();
         let settings = config::registry().load(None).unwrap().settings;
-        let _lock = startup::FolderLock::take(&dirs, &settings).unwrap();
-        let started = startup::start(&dirs, &settings, Default::default(), vec![])
+        let lock = startup::FolderLock::take(&dirs, &settings).unwrap();
+        let started = startup::start(&dirs, &settings, &lock, Default::default(), vec![])
             .await
             .unwrap();
         let host = started.state.plugins.clone().expect("plugins are on");

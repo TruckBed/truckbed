@@ -168,7 +168,8 @@ fn run() -> anyhow::Result<()> {
                 .chain(unknown.map(truckbed_server::startup::setting_unknown))
                 .collect();
             let lock = truckbed_server::startup::FolderLock::take(&dirs, &loaded.settings)?;
-            let restart = runtime.block_on(serve(&dirs, &loaded.settings, logs, problems))?;
+            let running = serve(&dirs, &loaded.settings, &lock, logs, problems);
+            let restart = runtime.block_on(running)?;
             // Connections, encoders and the database are closed by now; background workers
             // (scans) get a moment to notice, then are dropped.
             runtime.shutdown_timeout(Duration::from_secs(5));
@@ -187,6 +188,7 @@ fn run() -> anyhow::Result<()> {
 async fn serve(
     dirs: &Dirs,
     settings: &truckbed_settings::Settings,
+    lock: &truckbed_server::startup::FolderLock,
     logs: truckbed_events::LogBuffer,
     problems: Vec<Problem>,
 ) -> anyhow::Result<bool> {
@@ -204,7 +206,7 @@ async fn serve(
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .with_context(|| format!("cannot listen on {bind}"))?;
-    let started = truckbed_server::startup::start(dirs, settings, logs, problems).await?;
+    let started = truckbed_server::startup::start(dirs, settings, lock, logs, problems).await?;
     tracing::info!(addr = %listener.local_addr()?, "listening");
     let app = truckbed_server::app(started.state.clone(), &server);
     // Queued before the first connection is taken, so no answer comes before it.
