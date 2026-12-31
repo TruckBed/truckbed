@@ -1886,7 +1886,8 @@ fn segments_on_disk(dir: &Path) -> Vec<usize> {
 }
 
 /// Waits until nothing older than the kept range of `position` is left in `r`'s folder, and
-/// returns what is there. Fails after `patience`.
+/// returns what is there. Fails after `patience`. What lies ahead of the range can still be on
+/// its way out then: a pass deletes its files one after another, the oldest first.
 async fn wait_for_old_segments_to_go(
     r: &Rendition,
     position: usize,
@@ -2003,9 +2004,11 @@ async fn a_quality_switched_away_from_is_deleted_as_well() {
     assert!(!segments_on_disk(copied.dir()).is_empty());
 
     play(&encoded, &encoded.init_segment().await.unwrap(), 3..20).await;
-    // The housekeeping runs every 5 s, for qualities idle for a second here.
-    let left = wait_for_old_segments_to_go(&copied, 19, Duration::from_secs(20)).await;
-    assert!(left.len() <= 6, "only what is near the position: {left:?}");
+    // The housekeeping runs every 5 s, for qualities idle for a second here. What the copy made
+    // ahead of the position isn't looked at: on a machine with nothing else to do the copy is
+    // through the clip before it can be held back, and all of that stays
+    // (`an_idle_quality_keeps_what_is_near_the_position` in `session.rs` has both cases).
+    wait_for_old_segments_to_go(&copied, 19, Duration::from_secs(20)).await;
     m.stop_all().await;
 }
 

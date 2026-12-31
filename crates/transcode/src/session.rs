@@ -2796,6 +2796,41 @@ mod tests {
         m.stop_all().await;
     }
 
+    /// A quality nobody asked for in a while is left with what a player at the position would
+    /// ask for next: its encoder is stopped, and what that made further ahead goes with what
+    /// the playback left behind. What an encoder that was through the video made ahead stays.
+    #[tokio::test]
+    async fn an_idle_quality_keeps_what_is_near_the_position() {
+        let work = tempfile::tempdir().unwrap();
+        let (m, r) = idle_rendition(work.path()).await;
+        for i in 0..30 {
+            std::fs::write(r.segment_path(i), b"x").unwrap();
+        }
+        r.position.store(20, Ordering::Relaxed);
+        let on_disk =
+            || -> Vec<usize> { (0..30).filter(|&i| r.segment_path(i).exists()).collect() };
+        // Not the id of the job the session started, whose end is still to be noted.
+        let far_ahead = |exited| Job {
+            id: 7,
+            exited,
+            ..job(0, Some(29))
+        };
+
+        {
+            let mut st = r.state.lock().await;
+            st.ready = (0..30).collect();
+            st.job = Some(far_ahead(true));
+        }
+        r.stop_if_idle(Duration::ZERO).await;
+        assert_eq!(on_disk(), (18..30).collect::<Vec<_>>(), "through the video");
+
+        r.state.lock().await.job = Some(far_ahead(false));
+        r.stop_if_idle(Duration::ZERO).await;
+        assert!(r.state.lock().await.job.is_none(), "the encoder is stopped");
+        assert_eq!(on_disk(), [18, 19, 20, 21, 22], "stopped on its way");
+        m.stop_all().await;
+    }
+
     /// A server that can't start an encoder, with a store that holds the one rendition of
     /// [`ten_minute_spec`] under the key returned, in a folder that lists `listed` segments.
     async fn with_a_store(
